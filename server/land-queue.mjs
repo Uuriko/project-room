@@ -22,6 +22,7 @@
 // reset header and the tick skips until then. A missing token does not fail
 // the tick. No new secret is added.
 
+import { describeHeadQualification } from "./head-qualification.mjs";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { isCurrentRoom, currentInviteContext } from "./current-room-repository.mjs";
 import { ServiceError } from "./service-error.mjs";
@@ -375,17 +376,21 @@ function readPollCache(raw) {
   }
 }
 
+const awaitingQualification = () => ({ checks: "pending", qualification: { verdict: "INCOMPLETE", detail: "Awaiting exact-head qualification." } });
+const isProjectRoom = repo => repo?.toLowerCase() === "uuriko/project-room";
+
 function slimStatus(status) {
   if (!status || typeof status !== "object") return null;
-  const total = Number(status.total_count);
   return {
     state: typeof status.state === "string" ? status.state : null,
-    total_count: Number.isFinite(total) ? total : 0
+    statuses: Array.isArray(status.statuses) ? status.statuses.map(entry => ({ context: entry?.context, state: entry?.state, id: entry?.id, updated_at: entry?.updated_at })) : null,
+    total_count: status.total_count
   };
 }
 
 function slimRuns(runs) {
   return (Array.isArray(runs) ? runs : []).slice(0, CHECK_RUN_PAGE * CHECK_RUN_PAGES).map(run => ({
+    id: run?.id, started_at: run?.started_at, completed_at: run?.completed_at,
     status: typeof run?.status === "string" ? run.status : null,
     conclusion: typeof run?.conclusion === "string" ? run.conclusion : null,
     name: typeof run?.name === "string" ? run.name.slice(0, 200) : null
@@ -395,7 +400,7 @@ function slimRuns(runs) {
 // Latest attempt of every check run on the head SHA. One page is 100; a
 // further page is only requested when the first page says there are more.
 // filter=latest is the rollup set: a rerun replaces the earlier attempt.
-async function fetchCheckRuns(fetchImpl, base, sha, token, cached, now, timeoutMs = GITHUB_FETCH_TIMEOUT_MS) {
+async function fetchCheckRuns(fetchImpl, base, sha, token, cached, now, timeoutMs = GITHUB_FETCH_TIMEOUT_MS, strict = false) {
   const runs = [];
   let etag = null;
   for (let page = 1; page <= CHECK_RUN_PAGES; page += 1) {
@@ -410,21 +415,26 @@ async function fetchCheckRuns(fetchImpl, base, sha, token, cached, now, timeoutM
     if (page === 1 && result.notModified) {
       return { notModified: true, etag, runs: Array.isArray(cached?.runs) ? cached.runs : [], incomplete: false };
     }
-    if (result.missing) return { notModified: false, etag, runs: [], incomplete: false };
+    if (result.missing) return { notModified: false, etag: null, runs: [], incomplete: true };
     const batch = Array.isArray(result.body?.check_runs) ? result.body.check_runs : [];
     runs.push(...batch);
-    const total = Number(result.body?.total_count);
-    if (!Number.isFinite(total) || runs.length >= total || batch.length < CHECK_RUN_PAGE) {
-      return { notModified: false, etag, runs, incomplete: false };
+    const total = result.body?.total_count;
+    if (strict && (!Array.isArray(result.body?.check_runs) || !Number.isSafeInteger(total) ||
+        total < runs.length || batch.some(run => !run?.name || !run.status))) {
+      return { notModified: false, etag: null, runs, incomplete: true };
+    }
+    if (runs.length >= total || batch.length < CHECK_RUN_PAGE) {
+      return { notModified: false, etag: page === 1 ? etag : null, runs, incomplete: runs.length < total };
     }
   }
   return { notModified: false, etag, runs, incomplete: true };
 }
 
-export async function fetchPullSnapshot({ repo, prNumber, token = null, fetchImpl = fetch, previous = null, now = Date.now(), timeoutMs = GITHUB_FETCH_TIMEOUT_MS } = {}) {
+export async function fetchPullSnapshot({ repo, prNumber, token = null, fetchImpl = fetch, previous = null, projectQualification = isProjectRoom(repo), now = Date.now(), timeoutMs = GITHUB_FETCH_TIMEOUT_MS } = {}) {
   const [owner, name] = parseRepo(repo).split("/");
   const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
-  const cache = previous?.cache && typeof previous.cache === "object" ? previous.cache : null;
+  // Old cache entries lack check identity and timing. Re-read before using the new policy.
+  const cache = previous?.cache && (!projectQualification || previous.cache.qualification) ? previous.cache : null;
   const prResult = await githubFetch(fetchImpl, `${base}/pulls/${parsePrNumber(prNumber)}`, token, {
     etag: cache?.etags?.pr ?? null, now, timeoutMs
   });
@@ -437,8 +447,8 @@ export async function fetchPullSnapshot({ repo, prNumber, token = null, fetchImp
     sha = typeof prResult.body?.head?.sha === "string" && SHA_PATTERN.test(prResult.body.head.sha) ? prResult.body.head.sha : null;
     prFields = normalizePull(prResult.body, {});
   }
-  let statusBody = cache?.status ?? null;
-  let runs = Array.isArray(cache?.runs) ? cache.runs : [];
+  let statusBody = sha ? cache?.status ?? null : null;
+  let runs = sha && Array.isArray(cache?.runs) ? cache.runs : [];
   let statusEtag = cache?.etags?.status ?? null;
   let checksEtag = cache?.etags?.checks ?? null;
   let statusNotModified = true;
@@ -452,7 +462,7 @@ export async function fetchPullSnapshot({ repo, prNumber, token = null, fetchImp
     statusNotModified = statusResult.notModified === true;
     statusEtag = statusResult.etag ?? null;
     if (!statusNotModified) statusBody = statusResult.missing ? null : statusResult.body;
-    const checksResult = await fetchCheckRuns(fetchImpl, base, sha, token, sameSha ? { etag: checksEtag, runs } : null, now, timeoutMs);
+    const checksResult = await fetchCheckRuns(fetchImpl, base, sha, token, sameSha ? { etag: checksEtag, runs } : null, now, timeoutMs, projectQualification);
     checksNotModified = checksResult.notModified === true;
     checksEtag = checksResult.etag ?? null;
     incomplete = checksResult.incomplete === true;
@@ -460,15 +470,21 @@ export async function fetchPullSnapshot({ repo, prNumber, token = null, fetchImp
   }
   const nextCache = {
     sha,
-    etags: { pr: prResult.etag ?? null, status: statusEtag, checks: checksEtag },
+    etags: { pr: prResult.etag ?? null, status: statusEtag, checks: incomplete ? null : checksEtag },
     status: slimStatus(statusBody),
     runs: slimRuns(runs)
   };
+  if (projectQualification) {
+    nextCache.qualification = describeHeadQualification(runs, statusBody, incomplete || !sha);
+  }
   if (prResult.notModified && statusNotModified && checksNotModified) {
     return { unchanged: true, cache: nextCache };
   }
   let checks = rollupChecks({ status: statusBody, checkRuns: runs });
-  if (incomplete && checks !== "red") checks = "pending";
+  if (projectQualification) {
+    const verdict = nextCache.qualification.verdict;
+    checks = verdict === "PASSED" ? "green" : verdict === "FAILED" ? "red" : "pending";
+  } else if (incomplete && checks !== "red") checks = "pending";
   return {
     unchanged: false,
     cache: nextCache,
@@ -499,7 +515,7 @@ const viewFromClaim = (item, roomId) => {
     headSha: item.ci?.headSha ?? null,
     mergeable: "unknown",
     behind: false,
-    checks: item.ci?.state === "success" ? "green" : item.ci?.state === "failure" ? "red" : "pending",
+    ...(isProjectRoom(pull?.repo) ? awaitingQualification() : { checks: item.ci?.state === "success" ? "green" : item.ci?.state === "failure" ? "red" : "pending" }),
     mergedSha: item.revision && /^[0-9a-f]{40}$/.test(item.revision) ? item.revision : null,
     tip: null,
     lastError: null,
@@ -609,6 +625,15 @@ export function migrateLandQueueClaims(store) {
   return { copied };
 }
 
+function landCheckView(row) {
+  if (!isProjectRoom(row.repo)) return { checks: row.checks_state };
+  const cache = readPollCache(row.poll_etag);
+  if (cache?.sha === row.head_sha && cache?.qualification) {
+    return { checks: row.checks_state, qualification: cache.qualification };
+  }
+  return awaitingQualification();
+}
+
 const viewFromRow = row => ({
   itemId: row.item_id,
   roomId: row.room_id,
@@ -621,7 +646,7 @@ const viewFromRow = row => ({
   headSha: row.head_sha,
   mergeable: row.mergeable,
   behind: row.behind === 1,
-  checks: row.checks_state,
+  ...landCheckView(row),
   mergedSha: row.merged_sha,
   tip: row.tip_source_revision || row.tip_build_id
     ? { sourceRevision: row.tip_source_revision, buildId: row.tip_build_id }

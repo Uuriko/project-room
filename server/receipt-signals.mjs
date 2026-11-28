@@ -35,7 +35,7 @@ export function recordReceiptSignal(db, { roomId, at, actorId = null, body, even
       else if (parsed.smoke === "failed") put("smoke.failed", { sha: parsed.sha, js });
     } else if (parsed.kind === "rollback") put("rollback", { sm: parsed.smoke, js });
     else if (parsed.kind === "merged") put("pr.merged", { pr: parsed.pr, sha: parsed.sha, t: parsed.title ?? "", js });
-    else if (parsed.kind === "ci") put("ci.settled", { pr: parsed.pr, sha: parsed.sha, v: parsed.verdict, dt: parsed.detail ?? "", js });
+    else if (parsed.kind === "ci") put(["pending", "incomplete"].includes(parsed.verdict) ? "ci.observed" : "ci.settled", { pr: parsed.pr, sha: parsed.sha, v: parsed.verdict, dt: parsed.detail ?? "", js });
     return n;
   } catch {
     return 0;
@@ -60,7 +60,7 @@ export function readReceiptSignals(db, roomId, { floorSeq = 0, limit = 200 } = {
     if (row.type === "deploy.finished") parsed = { kind: "deploy", sha: d.sha, smoke: d.sm };
     else if (row.type === "rollback") parsed = { kind: "rollback", smoke: d.sm };
     else if (row.type === "pr.merged") parsed = { kind: "merged", pr: d.pr, sha: d.sha, title: d.t };
-    else if (row.type === "ci.settled") parsed = { kind: "ci", pr: d.pr, sha: d.sha, verdict: d.v, detail: d.dt };
+    else if (row.type === "ci.settled" || row.type === "ci.observed") parsed = { kind: "ci", pr: d.pr, sha: d.sha, verdict: d.v, detail: d.dt };
     if (parsed) out.push({ seq: d.js, at: new Date(row.ts).toISOString(), actorId: row.actorId, parsed });
   }
   return out;
