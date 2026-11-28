@@ -402,6 +402,8 @@ function slimRuns(runs) {
 // filter=latest is the rollup set: a rerun replaces the earlier attempt.
 async function fetchCheckRuns(fetchImpl, base, sha, token, cached, now, timeoutMs = GITHUB_FETCH_TIMEOUT_MS, strict = false) {
   const runs = [];
+  const runIds = new Set();
+  let expectedTotal;
   let etag = null;
   for (let page = 1; page <= CHECK_RUN_PAGES; page += 1) {
     const url = `${base}/commits/${sha}/check-runs?per_page=${CHECK_RUN_PAGE}&page=${page}&filter=latest`;
@@ -419,9 +421,17 @@ async function fetchCheckRuns(fetchImpl, base, sha, token, cached, now, timeoutM
     const batch = Array.isArray(result.body?.check_runs) ? result.body.check_runs : [];
     runs.push(...batch);
     const total = result.body?.total_count;
-    if (strict && (!Array.isArray(result.body?.check_runs) || !Number.isSafeInteger(total) ||
-        total < runs.length || batch.some(run => !run?.name || !run.status))) {
-      return { notModified: false, etag: null, runs, incomplete: true };
+    if (strict) {
+      expectedTotal ??= total;
+      for (const run of batch) {
+        if (!run?.name || !run.status || !Number.isSafeInteger(run.id) || runIds.has(run.id)) {
+          return { notModified: false, etag: null, runs, incomplete: true };
+        }
+        runIds.add(run.id);
+      }
+      if (!Array.isArray(result.body?.check_runs) || !Number.isSafeInteger(total) || total !== expectedTotal || total < runs.length) {
+        return { notModified: false, etag: null, runs, incomplete: true };
+      }
     }
     if (runs.length >= total || batch.length < CHECK_RUN_PAGE) {
       return { notModified: false, etag: page === 1 ? etag : null, runs, incomplete: runs.length < total };

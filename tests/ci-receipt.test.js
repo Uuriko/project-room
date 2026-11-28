@@ -8,7 +8,7 @@ import { parseReceipt } from "../server/receipts.mjs";
 const repo = "Uuriko/project-room", SHA = "f5e8e226aa".padEnd(40, "0");
 const run = (over = {}) => ({ id: 77, name: "test", event: "pull_request", conclusion: "success", head_sha: SHA,
   html_url: `https://github.com/${repo}/actions/runs/77`, ...over });
-const passing = REQUIRED_CHECKS.map(name => ({ name, status: "completed", conclusion: "success" }));
+const passing = REQUIRED_CHECKS.map((name, i) => ({ id: i + 1, name, status: "completed", conclusion: "success" }));
 test("body is compact and never carries pull request text; id is stable per head and verdict", () => {
   const body = receiptBody({ prNumber: 6162, headSha: SHA, result: { verdict: "FAILED", detail: "Head checks failed." }, runUrl: run().html_url });
   assert.equal(body, `CI #6162 f5e8e226 FAILED Head checks failed. · ${run().html_url}`);
@@ -71,8 +71,9 @@ test("receipt and Land use exact-head evidence across workflows, including a mov
   const cases = [
     { jobs: passing.map(r => r.name === "safety-net" ? r : { ...r, conclusion: "skipped" }), expected: "INCOMPLETE Safety net passed." },
     { jobs: passing.filter(r => r.name !== "test"), expected: "INCOMPLETE Required qualification" },
-    { jobs: [...passing, { name: "aux", status: "in_progress" }], expected: "PENDING" },
+    { jobs: [...passing, { id: 90, name: "aux", status: "in_progress" }], expected: "PENDING" },
     { statusBody: { total_count: 1, statuses: [{ context: "external", state: "failure" }] }, expected: "FAILED" },
+    { jobs: [...passing, passing[0]], expected: "INCOMPLETE Head evidence incomplete" },
     { total: null, expected: "INCOMPLETE Head evidence incomplete" },
     { statusBody: {total_count: 0, statuses: {}}, expected: "INCOMPLETE" },
     { total: 300, expected: "INCOMPLETE Head evidence incomplete" }

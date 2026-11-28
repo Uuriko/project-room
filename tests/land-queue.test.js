@@ -932,7 +932,7 @@ test("Project Room Land and CLI distinguish a safety net from qualification, inc
   const repo = "Uuriko/project-room";
   const scene = snapshot();
   scene.status = { total_count: 0, statuses: [], state: "pending" };
-  scene.checks = { total_count: 1, check_runs: [{ name: "safety-net", conclusion: "success", status: "completed" }] };
+  scene.checks = { total_count: 1, check_runs: [{ id: 1, name: "safety-net", conclusion: "success", status: "completed" }] };
   store.landQueue.configure({fetchImpl: mockGitHub(() => scene).fetchImpl});
   const { item } = await store.landQueue.add("commons", "owner", { repo, prNumber: 6639 });
   assert.equal(item.checks, "pending");
