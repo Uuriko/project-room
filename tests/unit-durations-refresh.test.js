@@ -183,6 +183,16 @@ test("junit parsing sums per-file testcase times and handles suite-grouped files
   assert.deepEqual(parseJunitFileDurations("not xml at all"), {});
 });
 
+test("junit timings ignore log markup and discard an unfinished document", () => {
+  const sample = `<testsuites><testsuite name='tests/a.test.js' time='1.5'>
+    <testsuite name='nested'><testcase name='test' time='0.125'>
+      <system-out><![CDATA[<testcase name="ghost" file="tests/ghost.test.js" time="99"/>]]></system-out>
+    </testcase></testsuite>
+  </testsuite></testsuites>`;
+  assert.deepEqual(parseJunitFileDurations(sample), { "tests/a.test.js": 125 });
+  assert.deepEqual(parseJunitFileDurations(sample.replace("</testsuites>", "")), {});
+});
+
 test("unmeasured default is the median of measured durations, floored at 5000ms", () => {
   assert.equal(unmeasuredDefaultMs([1000, 2000, 3000]), 5000, "a low median is floored");
   assert.equal(unmeasuredDefaultMs([1000, 9000, 20000]), 9000);
