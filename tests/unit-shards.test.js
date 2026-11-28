@@ -15,9 +15,10 @@ test("unit shards execute each test file once and aggregate only complete curren
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "scripts"));
   mkdirSync(join(dir, "tests"));
-  for (const name of ["check-deps.mjs", "failing-tests.mjs", "unit-ci.mjs", "unit-ci-durations.json", "unit-shards.mjs", "unit-shards-check.mjs"]) {
+  for (const name of ["check-deps.mjs", "failing-tests.mjs", "junit-evidence.mjs", "unit-ci.mjs", "unit-ci-durations.json", "unit-shards.mjs", "unit-shards-check.mjs"]) {
     cpSync(join("scripts", name), join(dir, "scripts", name));
   }
+  cpSync(new URL(".", import.meta.resolve("sax/package.json")), join(dir, "node_modules", "sax"), { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({type:"module"}));
   // Fixture durations: 9 files with known weights; the planner under test
   // reads the copied scripts/unit-ci-durations.json, so seed it deterministically.

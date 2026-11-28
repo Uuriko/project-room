@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import sax from "sax";
+import { createRequire } from "node:module";
 
+const require = createRequire(import.meta.url);
 const MAX_JUNIT_BYTES = 64 * 1024 * 1024;
 const MAX_DEPTH = 64;
 const MAX_FAILURE_TEXT = 64 * 1024;
@@ -37,7 +38,8 @@ export function parseJunitEvidence(xml) {
   if (Buffer.byteLength(text) > MAX_JUNIT_BYTES) return incomplete;
 
   const frames = [], cases = [], suites = [], totals = {};
-  const parser = sax.parser(true, { strictEntities: true });
+  // In a clean checkout callers can load this module without parsing evidence.
+  const parser = require("sax").parser(true, { strictEntities: true });
   let rootSeen = false;
   parser.onerror = parser.ondoctype = () => { throw new InvalidJunitEvidence(); };
   parser.onopentag = ({ name, attributes }) => {

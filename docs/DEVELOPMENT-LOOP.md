@@ -12,6 +12,7 @@ checkout) and `sourceRoot` (the original JUnit producer checkout path). Add
 recipient must match the packet's accountable member. Do not put credentials in
 this file. Preview re-runs the importer against the original receipt, JUnit and
 Git source; an edited packet or invented failed test is refused.
+Run `npm ci` in the checkout running these commands before previewing JUnit evidence.
 
 ```sh
 node scripts/development-loop.mjs preview packet.json config.json original-receipt.json junit.xml new-plan.json
