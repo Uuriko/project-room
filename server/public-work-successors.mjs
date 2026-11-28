@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../src/audit-receipts.mjs';
 import { validId } from '../src/events.js';
 import { ServiceError } from './service-error.mjs';
+import { assertPublicWorkPublication } from './project-offers.mjs';
 import { isGuestAgentMemberId } from './guest-agent-links.mjs';
 
 // An explicitly published new unpaid task; parent receipt/review and balances
@@ -44,7 +45,7 @@ export class PublicWorkSuccessors {
     catch (error) { if (![404, 409].includes(error.status)) throw error; available = false; }
     return { taskId: row.child_offer_id, termsVersion: row.terms_version, available };
   }
-  create(roomId, ownerId, receiptId, input) {
+  create(roomId, ownerId, receiptId, input, { allowNew = true } = {}) {
     check(validId(roomId) && validId(ownerId) && validId(receiptId), 'Invalid follow-up identifier');
     check(input && typeof input === 'object' && !Array.isArray(input) && required.every(key => Object.hasOwn(input, key))
       && Object.keys(input).every(key => required.includes(key)), 'Unexpected or missing follow-up fields');
@@ -61,6 +62,7 @@ export class PublicWorkSuccessors {
         if (previous.input_json !== encoded) fail(409, 'request_id_reused', 'Follow-up request ID was used for different input');
         return JSON.parse(previous.outcome_json);
       }
+      assertPublicWorkPublication(allowNew);
       const scope = this.store.publicWorkReviews.scope(roomId, ownerId, receiptId), receipt = scope.receipt;
       if (input.taskId !== receipt.taskId || input.expectedTermsVersion !== receipt.termsVersion || input.generation !== receipt.generation || input.artifactSha256 !== receipt.artifact.sha256)
         fail(409, 'stale_review_receipt', 'Follow-up must identify the exact original submission');

@@ -39,7 +39,7 @@ async function fixture(t) {
 const json = async (response, status = 200) => { assert.equal(response.status, status, await response.clone().text()); return response.json(); };
 const base = '/api/rooms/commons';
 
-const seedOffer = call => call(`${base}/project-offers`, {
+const seedOffer = store => store.projectOffers.create('commons', 'owner', {
   requestId: 'seed-offer', offerId: 'seed-1', reviewerMemberIds: ['owner'],
   terms: { repositoryUrl: 'https://github.com/Uuriko/project-room', kind: 'project',
     title: 'Seed offer', summary: 'Seed', acceptanceCriteria: ['Done'],
@@ -49,7 +49,7 @@ const seedOffer = call => call(`${base}/project-offers`, {
 test('offer profile lifecycle over HTTP: create, document, present, accept', async t => {
   const { call,store } = await fixture(t);
   addRailMember(store,'worker');
-  await json(await seedOffer(call), 201);
+  seedOffer(store);
   const profile = await json(await call(`${base}/demigod-offers`, {
     requestId: 'p1', profileId: 'http-1', offerRef: 'seed-1', demigodReqId: 'req-1', buyerId: 'owner',
     trialScope: { hours: '20', deliverableShape: 'markdown-report' },
@@ -80,7 +80,7 @@ test('contract mints from the accepted offer and the sign-off loop closes over H
   const { call,store } = await fixture(t);
   addRailMember(store,'worker');
   const workerKey=store.issueAccessKey('commons','worker');
-  await json(await seedOffer(call), 201);
+  seedOffer(store);
   await json(await call(`${base}/demigod-offers`, {
     requestId: 'p1', profileId: 'http-2', offerRef: 'seed-1', demigodReqId: 'req-2', buyerId: 'owner',
     trialScope: { hours: '20', deliverableShape: 'markdown-report' },

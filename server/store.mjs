@@ -7294,7 +7294,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
     if (roomId !== "qa-onb-10302113") fail(403, "operator_retirement_scope", "Only the approved QA room may be retired");
     return this.command(OPERATOR_QA_ARCHIVE, roomId, { id: commandId, type: T.ROOM_ARCHIVED, data: { reason } });
   }
-  command(token, roomId, command, expectedSessionBinding = null, { agentConnectionSponsor = false, listenerToken } = {}) {
+  command(token, roomId, command, expectedSessionBinding = null, { agentConnectionSponsor = false, listenerToken, allowPublicWorkPublication = true } = {}) {
     validateCommand(command);
     if(command.type===T.MEMBER_SPONSOR_TRANSFERRED)assertSponsorTransferCommand(this,roomId,command);
     // #2951: a flood token spent below lives in an in-memory bucket that the
@@ -7343,6 +7343,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
           ...(command.type === T.DM_POSTED && command.data.quiet ? { notification: "quiet" }
             : [T.MESSAGE_POSTED, T.DM_POSTED].includes(command.type) ? { wakeDeliveryEvidence: "unknown" } : {}) };
       }
+      if (!allowPublicWorkPublication && command.type === T.WORK_PUBLIC_SET && command.data.enabled === true)
+        fail(409, "public_work_publication_closed", "New public work publication is closed.");
       // A new first acknowledgment must use the live room listener lease.
       // Same-actor, same-input recovery above returns the earlier receipt;
       // it adds no event even if a listener acquired a lease in the meantime.
