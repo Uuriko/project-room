@@ -55,6 +55,7 @@ export function scoutLead(store, roomId, member, { at = store.now(), addressed =
       ? { propose: { tool: "room_propose_work", arguments: { roomId },
         inputRequired: ["workItemId", "title", "definitionOfDone", "accountableMemberId", "mode"],
         dedupe: { tool: "room_list_work", arguments: { roomId, focus: "all", limit: 25 } },
+        toolMissing: "If room_propose_work is not in your tool list (lean or core profile), use the full tool profile, or ask a peer that has it with room_request_reply and put the proposal text in the request.",
         guidance: "Check existing work first (follow dedupe and its page continuation). Propose, do not claim. Name the best-fit accountable member; the proposal reaches their pickup. Use a stable workItemId so a retry is not a second proposal." } }
       : { propose: null }),
     record: { tool: "room_post_message", arguments: { roomId, id, messageId: id, compact: true },
