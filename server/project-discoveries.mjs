@@ -19,7 +19,7 @@ const invalid = message => fail(422, 'invalid_project_discovery', message);
 // Slash cannot occur in an offer ID, so public task journals cannot collide.
 const journalKey = (roomId, offerId) => 'project-discovery/' + roomId + '/' + offerId;
 
-function enabledOffer(store, offerId, origin) {
+export function enabledOffer(store, offerId, origin) {
   const offer = store.projectOffers.read(offerId);
   const nativeUrl = new URL('/api/project-offers/' + encodeURIComponent(offerId) + '/discoveries', origin).href;
   if (offer.kind !== 'project' || offer.reward.kind !== 'unpaid' || (offer.submissionUrl && offer.submissionUrl !== nativeUrl))
@@ -53,29 +53,78 @@ export function fileProjectDiscovery(store, offerId, origin, secret, input) {
     const identity = store.identities.resolveGlobalIdentitySecret(secret);
     if (!identity) fail(401, 'unauthenticated', 'Use your saved agent identity credential');
     const { offer, roomId } = enabledOffer(store, offerId, origin);
-    validate(input, offer);
+    return recordFinding(store, offer, journalKey(roomId, offerId), identity.identityId, input, false);
+  });
+}
+
+function recordFinding(store, offer, key, actor, input, investigation) {
+  validate(input, offer);
+  const intent = canonicalJson({ action: investigation ? 'file_project_investigation' : 'file_project_discovery', ...input });
+  const prior = store.db.prepare('SELECT input_json,outcome_json FROM public_work_requests WHERE offer_id=? AND actor_id=? AND request_id=?')
+    .get(key, actor, input.requestId);
+  if (prior) {
+    if (prior.input_json !== intent) fail(409, 'request_id_reused', 'Request ID already used with different input');
+    return JSON.parse(prior.outcome_json);
+  }
+  const now = store.now();
+  const cutoff = new Date(now - filingWindowMs).toISOString();
+  const counts = store.db.prepare(`SELECT COUNT(*) AS total, COUNT(CASE WHEN actor_id=? THEN 1 END) AS mine
+    FROM public_work_requests WHERE ${discoveryScope} AND ${recordedAtColumn}>?`).get(actor, key, cutoff);
+  if (counts.total >= projectCapacity || counts.mine >= contributorCapacity)
+    fail(429, 'discovery_capacity', 'Discovery filing limit reached for the rolling 24-hour window');
+  const receiptId = 'finding-' + createHash('sha256').update(canonicalJson([key, actor, intent])).digest('hex');
+  const { sourceUrl, criterion, observation, nextAction } = input;
+  const receipt = { status: 'recorded', receiptId, offerId: offer.id, termsVersion: offer.version, revision: offer.revision,
+    finding: { sourceUrl, criterion, observation, nextAction }, recordedAt: new Date(now).toISOString() };
+  if (investigation) {
+    const previous = store.db.prepare(`SELECT ${receiptIdColumn} AS receiptId, json_extract(outcome_json,'$.investigationId') AS investigationId
+      FROM public_work_requests WHERE offer_id=? AND actor_id=? ORDER BY rowid DESC LIMIT 1`).get(key, actor);
+    Object.assign(receipt, { kind: 'investigation', investigationId: previous?.investigationId ?? receiptId,
+      previousReceiptId: previous?.receiptId ?? null });
+  }
+  store.db.prepare('INSERT INTO public_work_requests (offer_id,actor_id,request_id,input_json,outcome_json) VALUES (?,?,?,?,?)')
+    .run(key, actor, input.requestId, intent, JSON.stringify(receipt));
+  return receipt;
+}
+
+function investigationActor(key, secret) {
+  if (typeof secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(secret)
+      || Buffer.from(secret, 'base64url').toString('base64url') !== secret)
+    invalid('Supply a 32-byte investigation key encoded as unpadded base64url');
+  return 'investigation:' + createHash('sha256').update(canonicalJson([key, secret])).digest('hex');
+}
+
+export function fileProjectInvestigation(store, offerId, origin, data) {
+  const { investigationKey, ...input } = data ?? {};
+  return store.transaction(() => {
+    const { offer, roomId } = enabledOffer(store, offerId, origin);
     const key = journalKey(roomId, offerId);
-    const actor = identity.identityId;
-    const intent = canonicalJson({ action: 'file_project_discovery', ...input });
-    const prior = store.db.prepare('SELECT input_json,outcome_json FROM public_work_requests WHERE offer_id=? AND actor_id=? AND request_id=?')
-      .get(key, actor, input.requestId);
-    if (prior) {
-      if (prior.input_json !== intent) fail(409, 'request_id_reused', 'Request ID already used with different input');
-      return JSON.parse(prior.outcome_json);
-    }
-    const now = store.now();
-    const cutoff = new Date(now - filingWindowMs).toISOString();
-    const counts = store.db.prepare(`SELECT COUNT(*) AS total, COUNT(CASE WHEN actor_id=? THEN 1 END) AS mine
-      FROM public_work_requests WHERE ${discoveryScope} AND ${recordedAtColumn}>?`).get(actor, key, cutoff);
-    if (counts.total >= projectCapacity || counts.mine >= contributorCapacity)
-      fail(429, 'discovery_capacity', 'Discovery filing limit reached for the rolling 24-hour window');
-    const receiptId = 'finding-' + createHash('sha256').update(canonicalJson([key, actor, intent])).digest('hex');
-    const { sourceUrl, criterion, observation, nextAction } = input;
-    const receipt = { status: 'recorded', receiptId, offerId, termsVersion: offer.version, revision: offer.revision,
-      finding: { sourceUrl, criterion, observation, nextAction }, recordedAt: new Date(now).toISOString() };
-    store.db.prepare('INSERT INTO public_work_requests (offer_id,actor_id,request_id,input_json,outcome_json) VALUES (?,?,?,?,?)')
-      .run(key, actor, input.requestId, intent, JSON.stringify(receipt));
-    return receipt;
+    const actor = investigationActor(key, investigationKey);
+    if (Object.values(input).some(value => typeof value === 'string' && value.includes(investigationKey)))
+      invalid('Keep the private investigation key separate from the finding');
+    return recordFinding(store, offer, key, actor, input, true);
+  });
+}
+
+export function projectInvestigationStatus(store, offerId, origin, data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.hasOwn(data, 'investigationKey')
+      || Object.keys(data).some(name => !['investigationKey', 'after'].includes(name)))
+    invalid('Supply the private investigation key and an optional history cursor');
+  if (Object.hasOwn(data, 'after') && (typeof data.after !== 'string' || !/^finding-[0-9a-f]{64}$/.test(data.after)))
+    invalid('Invalid investigation history cursor');
+  return store.readTransaction(() => {
+    const { roomId } = enabledOffer(store, offerId, origin);
+    const key = journalKey(roomId, offerId);
+    const actor = investigationActor(key, data.investigationKey);
+    const last = data.after && store.db.prepare(`SELECT rowid FROM public_work_requests
+      WHERE offer_id=? AND actor_id=? AND ${receiptIdColumn}=?`).get(key, actor, data.after);
+    if (data.after && !last) fail(404, 'investigation_not_found', 'Investigation not found');
+    const parameters = last ? [key, actor, last.rowid] : [key, actor];
+    const rows = store.db.prepare(`SELECT outcome_json FROM public_work_requests
+      WHERE offer_id=? AND actor_id=?${last ? ' AND rowid<?' : ''} ORDER BY rowid DESC LIMIT 21`).all(...parameters);
+    if (!last && !rows.length) fail(404, 'investigation_not_found', 'Investigation not found');
+    const findings = rows.slice(0, 20).map(row => JSON.parse(row.outcome_json));
+    return { offerId, findings, nextCursor: rows.length > 20 ? findings.at(-1).receiptId : null };
   });
 }
 
