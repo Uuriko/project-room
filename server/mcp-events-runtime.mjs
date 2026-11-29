@@ -64,6 +64,16 @@ export function createMcpEventsRuntime({ store, accountProvider, inviteProvider,
       context: { actorId, kind, ...(kind === 'work' ? { workItemId, workRevision } : {}), ...(kind === 'board' ? { workClaimId, claimBasis } : {}) },
       eventId: nativeOutboxEventId(roomId, memberId, eventId) });
   };
+  // Same active subscription, queue capacity and current grant as delivery.
+  // A sender receives only the boolean, never the OAuth or callback details.
+  function hasMentionRoute(roomId, memberId) {
+    const rows = store.db.prepare(`SELECT DISTINCT principal FROM mcp_event_subscriptions s
+      WHERE state='active' AND expires_at>? AND json_extract(document,'$.arguments.roomId')=?
+      AND json_extract(document,'$.arguments.memberId')=?
+      AND (SELECT count(*) FROM mcp_event_outbox WHERE subscription_id=s.id AND state IN ('pending','leased'))<1000`)
+      .all(store.now(), roomId, memberId);
+    return rows.some(row => Boolean(authorize(JSON.parse(row.principal))));
+  }
   const handler = async (message, { descriptor }) => {
     const result = value => ({ jsonrpc: '2.0', id: message.id, result: value });
     if (!authorize(descriptor)) return { jsonrpc: '2.0', id: message.id, error: { code: -32001, message: 'Event grant denied' } };
@@ -118,5 +128,5 @@ export function createMcpEventsRuntime({ store, accountProvider, inviteProvider,
   };
   const timer = externalScheduler ? null : setInterval(() => { drain().catch(() => {}); }, 1000);
   timer?.unref?.();
-  return { handler, emit, drain, status: manager.status, stop() { stopped = true; clearInterval(timer); } };
+  return { handler, emit, drain, hasMentionRoute, status: manager.status, stop() { stopped = true; clearInterval(timer); } };
 }
