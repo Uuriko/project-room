@@ -175,6 +175,7 @@ test("signup reconciles a committed account when its response body is interrupte
   await page.locator('#main').waitFor({ state: 'visible' }).catch(async error => {
     throw new Error(`${error.message}; room status: ${await page.locator('#account-rooms-status').textContent()}; form: ${await page.locator('#account-room-create').innerText()}`);
   });
+  await page.locator('#channel-list [data-channel]').getByText('#general', { exact: true }).click();
   await page.locator('#message-input').fill('First message after recovery');
   const postedResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/commands') && response.request().method() === 'POST' && response.request().postDataJSON()?.type === 'message.posted');
   await page.locator('#message-form button[type="submit"]').click();
