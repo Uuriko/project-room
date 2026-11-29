@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { pathToFileURL } from "node:url";
 import { Bridge, CRASH_LIMIT } from "../room-acp/src/bridge.mjs";
 import { join } from "../room-acp/src/join.mjs";
 import { SessionMap } from "../room-acp/src/sessions.mjs";
@@ -82,6 +83,24 @@ for (const cleanupFails of [false, true]) {
     assert.deepEqual(network, []);
   });
 }
+
+test('a rejected poll loop reaps even an adapter that ignores termination', { timeout: 10000 }, async t => {
+  const script = `process.on("SIGTERM", () => {}); setInterval(() => {}, 60000); await import(${JSON.stringify(pathToFileURL(FAKE_AGENT).href)});`;
+  const host = new AgentHost({ candidate: { command: process.execPath, args: ["--input-type=module", "-e", script] } });
+  const failure = new Error("fixture poll diagnostics failed");
+  const bridge = new Bridge({
+    connection: { apiBase: "https://example.test", roomId: "r", memberId: "m", credential: "test" },
+    host, env: {}, persistSessions: false, log() { throw failure; }
+  });
+  let child;
+  bridge.refreshRoom = async () => { child = host.process.child; };
+  t.after(() => { child?.kill("SIGKILL"); });
+  bridge.pollOnce = async () => { throw Error("fixture poll failed"); };
+  await assert.rejects(bridge.run(), error => error === failure);
+  assert.equal(bridge.controller.signal.aborted, true);
+  assert.equal(host.running, false);
+  assert.ok(child.exitCode !== null || child.signalCode !== null);
+});
 
 test('stopping during initialization cannot publish stale readiness', async () => {
   const host = new AgentHost({candidate:{command:process.execPath,args:[FAKE_AGENT]},env:{...process.env,FAKE_ACP_MODE:'init-stall'}});
