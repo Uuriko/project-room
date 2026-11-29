@@ -15,12 +15,17 @@ export function exactResultDestination({ search = "", hash = "" }) {
   return { roomId: rooms[0], workItemId: route[1], completionEventId: route[2] };
 }
 
-export function exactResultHref({ roomId, workItemId, completionEventId }, locationLike = globalThis.location) {
+export function exactResultPath({ roomId, workItemId, completionEventId }) {
   if (![roomId, workItemId, completionEventId].every(validRecordId)) return "";
-  const url = new URL(locationLike.origin);
+  const search = new URLSearchParams({ room: roomId });
+  return "/?" + search + "#pr-record/result/" + workItemId + "/" + completionEventId;
+}
+
+export function exactResultHref(selector, locationLike = globalThis.location) {
+  const path = exactResultPath(selector);
+  if (!path) return "";
+  const url = new URL(path, locationLike.origin);
   url.pathname = locationLike.pathname;
-  url.searchParams.set("room", roomId);
-  url.hash = ["pr-record", "result", workItemId, completionEventId].join("/");
   return url.href;
 }
 

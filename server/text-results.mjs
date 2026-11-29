@@ -1,4 +1,4 @@
-import { resultDiscussionPath } from "../src/record-link.js";
+import { exactResultPath, resultDiscussionPath } from "../src/record-link.js";
 import { releaseSmokePlan, releaseOutcome } from "./release-smoke.mjs";
 import { messageRepository } from "./message-repository.mjs";
 import { createHash } from "node:crypto";
@@ -314,7 +314,8 @@ export function selectedWorkResult({ db, state, workItemId, sequence, now, compl
       ...(decisionSource ? { decisionSource } : {}),
       ...(historicalApproval ? { historicalApproval } : {}),
       ...(releaseChecks ? { releaseChecks } : {}), ...(outcome ? { outcome } : {}) },
-    selection: { completionEventId, draftMessageId, status: selectionStatus }, result,
+    selection: { completionEventId, draftMessageId, status: selectionStatus,
+      ...(visibleReceipt && { evidencePath: exactResultPath({ roomId: state.room.id, workItemId, completionEventId: visibleReceipt.eventId }) }) }, result,
     ...(result.kind === "room_text" && typeof result.text?.body === "string"
       ? { discussionRead: { method: "GET", path: resultDiscussionPath(state.room.id, result.text.messageId),
         tool: "room_read_work_discussion", arguments: { roomId: state.room.id, workItemId, completionEventId: result.receipt.eventId } } } : {}),
