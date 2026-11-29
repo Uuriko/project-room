@@ -59,7 +59,16 @@ for (const representation of [undefined, "normalized-current-v1"]) {
     const ask = id => store.command(owner, "commons", { id, type: "message.posted",
       data: { messageId: id, body: "@Receiver please review", toMemberId: "receiver", requestKind: "reply" } }).event;
     const active = ask("active-ask"), quiet = ask("quiet-ask");
-    now += 10_000;
+    store.dmConsents.request("commons", "receiver", "owner", "Return answer");
+    store.dmConsents.decide("commons", "owner", "receiver", "approve");
+    const report = (action, data = {}) => store.requestRuns.apply(receiver, "commons", {
+      action, requestMessageId: "active-ask", attemptId: "attempt", ...data,
+    });
+    report("claim", { expectedRequestRevision: 0, contextEventId: active.id });
+    const activeStatus = () => listMentionReceipts(store, owner, "commons").receipts.find(row => row.messageEventId === active.id).activity;
+    assert.equal(activeStatus(), "reserved");
+    now += 120_001;
+    assert.equal(activeStatus(), "run_unconfirmed");
     for (const progress of ["accepted", "working", "needs_input", "error"]) {
       store.command(receiver, "commons", { id: progress, type: "reply_request.progressed",
         data: { requestMessageId: "active-ask", expectedRequestRevision: 0, progress } });
@@ -67,6 +76,10 @@ for (const representation of [undefined, "normalized-current-v1"]) {
       assert.equal(receipts.find(row => row.messageEventId === active.id).activity, progress);
       assert.equal(receipts.find(row => row.messageEventId === quiet.id).activity, "silent");
     }
+    report("result_ready");
+    assert.equal(activeStatus(), "result_ready");
+    report("needs_attention");
+    assert.equal(activeStatus(), "needs_attention");
     store.command(owner, "commons", { id: "cancel", type: "reply_request.cancelled",
       data: { requestMessageId: "active-ask", expectedRequestRevision: 0, reason: "No longer needed" } });
     assert.equal(listMentionReceipts(store, owner, "commons").receipts.find(row => row.messageEventId === active.id).activity, "cancelled");

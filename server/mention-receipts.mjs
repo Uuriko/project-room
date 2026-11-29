@@ -17,6 +17,7 @@ import { identityIdForWakeMember, memberIdForWakeIdentity } from "./wake-identit
 import { hasWakeSubscription, sleeperWakeEnabled } from "./sleeper-wake.mjs";
 import { isCurrentRoom, readCurrentRecord, readCurrentWakePolicyState } from "./current-room-repository.mjs";
 import { scopedReceiverPrefixes } from "./room-key-presence.mjs";
+import { observeSelectedRuns } from "./request-runs.mjs";
 import { mentionActivity } from "./mention-lifecycle.mjs";
 
 const READ_STATES = new Set(["acknowledged", "responded"]);
@@ -89,16 +90,15 @@ export function listMentionReceipts(store, token, roomId, expectedSessionBinding
     for (const { memberId } of rows) {
       if (!routes.has(memberId)) routes.set(memberId, receiverRoutes(store, state, roomId, senderId, memberId, now, leases));
     }
-    function activityFor(row) {
-      let request;
-      if (row.requestPolicyVersion != null) {
-        const candidate = currentRoom ? readCurrentRecord(store.db, roomId, "replyRequests", row.messageId)
-          : state.replyRequests?.[row.messageId];
-        if (candidate?.openingEventId === row.messageEventId && candidate.requesterId === senderId
-            && candidate.recipientId === row.memberId) request = candidate;
-      }
-      return mentionActivity(row, now, request);
+    const requests = new Map();
+    for (const row of rows) {
+      if (row.requestPolicyVersion == null) continue;
+      const request = currentRoom ? readCurrentRecord(store.db, roomId, "replyRequests", row.messageId)
+        : state.replyRequests?.[row.messageId];
+      if (request?.openingEventId === row.messageEventId && request.requesterId === senderId
+          && request.recipientId === row.memberId) requests.set(row.messageEventId, request);
     }
+    const runs = observeSelectedRuns(store, roomId, [...requests.values()]);
     return {
       roomId,
       senderId: auth.member.id,
@@ -106,7 +106,7 @@ export function listMentionReceipts(store, token, roomId, expectedSessionBinding
         messageEventId: row.messageEventId,
         messageId: row.messageId,
         memberId: row.memberId,
-        activity: activityFor(row),
+        activity: mentionActivity(row, now, requests.get(row.messageEventId), runs[row.messageId]),
         receiverStatus: routes.get(row.memberId),
         displayName: state.members[row.memberId]?.displayName ?? row.memberId,
         delivered: true,

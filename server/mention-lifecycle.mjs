@@ -16,11 +16,17 @@ export const MENTION_STATES = Object.freeze(["delivered", "acknowledged", "respo
 
 // Sender feedback is independent of the room's longer escalation deadline.
 const MENTION_SILENCE_MS = 10_000;
-export function mentionActivity(row, now, request = null) {
+export function mentionActivity(row, now, request = null, run = null) {
   if (request?.status === "cancelled" || request?.status === "declined") return request.status;
   if (request?.status === "answered") return "responded";
   if (row.respondedAt != null || row.state === "responded") return "responded";
-  if (REPLY_PROGRESS_STATES.includes(request?.progressState)) return request.progressState;
+  if (request) {
+    if (run?.state === "result_ready" || run?.state === "needs_attention") return run.state;
+    if (REPLY_PROGRESS_STATES.includes(request.progressState)) return request.progressState;
+    // Both the first reservation and a host's working report write the same run state.
+    if (run?.state === "working") return "reserved";
+    if (run?.state === "unknown") return "run_unconfirmed";
+  }
   if (row.acknowledged || row.state === "acknowledged") return "acknowledged";
   return now - row.createdAt >= MENTION_SILENCE_MS ? "silent" : "waiting";
 }
