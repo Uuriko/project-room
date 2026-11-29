@@ -59,7 +59,9 @@ function showReceipt(receipt) {
   article.append(element('aside', 'Recorded ' + new Date(receipt.recordedAt).toLocaleString()));
   byId('findings').append(article);
 }
+let displayedRequestId;
 function restorePending(pending) {
+  displayedRequestId = pending?.requestId;
   form.querySelector('fieldset').disabled = Boolean(pending);
   byId('send').textContent = pending ? 'Retry saved submission' : 'Submit finding';
   if (!pending) return;
@@ -86,6 +88,19 @@ async function refresh(older = false) {
 }
 async function submit() {
   const saved = read() || { investigationKey: key() };
+  // Another tab may have settled or replaced the request shown on this button.
+  if (displayedRequestId !== saved.pending?.requestId) {
+    if (saved.pending) {
+      restorePending(saved.pending);
+      status(pendingConfirmation);
+    } else {
+      form.reset();
+      restorePending(null);
+      if (saved.recorded) await refresh();
+      else status('The saved submission changed. Check the current offer before filing.');
+    }
+    return;
+  }
   if (!saved.pending) {
     saved.pending = { requestId: crypto.randomUUID(), expectedTermsVersion: project.version, expectedRevision: project.revision,
       criterion: byId('criterion').value, sourceUrl: byId('source').value.trim(),

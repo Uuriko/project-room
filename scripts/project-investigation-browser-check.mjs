@@ -42,13 +42,26 @@ try {
   await page.getByRole('button', { name: 'Submit finding' }).click();
   await page.getByText('Your finding may already be recorded.', { exact: false }).waitFor();
   await page.reload();
-  await page.getByRole('button', { name: 'Retry saved submission' }).click();
+  const retry = page.getByRole('button', { name: 'Retry saved submission' });
+  await retry.waitFor();
+  const otherTab = await context.newPage();
+  await otherTab.goto(url);
+  const otherSubmissions = [];
+  otherTab.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/investigations')) otherSubmissions.push(request.postDataJSON());
+  });
+  await otherTab.getByRole('button', { name: 'Retry saved submission' }).click();
+  await otherTab.getByRole('button', { name: 'Submit finding' }).waitFor();
+  assert.deepEqual(otherSubmissions, [submissions[0]], 'the other tab confirmed the exact original request once');
+  // The first tab still displays Retry after the second tab confirmed that request.
+  await retry.click();
   await page.getByRole('button', { name: 'Submit finding' }).waitFor();
-  assert.equal(submissions.length, 2);
-  assert.deepEqual(submissions[1], submissions[0]);
+  await page.waitForFunction(() => !document.getElementById('send').disabled);
+  assert.equal(submissions.length, 1, 'the stale tab sent no additional filing POST');
+  await otherTab.close();
   const journal = 'project-discovery/commons/' + id;
   const history = () => store.db.prepare('SELECT outcome_json FROM public_work_requests WHERE offer_id=? ORDER BY rowid').all(journal).map(row => JSON.parse(row.outcome_json));
-  assert.equal(history().length, 1);
+  assert.equal(history().length, 1, 'a stale Retry must not create a second finding');
   // The separate authenticated reviewer API creates this response; this smoke
   // exercises the browser's actual private status fetch once it exists.
   const review = { kind: 'question', message: 'Which filename works?', recordedAt: new Date().toISOString() };
@@ -104,7 +117,7 @@ try {
   await resumed.getByRole('button', { name: 'Check for a reply' }).click();
   await resumed.getByText('The private receipt is no longer available.').waitFor();
   assert.equal(await resumed.locator('#findings article').count(), 0);
-  console.log('Browser investigation passed: lost-response retry, reviewer question, linked follow-up, browser resume and fresh-profile isolation, withdrawal before retry and closed private history.');
+  console.log('Browser investigation passed: two-tab lost-response retry with no extra POST, reviewer question, linked follow-up, browser resume and fresh-profile isolation, withdrawal before retry and closed private history.');
 } finally {
   if (browser) await browser.close();
   server.closeStreams(); server.closeAllConnections();
