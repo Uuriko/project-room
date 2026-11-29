@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import {
-  MAX_FAILURES, MAX_MESSAGE, annotation, decodeXml, parseJunit, report, summaryMarkdown,
+  MAX_FAILURES, MAX_MESSAGE, annotation, parseJunit, report, summaryMarkdown,
 } from "../scripts/report-test-failures.mjs";
 import { RESULTS_FILE, ciArgs } from "../scripts/browser-ci.mjs";
 import { canonicalBrowserScript } from "../scripts/browser-suites.mjs";
@@ -21,7 +21,8 @@ function tmp(t) {
 }
 
 test("parseJunit reads one pass, two failures and one skip from the fixture", () => {
-  const { cases, totals } = parseJunit(xml, { cwd: RUNNER_CWD });
+  const { complete, cases, totals } = parseJunit(xml, { cwd: RUNNER_CWD });
+  assert.equal(complete, true);
   assert.deepEqual(cases.map(c => c.status), ["passed", "failed", "failed", "skipped"]);
   assert.deepEqual(totals, { tests: 4, pass: 1, fail: 2, cancelled: 0, skipped: 1, todo: 0, duration_ms: 9312.4 });
   const [, assertion, timeout, skipped] = cases;
@@ -86,17 +87,41 @@ test("output is capped at MAX_FAILURES entries and MAX_MESSAGE characters", () =
   assert.match(summary, /…and 10 more\. Full results: `test-results\/browser-junit\.xml`/);
 });
 
-test("a crashed suite process reports its exit code; a truncated file warns instead of throwing", () => {
+test("a crashed suite process reports its exit code", () => {
   const crashed = `<testsuites><testcase name="inbox-browser-check.mjs" time="95.3" classname="test" file="/r/scripts/inbox-browser-check.mjs" failure="test failed">
     <failure type="testCodeFailure" message="test failed">
 [Error: test failed] { code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', cause: 'test failed', exitCode: null, signal: 'SIGKILL' }
     </failure></testcase></testsuites>`;
   const { failures } = report(crashed, { cwd: "/r" });
   assert.equal(failures[0].message, "test failed (signal SIGKILL)");
-  const { annotations, summary } = report("<?xml version=\"1.0\"?><testsuites>", {});
-  assert.deepEqual(annotations, ["::warning title=browser tests::no test cases found in test-results/browser-junit.xml; the run may have died before node --test wrote results"]);
-  assert.equal(summary, "**Browser tests:** 0 passed, 0 failed.\n");
-  assert.equal(decodeXml("&lt;a&gt; &amp; &#10;&#x41;&amp;quot;"), '<a> & \nA"');
+});
+
+test("JUnit parses single-quoted attributes and keeps quoted log tags out of failure evidence", () => {
+  const sample = `<testsuite name='inbox'>
+    <testcase name='quote &apos;ok&apos;' time='0.1'>
+      <system-out><![CDATA[<failure message="not a failure"/><testcase name="ghost"/>]]></system-out>
+    </testcase>
+    <testcase name='failed &gt; again' time='0.2'><error>Detail &lt;element&gt;</error></testcase>
+  </testsuite>`;
+  const { complete, cases, failures } = report(sample);
+  assert.equal(complete, true);
+  assert.deepEqual(cases.map(({ name, status }) => [name, status]), [
+    ["quote 'ok'", "passed"], ["failed > again", "failed"],
+  ]);
+  assert.equal(failures[0].message, "Detail <element>");
+});
+
+test("truncation and invalid XML produce no passing or partial browser evidence", () => {
+  for (const input of ['<testsuites><testcase name="completed"/><testcase name="open">',
+    '<!DOCTYPE testsuites><testsuites><testcase name="claimed"/></testsuites>',
+    '<testsuites><testcase name="&#x110000;"/></testsuites>']) {
+    const { complete, cases, totals, annotations, summary } = report(input);
+    assert.equal(complete, false);
+    assert.deepEqual(cases, []);
+    assert.deepEqual(totals, {});
+    assert.deepEqual(annotations, ["::warning title=browser tests::incomplete or invalid JUnit evidence in test-results/browser-junit.xml; no results reported"]);
+    assert.equal(summary, "**Browser tests:** incomplete JUnit evidence. No results reported.\n");
+  }
 });
 
 test("the CLI prints annotations, appends to $GITHUB_STEP_SUMMARY and exits 0; a missing file only warns", (t) => {

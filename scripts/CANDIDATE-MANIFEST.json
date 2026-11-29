@@ -213,7 +213,7 @@
     "scripts/deploy-recovery.mjs": "sha256:0bce7a1ea4d2beff4e15d3383383950cd3c14b5e7ecc8e8dfa640211c4617d04"
   },
   "packages": {
-    "package-lock.json": "sha256:97f950336aea1338aba623810f8cb6ffd5acfc32b43324d71f70019d9f805777",
-    "package.json": "sha256:8748147e0fd34f2eed820966c0eb74a385988778b6faf4302bab986caf88d00e"
+    "package-lock.json": "sha256:76bd9676a6ea4eff4ac5d27214edcdb2a3ba401fc8c6172a99b18e33986fd651",
+    "package.json": "sha256:70e79e2035df3b2dc90fa2df519ee235ca819f28a46165e03579f6d2caf03625"
   }
 }

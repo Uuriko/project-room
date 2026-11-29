@@ -18,24 +18,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { unitPlan, parseShard } from "./unit-shards.mjs";
 import { parseFailingTests } from "./failing-tests.mjs";
-
-const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
-
-function decodeXml(text) {
-  return String(text ?? "").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
-    if (e[0] === "#") {
-      const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
-    }
-    return XML_ENTITIES[e.toLowerCase()] ?? m;
-  });
-}
-
-function xmlAttributes(text) {
-  const out = {};
-  for (const m of String(text).matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"/g)) out[m[1]] = decodeXml(m[2]);
-  return out;
-}
+import { parseJunitEvidence, readJunitXml } from "./junit-evidence.mjs";
 
 function junitDisplayPath(file, cwd) {
   if (!file) return "";
@@ -64,7 +47,7 @@ const FILE_LIKE = /\.(?:test\.)?[cm]?[jt]s$/;
  * the merge gate can fail closed on the shard's own status.
  */
 export function parseJunitFileDurations(xml, { cwd = process.cwd() } = {}) {
-  const text = String(xml ?? "");
+  const { cases, suites } = parseJunitEvidence(xml);
   const totals = new Map();
   const add = (file, seconds) => {
     const key = junitDisplayPath(file, cwd);
@@ -72,32 +55,19 @@ export function parseJunitFileDurations(xml, { cwd = process.cwd() } = {}) {
     if (!key || !Number.isFinite(secs) || secs < 0) return;
     totals.set(key, (totals.get(key) ?? 0) + Math.round(secs * 1000));
   };
-  // Token scan in document order so a testcase can inherit the file from
-  // its enclosing testsuite, and so a file-named suite's time is only used
-  // when none of its testcases contributed.
-  const TAG_PATTERN = /<(testsuite|testcase)\b((?:\s+[\w:.-]+\s*=\s*"[^"]*")*)\s*(\/?)>|<\/testsuite\s*>/g;
-  const suiteStack = [];
-  const suitesWithCases = new Set();
-  let m;
-  while ((m = TAG_PATTERN.exec(text))) {
-    if (m[0].startsWith("</")) {
-      const suite = suiteStack.pop();
-      if (suite && FILE_LIKE.test(suite.name) && !suitesWithCases.has(junitDisplayPath(suite.name, cwd))) {
-        add(suite.name, suite.time);
-      }
-      continue;
+  const filesWithCases = new Set();
+  for (const { attributes, suite } of cases) {
+    let file = attributes.file;
+    for (let parent = suite; !file && parent; parent = parent.parent) {
+      if (FILE_LIKE.test(parent.attributes.name ?? "")) file = parent.attributes.name;
     }
-    const attrs = xmlAttributes(m[2]);
-    if (m[1] === "testsuite") {
-      if (!m[3]) suiteStack.push({ name: attrs.name ?? "", time: attrs.time });
-      else if (FILE_LIKE.test(attrs.name ?? "")) add(attrs.name, attrs.time);
-    } else {
-      const file = attrs.file || [...suiteStack].reverse().map((s) => s.name).find((name) => FILE_LIKE.test(name ?? ""));
-      if (file) {
-        add(file, attrs.time);
-        suitesWithCases.add(junitDisplayPath(file, cwd));
-      }
-    }
+    if (!file) continue;
+    add(file, attributes.time);
+    filesWithCases.add(junitDisplayPath(file, cwd));
+  }
+  for (const { attributes } of suites) {
+    const file = attributes.name ?? "";
+    if (FILE_LIKE.test(file) && !filesWithCases.has(junitDisplayPath(file, cwd))) add(file, attributes.time);
   }
   return Object.fromEntries([...totals.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
@@ -105,7 +75,7 @@ export function parseJunitFileDurations(xml, { cwd = process.cwd() } = {}) {
 export function readJunitFileDurations(path, options = {}) {
   try {
     if (!path || !existsSync(path)) return {};
-    return parseJunitFileDurations(readFileSync(path, "utf8"), options);
+    return parseJunitFileDurations(readJunitXml(path), options);
   } catch {
     return {};
   }
