@@ -18,7 +18,7 @@ import { hasWakeSubscription, sleeperWakeEnabled } from "./sleeper-wake.mjs";
 import { isCurrentRoom, readCurrentRecord, readCurrentWakePolicyState } from "./current-room-repository.mjs";
 import { scopedReceiverPrefixes } from "./room-key-presence.mjs";
 import { observeSelectedRuns } from "./request-runs.mjs";
-import { mentionActivity } from "./mention-lifecycle.mjs";
+import { mentionActivity, MENTION_SILENCE_MS } from "./mention-lifecycle.mjs";
 
 const READ_STATES = new Set(["acknowledged", "responded"]);
 
@@ -66,6 +66,50 @@ function receiverRoutes(store, state, roomId, senderId, memberId, now, leases) {
   return { route, leaseExpiresAt: lease ? new Date(lease.lease_expires_at).toISOString() : null, alternateAvailable };
 }
 
+function listenerLeaseQuery(db) {
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_wake_listener_leases'").get()
+      ? db.prepare("SELECT room_key, listener_id, lease_expires_at FROM agent_wake_listener_leases WHERE agent_id=? AND room_key IN ('',?)")
+      : null;
+}
+
+function nextSenderAction(activity, route) {
+  switch (activity) {
+    case 'silent':
+      return route === 'listener' || route === 'alternate' ? 'check_recipient_progress' : 'check_receiver_connection';
+    case 'responded': return 'read_reply';
+    case 'declined':
+    case 'cancelled': return 'none';
+    case 'needs_input':
+    case 'error':
+    case 'needs_attention':
+    case 'run_unconfirmed': return 'inspect_request';
+    case 'waiting': return 'wait_for_activity';
+    default: return 'await_reply';
+  }
+}
+
+// Called inside the authorized selected-request read. Bind the lookup to its
+// immutable opening event so older requests work outside the recent-list window.
+export function selectedMentionReceipt(store, roomId, request, viewerId, legacyState = null) {
+  if (request.requesterId !== viewerId) return undefined;
+  const row = store.db.prepare(`SELECT m.state, m.created_at AS createdAt,
+      o.acknowledged, o.responded_at AS respondedAt
+    FROM mention_states m LEFT JOIN mention_observations o
+      USING (room_id, message_event_id, mentioned_member_id)
+    WHERE m.room_id=? AND m.message_event_id=? AND m.mentioned_member_id=?`)
+    .get(roomId, request.openingEventId, request.recipientId);
+  if (!row) return undefined;
+  const state = legacyState ?? readCurrentWakePolicyState(store, roomId, [viewerId, request.recipientId]);
+  if (state.members[request.recipientId]?.kind !== 'agent') return undefined;
+  const now = store.now();
+  const receiverStatus = receiverRoutes(store, state, roomId, viewerId, request.recipientId, now, listenerLeaseQuery(store.db));
+  const run = observeSelectedRuns(store, roomId, [request])[request.id];
+  const activity = mentionActivity(row, now, request, run);
+  return { activity, receiverStatus, observedAt: new Date(now).toISOString(),
+    firstActivityDueAt: new Date(row.createdAt + MENTION_SILENCE_MS).toISOString(),
+    nextAction: nextSenderAction(activity, receiverStatus.route) };
+}
+
 export function listMentionReceipts(store, token, roomId, expectedSessionBinding = null) {
   const auth = store.authenticate(token, roomId, expectedSessionBinding);
   return store.transaction(() => {
@@ -89,9 +133,7 @@ export function listMentionReceipts(store, token, roomId, expectedSessionBinding
       ? readCurrentWakePolicyState(store, roomId, [senderId, ...rows.map(row => row.memberId)])
       : store.room(roomId).state;
     const now = store.now();
-    const leases = store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_wake_listener_leases'").get()
-      ? store.db.prepare("SELECT room_key, listener_id, lease_expires_at FROM agent_wake_listener_leases WHERE agent_id=? AND room_key IN ('',?)")
-      : null;
+    const leases = listenerLeaseQuery(store.db);
     const routes = new Map();
     for (const { memberId } of rows) {
       if (!routes.has(memberId)) routes.set(memberId, receiverRoutes(store, state, roomId, senderId, memberId, now, leases));

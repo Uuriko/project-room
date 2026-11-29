@@ -15,7 +15,7 @@ import { MAX_MESSAGE_BODY_CHARS } from "../src/events.js";
 export const MENTION_STATES = Object.freeze(["delivered", "acknowledged", "responded", "timed_out"]);
 
 // Sender feedback is independent of the room's longer escalation deadline.
-const MENTION_SILENCE_MS = 10_000;
+export const MENTION_SILENCE_MS = 10_000;
 export function mentionActivity(row, now, request = null, run = null) {
   if (request?.status === "cancelled" || request?.status === "declined") return request.status;
   if (request?.status === "answered") return "responded";

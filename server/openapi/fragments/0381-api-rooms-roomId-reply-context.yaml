@@ -1,7 +1,7 @@
   /api/rooms/{roomId}/reply-context:
     get:
       summary: One reply request with its thread context
-      description: Member read. `requestMessageId` is required; `cursor` and `limit` page the context. Additive `preparation` supplies current room purpose, versioned instructions and the current linked work record from the same read transaction. Its `evaluatedThrough` can be newer than the frozen conversation page horizon. Other work, unrelated messages, private Inbox content and external resource retrieval are excluded. Reading does not acknowledge or execute work.
+      description: Member read. `requestMessageId` is required; `cursor` and `limit` page the context. Additive `preparation` supplies current room purpose, versioned instructions and the current linked work record from the same read transaction. Its `evaluatedThrough` can be newer than the frozen conversation page horizon. Other work, unrelated messages, private Inbox content and external resource retrieval are excluded. Reading does not acknowledge or execute work. For the sender of a formal request that mentions its agent recipient, current.mentionReceipt reports exact-request activity, current receiverStatus, observedAt, firstActivityDueAt and nextAction. The ten-second deadline starts at the recorded mention. Route availability alone cannot confirm a reply.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: requestMessageId
