@@ -56,6 +56,7 @@ const BROWSER_EXACT = new Set([
   "scripts/browser-ci-durations.json",
   "scripts/test-env.sh",
   "scripts/report-test-failures.mjs",
+  "scripts/junit-evidence.mjs",
 ]);
 
 function globToRegExp(pattern) {

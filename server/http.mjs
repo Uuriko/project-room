@@ -363,6 +363,9 @@ const JSON_BODY_BYTES = 16384;
 const rateHash = value => createHash("sha256").update(String(value)).digest("hex");
 // A lagging stream that still has not drained its final event by now is dropped.
 const STREAM_DRAIN_GRACE_MS = 5000;
+// The scoped Muse receiver renews its waiting stream every 12 seconds.
+// An open response can outlive a sleeping or disconnected laptop.
+const SCOPED_RECEIVER_WAITING_MS = 24000;
 // Stream admission (R-16.5): the server-wide ceiling bounds total SSE load;
 // the per-room share keeps any single room from holding more than half of
 // the pool, so one fully-watched room cannot refuse streams to every other
@@ -424,7 +427,7 @@ export const HOUSEKEEPING_WRITE_PER_MINUTE = 240;
 export const HOUSEKEEPING_WRITE_ROUTES = Object.freeze(new Set(["cursor", "presence", "activity-read", "activity-read-all", "read-horizon", "saved"]));
 export function createRoomServer({ store, origin, instanceCard, hostedDiscovery = false, assetRoot = new URL("../", import.meta.url), streamInterval = STREAM_INTERVAL_DEFAULT_MS, streamQueueCap = 65536, trustedLocalProxy = false,
   assetFallbacks = {}, loadAsset = defaultAssetLoader(assetRoot, assetFallbacks), gzipAsset = null, resolveClientAddress = req => clientAddress(req, trustedLocalProxy),
-  resolveRequestSignal = () => null, syntheticInboxTransport = null, channelWebhooks = null, cookieNamespace = "",
+  receiverElapsedNow = () => performance.now(), resolveRequestSignal = () => null, syntheticInboxTransport = null, channelWebhooks = null, cookieNamespace = "",
   telegram = telegramConfig(), telegramStatus = store?.telegramLiveStatus ?? new TelegramLiveStatus(), channelTransports = null,
   googleAuth = null, gmailAuth = null, directSendFetch = null, enableDeferredInbox = false,
   sendBudgetRegistry = null, sendBudgetEnv = null, // per-connection send budgets (task #41); null = build from env
@@ -1169,10 +1172,20 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
     if (streams.size >= STREAM_POOL_LIMIT || sameRoom >= STREAM_PER_ROOM_LIMIT || sameCredential >= 3) reject(429, "stream_limit", "Close another room connection before opening more");
     const agentReceiver = auth.member.kind === "agent";
     const connectedThrough = agentReceiver ? store.headSequence(roomId) : null;
+    let advertisedAt = receiverState ? store.now() : null;
+    const advertisedElapsedAt = receiverState ? receiverElapsedNow() : null;
     res.writeHead(200, { "Content-Type": "text/event-stream", "Connection": "keep-alive", "X-Accel-Buffering": "no" });
     res.flushHeaders();
     const entry = { credentialHash: auth.credentialHash, sessionBinding: binding, memberId: auth.member.id, roomId, res, receiverScope,
-      ...(receiverState ? { receiverWaitingSince: new Date().toISOString() } : {}),
+      get receiverWaitingSince() {
+        if (advertisedAt === null) return null;
+        const age = store.now() - advertisedAt;
+        if (age < 0 || Math.max(age, receiverElapsedNow() - advertisedElapsedAt) >= SCOPED_RECEIVER_WAITING_MS) {
+          advertisedAt = null;
+          return null;
+        }
+        return new Date(advertisedAt).toISOString();
+      },
       ...(agentReceiver ? { connectedThrough, receiverCursor: after,
         stillAuthorized: () => {
           try { return store.authenticate(token, roomId, binding).member.id === auth.member.id; }
@@ -4571,7 +4584,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           if (current.member.id !== auth.member.id) reject(403, "access_denied", "The acting identity changed");
           if (current.kind === "api-key" && !(current.apiKeyScopes ?? []).some(scope => scope === "rooms:write" || scope === "rooms:*")) reject(403, "insufficient_scope", "API key lacks rooms:write");
           return action === "follow-up"
-            ? store.publicWorkSuccessors.create(roomId, current.member.id, pathId(publicWorkFollowUpMatch[2]), data)
+            ? store.publicWorkSuccessors.create(roomId, current.member.id, pathId(publicWorkFollowUpMatch[2]), data, { allowNew: false })
             : store.publicWorkReviews[action](roomId, current.member.id, pathId(publicWorkRoomReviewMatch[2]), data);
         });
         return json(res, 200, result);
@@ -4586,10 +4599,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
             const current = roomAuth(selected, roomId, fence);
             if (current.member.id !== auth.member.id) reject(403, "access_denied", "The acting identity changed");
             if (current.kind === "api-key" && !(current.apiKeyScopes ?? []).some(scope => scope === "rooms:write" || scope === "rooms:*")) reject(403, "insufficient_scope", "API key lacks rooms:write");
-            if (projectOfferClaimsMatch) return store.publicWorkClaims.enable(roomId, current.member.id, pathId(projectOfferClaimsMatch[2]), data);
+            if (projectOfferClaimsMatch) return store.publicWorkClaims.enable(roomId, current.member.id, pathId(projectOfferClaimsMatch[2]), data, { allowNew: false });
             return projectOfferActionMatch
-              ? store.projectOffers.transition(roomId, current.member.id, pathId(projectOfferActionMatch[2]), projectOfferPublishMatch ? "publish" : "withdraw", data)
-              : store.projectOffers.create(roomId, current.member.id, data);
+              ? store.projectOffers.transition(roomId, current.member.id, pathId(projectOfferActionMatch[2]), projectOfferPublishMatch ? "publish" : "withdraw", data, { allowNew: false })
+              : store.projectOffers.create(roomId, current.member.id, data, { allowNew: false });
           });
           return json(res, projectOfferActionMatch ? 200 : 201, outcome);
         }
@@ -5956,7 +5969,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           [ATTR.ROOM_ID]: roomId, [ATTR.INGRESS]: "api" } });
         try {
           if (typeof command?.type === "string") inboundSpan.setAttribute(ATTR.EVENT_TYPE, command.type);
-          const result = store.command(selected.token, roomId, command, fence, { listenerToken: req.headers["x-room-listener-token"] });
+          const result = store.command(selected.token, roomId, command, fence, { listenerToken: req.headers["x-room-listener-token"], allowPublicWorkPublication: false });
           if (!result?.duplicate && result?.event?.type === "message.posted") clearBeat(typingBeats, roomId, result.event.actorId);
           const messageId = result?.event?.data?.messageId ?? result?.event?.id;
           if (typeof messageId === "string") inboundSpan.setAttribute(ATTR.MESSAGE_ID, messageId);

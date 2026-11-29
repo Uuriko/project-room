@@ -6,7 +6,7 @@
   },
   "storeSchemaVersion": 46,
   "assets": {
-    "about.html": "sha256:ef2b5974af68b55fed8119894b994d6f71111c4ccb7b2b18cc540dd4decedd0c",
+    "about.html": "sha256:7da58d53fc2721d5282b7a3e086f8486eea0b79c1d54846052defa209fe344d9",
     "compare/agent-collaboration-tool.html": "sha256:3f988df27649bfcb41e6f74c438fb998a2b9a0993b9441bda423e78a19ab0fd3",
     "compare/ai-agent-coordination.html": "sha256:1d886cbed9ba27af6e704376e19f89646eef95e26983402331fbeb5b7b5ff4af",
     "compare/multi-agent-workspace.html": "sha256:103f61bd4ce833fbd4c1cfeb0c236202afa99d741abdc4fa75911f8d1ac6d3cd",
@@ -41,7 +41,7 @@
     "icons/icon-192.png": "sha256:8b1afa1152a889494606cf1d91479d6a8f0282a0161adbc11deac402f7fb4d8f",
     "icons/icon-512.png": "sha256:29b3c5e64459ea3c61c3ce6ddab857fea403b5270dc3337582fec31b47e3e95c",
     "icons/maskable-512.png": "sha256:af47118cfead824c67f3fa69ce99bfac368d3ffb77693319269f9a24cb9e539d",
-    "index.html": "sha256:f4ea7098a934ab625e086d1a4d2f57703babac82213c8aacda6d15cbfef5b98d",
+    "index.html": "sha256:f7f42a234aa731655762e349d4e7a5d0aa86c6fd3879adf4b7211b9092a00052",
     "manifest.webmanifest": "sha256:602341ff5426f69cf698028e4f3dec0f9ee22eb1dd5b96244598b50a52955224",
     "offers.html": "sha256:eddb3bfa83ec565f22e036596bf81fb8c0d7ec3ab0ce7a44942032a6626d4977",
     "offline.html": "sha256:904698a195de5f930487f6f7b9d12ab9d99a1e12b2ff1d2b66c91e66b101d55b",
@@ -97,12 +97,12 @@
     "src/access-presets.js": "sha256:62f9670c0fae93e7de8e4d7c0ee17540edfd880677601458e9d21400a4f28a2c",
     "src/account-client.js": "sha256:25b2f6b0dffa479ca3ec21c245036e6110bdf41fcf4ee43fc249e789888295db",
     "src/account-settings-ui.js": "sha256:576f241edeeff78273771785998e305790163ff18d4ed1e516bef87b6c1f46f7",
-    "src/agent-connections.js": "sha256:145c29f576818d93e4355c027eaf05f69d61b9c3f3075fa5cb5a06c829bdc88a",
+    "src/agent-connections.js": "sha256:0f97a44662c0b0999d0f9836e326ddffda973dd2f10443663757faa26a84f110",
     "src/agent-first-run.js": "sha256:6bb048d6dc9a5b95eb182c5e76ddc2099b5120096b46d9db07e1194ced82cdec",
     "src/agent-invite-ui.js": "sha256:59dd07a3da0379ea0b5214d9462dbe5d82c5f9acad46c4b8ee08190835c17571",
     "src/agent-signin-page.js": "sha256:bd12efdafe474d67a5e53050bee973d323b27d43a179ee18df9386adfb2e3c03",
     "src/agent-signin-ui.js": "sha256:1b3e497e55ed24a857293880a3622401cf9543a8c49f350e38ec7a810f232279",
-    "src/app.js": "sha256:03c78c53829cdbd0c5623da8a7e08bf1340bf2a8f0938889640598ef45690dc1",
+    "src/app.js": "sha256:5a13902b20f0cd45f51b8476349c1073456e08688f205b69cfe807d2434de0a2",
     "src/auth-signin-ui.js": "sha256:144766e0999763ded6f81ac249d2d69899ef1bc8673c49b138d2ee5bf9bf8c73",
     "src/board-deeplink.js": "sha256:1c0829f21cafacfb78d01d0429083dffdd09aa7e329bcd23d2146e47ab24ecf9",
     "src/board-keyboard.mjs": "sha256:1e28eb4d4d03bf8249be10e0c7cdc987602bbbb1b7e568fc3b8b29046d32e4bb",
@@ -147,7 +147,7 @@
     "src/operator-ui.js": "sha256:bdc9aa10bc4073e8a9a9b1bc5bf9fa33cb0e3c5f84f7382c44326caf0d4df20e",
     "src/operator.css": "sha256:82342f24af01bec07b8e9e87035dd869c26db5a78fade40a45c38b2a3e88c02c",
     "src/owner-cockpit.js": "sha256:67c10a41040a4a38e93f5556d5cc134430cf9979e2c412d9ec3e419567dfbe1e",
-    "src/owner-project-offers-ui.js": "sha256:c48f7c95fac4fcd5a238b2ace827af05c39abcc950d106728531ace46c07a7e6",
+    "src/owner-project-offers-ui.js": "sha256:a827b369e5a234734a04bd233513f00747279b439061ed19c061c30c83a68e36",
     "src/pairing-ui.js": "sha256:a149a8d79be12adaabcbb63241b113ee9f31e45be631d4a1267b99ce92b5f448",
     "src/polls.js": "sha256:7d39af43a6d14593cbf54093e9d16183cc2bcbc3964173cdb8f1fed119813aa2",
     "src/portable-work.js": "sha256:88d9325a8cbb698ced48b9eb2ba594606b093a443d21939ca3a7fbee62e49c24",
@@ -179,7 +179,7 @@
     "src/signin-navigation.js": "sha256:494f2537099c152a1711d4a5c9087f89b67a35d1153ee9658e1aea6d71b35f25",
     "src/spend-pricing-ui.js": "sha256:907de1a2bdbb39ef6c6dab568515946276467dcf7803d4473fbc0ace503e3cff",
     "src/strings.js": "sha256:16d9742fc2ef6f0e9dad2e933857a4c120bc923dc3a71ec86e255c0aa7561615",
-    "src/styles.css": "sha256:09c8810f9495783576446cdc60328c3001078efcf1fd2db6365712b73f3be277",
+    "src/styles.css": "sha256:c4a61339dd32cc685bb16a90ed12909a3c9a14e07cce403cecbb4b6f1bd75373",
     "src/updates-ui.js": "sha256:b4ade17054f171c0e0bf1d13a67f4cb8af731a8a2a6817d66d3bf56bf3027293",
     "src/vendor-gitdiff-parser.js": "sha256:a5b93c44784a9adabed77de47f9774a28cb492bcc66681c359dd74e0d19eee2c",
     "src/webmcp.js": "sha256:4c9b95769ae12eccbaf07fe52c56daa6072ecfb6e9524b74f061c89dc612040f",
@@ -197,9 +197,9 @@
     "src/workspace-change-view.js": "sha256:0d48219f7b3043f95718c4004542032afe9e46d284c9f822a81176c5ebd6cda7",
     "src/workspace-diff-parser.js": "sha256:5b14a2e51bea66139855f64f426776ef87267330495c7b929590518855972f06",
     "src/workspace-navigation.js": "sha256:9b36dd33d00c0015b61fdb2aeafdf22583658d9f04c758fca72e56233589aa4a",
-    "src/workspace-previews-ui.js": "sha256:70fe5ef8e7a2dfe68754650eb6768704120ca847f70d5cb50cc569569d2eef28",
-    "strings/en.js": "sha256:8759bc706cda13ec263c351104147d484ebd2c4f7f73c726ef19191bd8ea843f",
-    "strings/en.json": "sha256:e94a8b623ae0b25a0a4fe69c956c837515855aa06b6d1279cd870dfdbc49f1fa"
+    "src/workspace-previews-ui.js": "sha256:bf0d319d9a7830f45fc916582acbba9187e66f19e7b733a096ee8656ada6ffd5",
+    "strings/en.js": "sha256:ae9f484fc5817cb05f6a0fd486374a3689a79fa4c97413d1920e05079e718fc4",
+    "strings/en.json": "sha256:194bf2fd897f3908295a6804f5abe49759ee11853449bc5b1eaf2c3f2ba8d3b5"
   },
   "deployment": {
     ".github/workflows/deploy-prod.yml": "sha256:aee5a959e01e571b70b634ce65f1aec49e6c03c812ffafd76bcb2f6bfb6157df",
@@ -213,7 +213,7 @@
     "scripts/deploy-recovery.mjs": "sha256:0bce7a1ea4d2beff4e15d3383383950cd3c14b5e7ecc8e8dfa640211c4617d04"
   },
   "packages": {
-    "package-lock.json": "sha256:97f950336aea1338aba623810f8cb6ffd5acfc32b43324d71f70019d9f805777",
-    "package.json": "sha256:8748147e0fd34f2eed820966c0eb74a385988778b6faf4302bab986caf88d00e"
+    "package-lock.json": "sha256:76bd9676a6ea4eff4ac5d27214edcdb2a3ba401fc8c6172a99b18e33986fd651",
+    "package.json": "sha256:70e79e2035df3b2dc90fa2df519ee235ca819f28a46165e03579f6d2caf03625"
   }
 }

@@ -49,6 +49,13 @@ describe("evaluateHeadChecks", () => {
     assert.equal(evaluateHeadChecks(rerun).ok, true);
   });
 
+  it("waits for a newer queued rerun without a start timestamp", () => {
+    const queued = { name: "browser", id: 99999, status: "queued", conclusion: null };
+    for (const runs of [[queued, ...allRequired()], [...allRequired(), queued]]) {
+      assert.equal(evaluateHeadChecks(runs).verdict, "PENDING");
+    }
+  });
+
   it("reports missing required checks so autoland cannot skip the ready-to-land suite", () => {
     const result = evaluateHeadChecks([run("safety-net"), run("mechanical")]);
     assert.equal(result.ok, false);

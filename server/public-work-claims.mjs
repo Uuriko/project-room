@@ -9,6 +9,8 @@ import { PublicWorkSettlement, publicWorkRewardMillis } from './public-work-sett
 import { isUnpublished } from './legal-store.mjs'; // operator unpublish hides a room or receipt from every public read
 import { receiptVisibilitySqlFor, recordedReceiptsOptOut } from './public-visibility.mjs'; // the authoritative recorded opt-out hides the room's receipts from non-members too
 
+import { assertPublicWorkPublication } from './project-offers.mjs';
+
 export const publicWorkClaimsSchema = `
 CREATE TABLE IF NOT EXISTS public_work_tasks (
   offer_id TEXT PRIMARY KEY, namespace_key TEXT NOT NULL, room_id TEXT NOT NULL,
@@ -464,7 +466,7 @@ export class PublicWorkClaims {
       expectedTermsVersion: published.version, repositoryRef: row.repository_ref, files: JSON.parse(row.files_json) });
     return { seeded: true, offerId, round };
   }
-  enable(roomId, actorId, offerId, input) {
+  enable(roomId, actorId, offerId, input, { allowNew = true } = {}) {
     shape(input, ['requestId', 'expectedRevision', 'expectedTermsVersion', 'repositoryRef', 'files']);
     check(identifier(offerId) && Number.isSafeInteger(input.expectedRevision) && input.expectedRevision > 0
       && Number.isSafeInteger(input.expectedTermsVersion) && input.expectedTermsVersion > 0, 'Expected offer revision and terms version required');
@@ -475,6 +477,7 @@ export class PublicWorkClaims {
       this.store.projectOffers.requireOwner(roomId, actorId);
       const reference = { offer_id: offerId };
       return this.request(reference, `owner:${roomId}:${actorId}`, 'enable', input, () => {
+        assertPublicWorkPublication(allowNew);
         const row = this.db.prepare('SELECT * FROM project_offers WHERE offer_id=? AND room_id=?').get(offerId, roomId);
         if (!row) fail(404, 'offer_not_found', 'Offer not found');
         if (row.revision !== input.expectedRevision || row.version !== input.expectedTermsVersion) fail(409, 'stale_offer', 'Offer changed; read it again');

@@ -9,6 +9,10 @@ import { currentInviteContext, isCurrentRoom, readCurrentWorkItem } from './curr
 
 const fail = (status, code, message) => { throw Object.assign(new Error(message), { status, code }); };
 const check = (ok, message) => { if (!ok) fail(422, 'invalid_project_offer', message); };
+
+export function assertPublicWorkPublication(allowNew) {
+  if (!allowNew) fail(409, 'public_work_publication_closed', 'New public work publication is closed.');
+}
 const shape = (value, required, optional = []) => {
   check(value && typeof value === 'object' && !Array.isArray(value), 'Expected an object');
   check(required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => [...required, ...optional].includes(key)), 'Unexpected or missing fields');
@@ -147,7 +151,7 @@ export class ProjectOffers {
       return outcome;
     });
   }
-  create(roomId, actorId, input) {
+  create(roomId, actorId, input, { allowNew = true } = {}) {
     this.requireOwner(roomId, actorId);
     shape(input, ['requestId', 'offerId', 'terms', 'reviewerMemberIds'], ['workItemId']);
     identifier(input.offerId);
@@ -155,6 +159,7 @@ export class ProjectOffers {
     validateReview(this.reviewState(roomId, actorId, input), terms, input);
     const reviewers = [...new Set(input.reviewerMemberIds)];
     return this.request(roomId, actorId, { action: 'create', ...input }, () => {
+      assertPublicWorkPublication(allowNew);
       validateReview(this.reviewState(roomId, actorId, input), terms, input);
       if (this.db.prepare('SELECT offer_id FROM project_offers WHERE offer_id=?').get(input.offerId)) fail(409, 'offer_exists', 'Offer ID already exists');
       if (this.db.prepare('SELECT count(*) AS n FROM project_offers WHERE room_id=?').get(roomId).n >= 100) fail(409, 'offer_limit', 'This room has reached its offer limit');
@@ -163,12 +168,13 @@ export class ProjectOffers {
       return this.record(this.db.prepare('SELECT * FROM project_offers WHERE offer_id=?').get(input.offerId), true);
     });
   }
-  transition(roomId, actorId, offerId, action, input) {
+  transition(roomId, actorId, offerId, action, input, { allowNew = true } = {}) {
     this.requireOwner(roomId, actorId);
     identifier(offerId); shape(input, ['requestId', 'expectedRevision']);
     check(Number.isSafeInteger(input.expectedRevision) && input.expectedRevision > 0, 'Expected revision required');
     check(['publish', 'withdraw'].includes(action), 'Invalid action');
     return this.request(roomId, actorId, { action, offerId, ...input }, () => {
+      if (action === 'publish') assertPublicWorkPublication(allowNew);
       const row = this.db.prepare('SELECT * FROM project_offers WHERE offer_id=? AND room_id=?').get(offerId, roomId);
       if (!row) fail(404, 'offer_not_found', 'Offer not found');
       if (row.revision !== input.expectedRevision) fail(409, 'stale_offer', 'Offer changed; read it again');

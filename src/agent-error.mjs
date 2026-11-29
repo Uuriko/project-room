@@ -36,7 +36,14 @@ const BOND_DM_DATA_SHAPES = {
 // New codes must be born here (registry-born ratchet); the remaining estate
 // migrates surface by surface under the tracking issue filed with this PR.
 // ---------------------------------------------------------------------------
+const staticReviewRecovery = "Read the existing review binding and use its review flow.";
+
 export const ERROR_REGISTRY = {
+  static_review_binding: {
+    status: "action_required", hint: "This PR already uses the Room's static review lane.",
+    next: [command(staticReviewRecovery)],
+    catalog: { http: 409, retry: "no", recovery: staticReviewRecovery }
+  },
   review_runtime_stale: {
     status: "action_required", hint: uiText("agentError.review_runtime_stale.hint"),
     next: [{ command: uiText("agentError.review_runtime_stale.recovery") }],
@@ -406,6 +413,12 @@ export const ERROR_REGISTRY = {
       return [path(taskPath), command(`GET ${taskPath} to read the task — claim.submittedReceiptId names the recorded receipt. For other work, GET /api/public-work/tasks and claim a different task.`)];
     },
     catalog: { http: 409, retry: "no", recovery: "Do not submit again. Read the task (GET /api/public-work/tasks/<taskId>) — claim.submittedReceiptId names the recorded receipt; for other work, list GET /api/public-work/tasks." },
+  },
+  public_work_publication_closed: {
+    status: "action_required",
+    hint: "New public work publication is closed. Use private New work for a new task.",
+    next: [command("Recover a previously recorded publication outcome with its original request ID and unchanged input. Continue existing published work from its current record.")],
+    catalog: { http: 409, retry: "no", recovery: "Use private New work for a new task. Existing published work can still be serviced. Recover a previously recorded publication outcome with its original request ID and unchanged input." },
   },
   // Public-work surface. Verbatim port of the G4 branch (message-shaped:
   // the message names the holder and the lease expiry).

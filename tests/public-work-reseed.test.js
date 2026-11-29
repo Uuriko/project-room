@@ -14,7 +14,7 @@ import { initialRoom } from '../server/bootstrap.mjs';
 import { PublicWorkClaims, publicWorkClaimsSchema, PUBLIC_WORK_STARTER_SEED_IDS, starterRoundId } from '../server/public-work-claims.mjs';
 import { publicWorkClaimFenceSchema, withPublicWorkClaimWriter } from '../server/public-work-claim-fence.mjs';
 import { claimWork } from '../server/work-claims.mjs';
-import { jobByName, jobEnabled, startNodeScheduler, jobNextDue } from '../server/jobs.mjs';
+import { jobByName, jobEnabled, startNodeScheduler } from '../server/jobs.mjs';
 
 // The operator's original starter terms, mirrored from the live board so
 // the fixture anchors the same set production exhausted.
@@ -142,18 +142,15 @@ test('an unanchored store grows nothing', t => {
   assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM project_offers').get().n, 0);
 });
 
-test('the public-work-reseed job is registered and its gate follows the pool', async t => {
+test('the retired scheduler never adds another round to an exhausted public pool', async t => {
   const f = fixture(t);
   const job = jobByName('public-work-reseed');
-  assert.ok(job, 'job registered');
-  assert.equal(jobEnabled(job, {}, f.store), false, 'pool open: keeper stands down');
+  assert.equal(jobEnabled(job, {}, f.store), false);
   for (const id of PUBLIC_WORK_STARTER_SEED_IDS) f.submit(id);
-  assert.equal(jobEnabled(job, {}, f.store), true, 'pool exhausted: keeper is due');
-  const summary = await job.run(f.store, {});
-  assert.equal(summary.seeded, 4);
-  assert.equal(jobEnabled(job, {}, f.store), true, 'historical anchored submission requests only a periodic check');
-  assert.equal(f.service().reseedStarterPool().seeded, 0, 'fresh open work still blocks actual replenishment');
-  assert.equal(f.service().list({ limit: 100 }).claimableCount, 4);
+  assert.equal(f.service().starterPoolPending(), true, 'fixture represents a previously due round');
+  assert.equal(jobEnabled(job, {}, f.store), false);
+  assert.deepEqual(await job.run(f.store, {}), { seeded: 0 });
+  assert.equal(f.service().list({ limit: 100 }).claimableCount, 0);
 });
 
 const assertExactReplenishmentGuard = f => {
@@ -161,7 +158,7 @@ const assertExactReplenishmentGuard = f => {
   const expected = status.available && status.anchored > 0 && status.claimable === 0 && status.due.length > 0;
   const pending=f.service().starterPoolPending();
   if(expected)assert.equal(pending,true,'a truly due anchored pool must request a check');
-  assert.equal(jobEnabled(jobByName('public-work-reseed'), {}, f.store), pending);
+  assert.equal(jobEnabled(jobByName('public-work-reseed'), {}, f.store), false);
   if(!expected)assert.equal(f.service().reseedStarterPool().seeded,0,'a conservative scheduling signal must not bypass exact replenishment rules');
   return expected;
 };
@@ -264,13 +261,22 @@ test('alarm re-arm requests a conservative indexed check without hydrating any p
  assert.equal(f.service().reseedStarterPool().seeded,0,'conservative scheduling never changes exact global-zero replenishment');
 });
 
-test('actual scheduler spaces conservative no-op reseed checks by its existing cadence',async t=>{
- const f=fixture(t);for(const id of PUBLIC_WORK_STARTER_SEED_IDS)f.submit(id);assert.equal(f.service().reseedStarterPool().seeded,4);
- let now=Date.now(),calls=0;f.store.now=()=>now;const reseed=f.store.publicWorkClaims.reseedStarterPool.bind(f.store.publicWorkClaims);f.store.publicWorkClaims.reseedStarterPool=()=>{calls++;const result=reseed();assert.equal(result.seeded,0);return result;};
- const scheduler=startNodeScheduler({store:f.store,now:()=>now,tickMs:0,env:{GROWTH_WATCH_INTERVAL_MS:'0',ROOM_PATROL_ENABLED:'0'},fetchImpl:async()=>{throw Error('unexpected external scheduler call');}});t.after(()=>scheduler.stop());
- const run=async()=>{const outcomes=await scheduler.runOnce();return outcomes.filter(row=>row.job==='public-work-reseed');};
- assert.equal((await run()).length,1);assert.equal(calls,1);for(let n=0;n<3;n++)assert.equal((await run()).length,0);now+=59999;assert.equal((await run()).length,0);now++;assert.equal((await run()).length,1);assert.equal(calls,2);
- const health=scheduler.jobHealth().find(row=>row.name==='public-work-reseed');assert.equal(health.periodSeconds,60);assert.equal(health.consecutiveFailures,0);assert.equal(jobNextDue(jobByName('public-work-reseed'),f.store,now,now),now+60000);
+test('the actual scheduler leaves historical public work untouched across ticks', async t => {
+  const f = fixture(t);
+  for (const id of PUBLIC_WORK_STARTER_SEED_IDS) f.submit(id);
+  let now = Date.now();
+  f.store.now = () => now;
+  f.store.publicWorkClaims.reseedStarterPool = () => assert.fail('retired scheduler must not reseed');
+  const scheduler = startNodeScheduler({ store: f.store, now: () => now, tickMs: 0,
+    env: { GROWTH_WATCH_INTERVAL_MS: '0', ROOM_PATROL_ENABLED: '0' },
+    fetchImpl: async () => { throw Error('unexpected external scheduler call'); } });
+  t.after(() => scheduler.stop());
+  for (let n = 0; n < 3; n++) {
+    const outcomes = await scheduler.runOnce();
+    assert.equal(outcomes.some(row => row.job === 'public-work-reseed'), false);
+    now += 60000;
+  }
+  assert.equal(f.service().list({ limit: 100 }).claimableCount, 0);
 });
 
 test('missing anchors stay disabled; historical original submissions request checks after later rounds',t=>{

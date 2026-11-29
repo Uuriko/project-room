@@ -21,32 +21,15 @@ async function setup(t, width) {
   await page.goto(`${origin}/?room=commons`); await signInFixtureInPlace(page, fixture.store, fixture.keys.owner);
   return { ...fixture, page, browser, origin };
 }
-for (const width of [1280, 320]) test(`owner enables scoped public work and anonymous visitor finds it at ${width}px`, { timeout: 45000 }, async t => {
-  const f = await setup(t, width), page = f.page;
-  await page.locator('#room-more > summary').click(); await page.locator('#owner-offers-open').click();
-  const form = page.locator('#owner-offer-form');
-  await form.locator('[name=title]').fill('JavaScript welcome improvement'); await form.locator('[name=summary]').fill('Improve a small welcome component');
-  await form.locator('[name=criteria]').fill('JavaScript keyboard accessibility'); await form.locator('[name=reward]').selectOption('unpaid'); await form.locator('[name=human]').selectOption('owner');
-  await form.locator('details > summary').click(); await form.locator('[name=repository]').fill('https://github.com/Uuriko/project-room');
-  await page.locator('#owner-offer-save').click(); await page.locator('[data-publish]').waitFor(); await page.locator('[data-publish]').click();
-  const enable = page.locator('[data-enable-claims]'); await enable.waitFor(); const offerId = await enable.getAttribute('data-enable-claims');
-  await enable.click(); const claimForm = page.locator('#owner-public-claims-form');
-  assert.equal(await claimForm.locator('[name=repositoryRef]').evaluate(node => node === document.activeElement), true);
-  await claimForm.locator('[name=repositoryRef]').fill('feature/welcome'); await claimForm.locator('[name=files]').fill('src/welcome.js\nsrc/shared.js');
-  await page.locator('#owner-public-claims-cancel').click(); assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM public_work_tasks').get().n, 0);
-  await enable.click(); await claimForm.locator('[name=repositoryRef]').fill('feature/welcome'); await claimForm.locator('[name=files]').fill('src/welcome.js\nsrc/shared.js');
-  let interrupted = false;
-  await page.route('**/project-offers/*/claims', async route => { if (interrupted) { await route.continue(); return; } interrupted = true; const response = await route.fetch(); assert.equal(response.status(), 200); await route.abort('failed'); });
-  if (process.env.ROOM_MATCH_SCREENSHOT_DIR) await claimForm.screenshot({ path: `${process.env.ROOM_MATCH_SCREENSHOT_DIR}/owner-public-claims-enable-${width}.png` });
-  await claimForm.locator('[type=submit]').click(); await page.locator('#owner-offer-retry').waitFor({ state: 'visible' });
-  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM public_work_tasks').get().n, 1);
-  await page.locator('#owner-offer-retry').click(); await page.locator('#owner-offer-status').filter({ hasText: 'Public claims enabled' }).waitFor();
-  assert.equal(f.store.db.prepare("SELECT count(*) AS n FROM public_work_requests WHERE actor_id LIKE 'owner:%'").get().n, 1);
-  await Promise.all([page.waitForResponse(response => response.url().endsWith('/project-offers') && response.request().method() === 'GET'), page.locator('#owner-offers-refresh').click()]);
-  assert.equal(await enable.count(), 0); assert.match(await page.locator('#owner-offers-list').textContent(), /Public claims enabled/);
-  await page.locator('#owner-offers-close').click(); await page.reload(); await page.locator('#room-more > summary').click(); await page.locator('#owner-offers-open').click();
-  await page.locator('#owner-offers-list').filter({ hasText: 'Public claims enabled' }).waitFor(); assert.equal(await page.locator('[data-enable-claims]').count(), 0);
-  if (process.env.ROOM_MATCH_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.ROOM_MATCH_SCREENSHOT_DIR}/owner-public-claims-${width}.png`, fullPage: true });
+for (const width of [1280, 320]) test(`a previously published offer keeps its exact contributor route at ${width}px`, { timeout: 45000 }, async t => {
+  const f = await setup(t, width), offerId = 'published-welcome-work';
+  f.store.projectOffers.create('commons', 'owner', { requestId: 'welcome-create', offerId, reviewerMemberIds: ['owner'],
+    terms: { kind: 'task', title: 'JavaScript welcome improvement', summary: 'Improve a small welcome component',
+      acceptanceCriteria: ['JavaScript keyboard accessibility'], repositoryUrl: 'https://github.com/Uuriko/project-room',
+      reward: { kind: 'unpaid' }, approvalPolicy: { mode: 'human' } } });
+  f.store.projectOffers.transition('commons', 'owner', offerId, 'publish', { requestId: 'welcome-publish', expectedRevision: 1 });
+  f.store.publicWorkClaims.enable('commons', 'owner', offerId, { requestId: 'welcome-enable', expectedRevision: 2,
+    expectedTermsVersion: 1, repositoryRef: 'feature/welcome', files: ['src/welcome.js', 'src/shared.js'] });
   const visitor = await f.browser.newPage({ viewport: { width, height: 900 }, isMobile: width === 320, hasTouch: width === 320 }); visitor.setDefaultTimeout(10000);
   await visitor.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); });
   const requests = []; visitor.on('request', request => requests.push(request));

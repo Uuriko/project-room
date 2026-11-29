@@ -31,13 +31,15 @@ async function fixture(t, decision = 'revision_requested') {
 }
 async function json(response, status = 200) { assert.equal(response.status, status, await response.clone().text()); return response.json(); }
 
-for (const decision of ['revision_requested', 'accepted']) test(`owner can publish a claimable follow-up after ${decision} without altering the parent`, async t => {
+for (const decision of ['revision_requested', 'accepted']) test(`owner can recover and read a previously published follow-up after ${decision} without altering the parent`, async t => {
   const f = await fixture(t, decision), before = f.snapshot();
   const client = new PublicWorkClaimsClient({ origin: f.origin, identitySecret: f.producer.secret });
   const parentRead = await client.readReceipt(f.receipt.receiptId);
   assert.equal(parentRead.state, decision === 'accepted' ? 'verified' : decision);
   assert.equal(parentRead.review.state, decision);
-  const created = await json(await f.call());
+  assert.equal((await json(await f.call(), 409)).error.code, 'public_work_publication_closed');
+  assert.deepEqual(f.snapshot(), before);
+  const created = f.store.publicWorkSuccessors.create('commons', 'owner', f.receipt.receiptId, f.input);
   assert.equal(created.task.claim.state, 'unclaimed');
   assert.equal(JSON.stringify(created.task).includes('Private feedback'), false);
   assert.deepEqual(await json(await f.call()), created);
@@ -61,7 +63,7 @@ test('owner follow-up HTTP rejects unauthorized, stale and ambiguous requests wi
     await json(await f.call(data, key, 'POST', suffix), status); assert.deepEqual(f.snapshot(), before);
   }
   const get = await f.call(undefined, f.ownerKey, 'GET'); assert.equal(get.status, 405); assert.equal(get.headers.get('allow'), 'POST');
-  await json(await f.call());
+  f.store.publicWorkSuccessors.create('commons', 'owner', f.receipt.receiptId, f.input);
   const created = f.snapshot();
   await json(await f.call({ ...f.input, terms: { ...f.input.terms, title: 'Changed replay' } }), 409);
   await json(await f.call({ ...f.input, requestId: 'rival-follow-up', successorTaskId: 'follow:rival' }), 409);

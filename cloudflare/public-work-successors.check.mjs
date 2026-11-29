@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { Miniflare } from 'miniflare';
 
-// Setup and raw observation are the only fixture routes. Every contribution,
+// Setup, raw observation and seeding an existing follow-up (fresh publication is
+// closed, #6646) are the only fixture routes. Every contribution,
 // decision and follow-up traverses the production HTTP/MCP bridge in workerd.
 const fixture = `
 import entry, { ProjectRoom } from './room.mjs';
@@ -28,6 +29,10 @@ export class SuccessorTestRoom extends ProjectRoom {
    const ownerKey=this.store.issueAccessKey('commons','owner');
    this.store.command(ownerKey,'commons',{id:'add-fixture-guest',type:'member.added',data:{memberId:'guest-agent-successor',displayName:'Scoped guest fixture',kind:'agent',permissions:[]}});
    return Response.json({terms,ownerKey,otherKey:this.store.issueAccessKey('other','owner'),guestKey:this.store.issueAccessKey('commons','guest-agent-successor'),producer:this.store.identities.create('Outside original producer'),otherProducer:this.store.identities.create('Outside successor producer')});
+  }
+  if (path === '/__successor/seed-follow-up' && request.method === 'POST') {
+   const {receiptId,input}=await request.json();
+   return Response.json(this.store.publicWorkSuccessors.create('commons','owner',receiptId,input));
   }
   if (path === '/__successor/state') {
    const names=this.store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND (name LIKE 'public_work_%' OR name IN ('project_offers','project_offer_requests','identity_links','bounty_journal','work_claims')) ORDER BY name").all().map(row=>row.name);
@@ -69,9 +74,12 @@ test('actual Worker revision follow-up is one durable child with fresh claims an
       await json(await api(followPath,data,secret),status);
       assert.deepEqual(await state(),parentState,'refused follow-up must not write offers, claims or journals');
     }
+    assert.equal((await json(await api(followPath,payload,setup.ownerKey),409)).error.code,'public_work_publication_closed');
+    assert.deepEqual(await state(),parentState,'a closed fresh follow-up must not write offers, claims or journals');
+    const created = await json(await api('/__successor/seed-follow-up',{receiptId:receipt.receiptId,input:payload}));
     const concurrent = await Promise.all([api(followPath,payload,setup.ownerKey),api(followPath,payload,setup.ownerKey)]);
-    const created = await json(concurrent[0]);
-    assert.deepEqual(await json(concurrent[1]),created,'concurrent exact retries must return one created child');
+    assert.deepEqual(await json(concurrent[0]),created,'concurrent exact retries must return the one recorded child');
+    assert.deepEqual(await json(concurrent[1]),created,'concurrent exact retries must return the one recorded child');
     assert.equal(created.followUp.taskId,payload.successorTaskId);
     assert.equal(created.followUp.available,true);
     assert.equal(created.task.claim.state,'unclaimed');
