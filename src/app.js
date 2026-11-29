@@ -3260,7 +3260,7 @@ async function refreshMentionStatus(force = false) {
     const rows = new Map();
     let delay = Infinity;
     for (const receipt of view.receipts) {
-      if (!visible.has(receipt.messageId)) continue;
+      if (!visible.has(receipt.messageId) || state?.members?.[receipt.memberId]?.kind !== "agent") continue;
       const label = mentionStatusText(receipt);
       if (!label) continue;
       rows.set(receipt.messageId, [rows.get(receipt.messageId), label].filter(Boolean).join(" · "));
