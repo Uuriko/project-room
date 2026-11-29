@@ -1,0 +1,91 @@
+{
+  "mcpRequesterAfter": {
+    "status": 200,
+    "isError": false,
+    "id": "journey",
+    "progress": "acknowledged",
+    "note": null,
+    "error": null
+  },
+  "head": "46b52a11be008efb2a3c50eba826dbcb9cc6a4fb",
+  "node": "v24.22.3",
+  "logins": "ephemeral same-identity fixture",
+  "lookup": {
+    "status": 200,
+    "id": "journey",
+    "state": "open"
+  },
+  "revoked": {
+    "status": 401
+  },
+  "mcpRequesterBefore": {
+    "status": 200,
+    "isError": false,
+    "id": "journey",
+    "progress": "acknowledged",
+    "note": null,
+    "error": null
+  },
+  "mcpRevoked": {
+    "status": 401,
+    "isError": false,
+    "error": -32001
+  },
+  "mcpRestored": {
+    "status": 200,
+    "isError": false,
+    "id": "journey",
+    "progress": "acknowledged",
+    "note": null,
+    "error": null
+  },
+  "senderWhileRevoked": {
+    "status": 200,
+    "id": "journey",
+    "state": "open",
+    "note": null
+  },
+  "beforeRestore": {
+    "status": "open",
+    "progress": "acknowledged",
+    "note": null,
+    "progressEvent": "38ba2992-dc2f-47e1-a03f-77be2a5c1f26",
+    "eventKinds": [
+      "opened"
+    ],
+    "answers": 0,
+    "localPhase": "started"
+  },
+  "restored": {
+    "status": 200,
+    "id": "journey",
+    "state": "open",
+    "note": null
+  },
+  "afterRestore": {
+    "status": "open",
+    "progress": "acknowledged",
+    "note": null,
+    "progressEvent": "38ba2992-dc2f-47e1-a03f-77be2a5c1f26",
+    "eventKinds": [
+      "opened"
+    ],
+    "answers": 0,
+    "localPhase": "started"
+  },
+  "afterReplays": {
+    "status": "open",
+    "progress": "acknowledged",
+    "note": null,
+    "progressEvent": "38ba2992-dc2f-47e1-a03f-77be2a5c1f26",
+    "eventKinds": [
+      "opened"
+    ],
+    "answers": 0,
+    "localPhase": "started"
+  },
+  "startsBeforeOwnerRestore": 1,
+  "startsAfterReplays": 1,
+  "operatorStopSignal": "SIGTERM",
+  "forcedReplays": 2
+}
