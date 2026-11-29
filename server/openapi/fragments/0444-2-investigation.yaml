@@ -2,7 +2,9 @@
     post:
       operationId: replyToInvestigation
       summary: Answer an outside investigation as a designated reviewer.
-      description: "A room credential: room key or a room-linked identity secret."
+      description: An authorized designated reviewer can respond once per finding. A
+        proposed task includes a separate, reviewer-only next action to prepare
+        ordinary Room work.
       responses:
         "200":
           description: Answer an outside investigation as a designated reviewer.
@@ -11,7 +13,7 @@
               schema:
                 type: object
                 properties:
-                  receiptId: &a1
+                  receiptId:
                     type: string
                   review:
                     type: object
@@ -20,12 +22,15 @@
                       - message
                       - recordedAt
                     properties:
-                      kind: &a2
+                      kind: &a1
                         enum:
                           - question
                           - propose_task
                           - close
-                      message: *a1
+                      message: &a2
+                        type: string
+                        minLength: 1
+                        maxLength: 2000
                       recordedAt:
                         type: string
                         format: date-time
@@ -59,6 +64,7 @@
           required: true
           schema:
             type: string
+      x-room-permission: designated_reviewer
       security:
         - roomBearer: []
         - roomBrowserSession: []
@@ -74,5 +80,5 @@
                 - kind
                 - message
               properties:
-                kind: *a2
-                message: *a1
+                kind: *a1
+                message: *a2

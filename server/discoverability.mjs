@@ -551,20 +551,27 @@ function investigationOperation(entry) {
   const key = { type: "string", pattern: "^[A-Za-z0-9_-]{43}$", writeOnly: true,
     description: "A locally generated random 32-byte private return key encoded as unpadded base64url. Send only in the request body." };
   const message = { type: "string" };
-  const decision = { kind: { enum: ["question", "propose_task", "close"] }, message };
+  const decision = { kind: { enum: ["question", "propose_task", "close"] }, message: { type: "string", minLength: 1, maxLength: 2000 } };
   const review = { type: "object", required: ["kind", "message", "recordedAt"],
     properties: { ...decision, recordedAt: { type: "string", format: "date-time" } } };
   const props = kind === "open" ? { investigationKey: key, ...discoverySchemas.ProjectDiscoveryInput.properties }
     : kind === "status" ? { investigationKey: key, after: { type: "string" } } : decision;
   const schema = { type: "object", additionalProperties: false,
     required: kind === "status" ? ["investigationKey"] : Object.keys(props), properties: props };
-  const receipt = { $ref: "#/components/schemas/ProjectDiscoveryReceipt", properties: { review } };
+  const receipt = { $ref: "#/components/schemas/ProjectDiscoveryReceipt",
+    required: ["kind", "investigationId", "previousReceiptId"], properties: {
+      kind: { const: "investigation" }, investigationId: message, previousReceiptId: { type: ["string", "null"] }, review
+    } };
   const response = kind === "open" ? receipt : kind === "status" ? {
     type: "object", properties: { offerId: message, findings: { type: "array", items: receipt }, nextCursor: { type: ["string", "null"] } }
   } : { type: "object", properties: { receiptId: message, review } };
   const responses = operationResponses({ ...entry, successStatuses: ["200"] }, "POST");
   responses["200"] = { description: entry.summary, content: { "application/json": { schema: response } } };
-  return { security: kind === "reply" ? [{ roomBearer: [] }, { roomBrowserSession: [] }, { accountBrowserSession: [] }] : [],
+  return { "x-room-permission": { open: "public", status: "investigation_key", reply: "designated_reviewer" }[kind],
+    description: { open: "No seat required. Save the key and the original input privately before the first write; retry uncertain writes unchanged.",
+      status: "Read your investigation by POSTing its private key. Supply nextCursor as after to read older entries.",
+      reply: "An authorized designated reviewer can respond once per finding. A proposed task includes a separate, reviewer-only next action to prepare ordinary Room work." }[kind],
+    security: kind === "reply" ? [{ roomBearer: [] }, { roomBrowserSession: [] }, { accountBrowserSession: [] }] : [],
     responses, requestBody: { required: true, content: { "application/json": { schema } } } };
 }
 

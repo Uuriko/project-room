@@ -3,7 +3,8 @@
       operationId: openProjectInvestigation
       summary: Send evidence or a proposed next task to designated project reviewers
         without joining.
-      description: "Public: no credential required."
+      description: No seat required. Save the key and the original input privately
+        before the first write; retry uncertain writes unchanged.
       responses:
         "200":
           description: Send evidence or a proposed next task to designated project
@@ -12,7 +13,19 @@
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectDiscoveryReceipt"
+                required:
+                  - kind
+                  - investigationId
+                  - previousReceiptId
                 properties:
+                  kind:
+                    const: investigation
+                  investigationId:
+                    type: string
+                  previousReceiptId:
+                    type:
+                      - string
+                      - "null"
                   review:
                     type: object
                     required:
@@ -27,6 +40,8 @@
                           - close
                       message:
                         type: string
+                        minLength: 1
+                        maxLength: 2000
                       recordedAt:
                         type: string
                         format: date-time
@@ -50,6 +65,7 @@
           required: true
           schema:
             type: string
+      x-room-permission: public
       security: []
       requestBody:
         required: true

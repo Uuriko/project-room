@@ -19362,7 +19362,8 @@ paths:
       operationId: openProjectInvestigation
       summary: Send evidence or a proposed next task to designated project reviewers
         without joining.
-      description: "Public: no credential required."
+      description: No seat required. Save the key and the original input privately
+        before the first write; retry uncertain writes unchanged.
       responses:
         "200":
           description: Send evidence or a proposed next task to designated project
@@ -19371,7 +19372,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectDiscoveryReceipt"
+                required:
+                  - kind
+                  - investigationId
+                  - previousReceiptId
                 properties:
+                  kind:
+                    const: investigation
+                  investigationId:
+                    type: string
+                  previousReceiptId:
+                    type:
+                      - string
+                      - "null"
                   review:
                     type: object
                     required:
@@ -19386,6 +19399,8 @@ paths:
                           - close
                       message:
                         type: string
+                        minLength: 1
+                        maxLength: 2000
                       recordedAt:
                         type: string
                         format: date-time
@@ -19409,6 +19424,7 @@ paths:
           required: true
           schema:
             type: string
+      x-room-permission: public
       security: []
       requestBody:
         required: true
@@ -19460,7 +19476,8 @@ paths:
     post:
       operationId: readInvestigationStatus
       summary: Read the findings and replies for your private investigation key.
-      description: "Public: no credential required."
+      description: Read your investigation by POSTing its private key. Supply
+        nextCursor as after to read older entries.
       responses:
         "200":
           description: Read the findings and replies for your private investigation key.
@@ -19475,7 +19492,18 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/ProjectDiscoveryReceipt"
+                      required:
+                        - kind
+                        - investigationId
+                        - previousReceiptId
                       properties:
+                        kind:
+                          const: investigation
+                        investigationId: *a1
+                        previousReceiptId:
+                          type:
+                            - string
+                            - "null"
                         review:
                           type: object
                           required:
@@ -19488,7 +19516,10 @@ paths:
                                 - question
                                 - propose_task
                                 - close
-                            message: *a1
+                            message:
+                              type: string
+                              minLength: 1
+                              maxLength: 2000
                             recordedAt:
                               type: string
                               format: date-time
@@ -19516,6 +19547,7 @@ paths:
           required: true
           schema:
             type: string
+      x-room-permission: investigation_key
       security: []
       requestBody:
         required: true
@@ -19539,7 +19571,9 @@ paths:
     post:
       operationId: replyToInvestigation
       summary: Answer an outside investigation as a designated reviewer.
-      description: "A room credential: room key or a room-linked identity secret."
+      description: An authorized designated reviewer can respond once per finding. A
+        proposed task includes a separate, reviewer-only next action to prepare
+        ordinary Room work.
       responses:
         "200":
           description: Answer an outside investigation as a designated reviewer.
@@ -19548,7 +19582,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  receiptId: &a1
+                  receiptId:
                     type: string
                   review:
                     type: object
@@ -19557,12 +19591,15 @@ paths:
                       - message
                       - recordedAt
                     properties:
-                      kind: &a2
+                      kind: &a1
                         enum:
                           - question
                           - propose_task
                           - close
-                      message: *a1
+                      message: &a2
+                        type: string
+                        minLength: 1
+                        maxLength: 2000
                       recordedAt:
                         type: string
                         format: date-time
@@ -19596,6 +19633,7 @@ paths:
           required: true
           schema:
             type: string
+      x-room-permission: designated_reviewer
       security:
         - roomBearer: []
         - roomBrowserSession: []
@@ -19611,8 +19649,8 @@ paths:
                 - kind
                 - message
               properties:
-                kind: *a2
-                message: *a1
+                kind: *a1
+                message: *a2
   /oauth/authorize:
     get:
       summary: Show the OAuth consent screen for an authorization request

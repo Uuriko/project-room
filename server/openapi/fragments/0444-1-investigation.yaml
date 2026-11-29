@@ -2,7 +2,8 @@
     post:
       operationId: readInvestigationStatus
       summary: Read the findings and replies for your private investigation key.
-      description: "Public: no credential required."
+      description: Read your investigation by POSTing its private key. Supply
+        nextCursor as after to read older entries.
       responses:
         "200":
           description: Read the findings and replies for your private investigation key.
@@ -17,7 +18,18 @@
                     type: array
                     items:
                       $ref: "#/components/schemas/ProjectDiscoveryReceipt"
+                      required:
+                        - kind
+                        - investigationId
+                        - previousReceiptId
                       properties:
+                        kind:
+                          const: investigation
+                        investigationId: *a1
+                        previousReceiptId:
+                          type:
+                            - string
+                            - "null"
                         review:
                           type: object
                           required:
@@ -30,7 +42,10 @@
                                 - question
                                 - propose_task
                                 - close
-                            message: *a1
+                            message:
+                              type: string
+                              minLength: 1
+                              maxLength: 2000
                             recordedAt:
                               type: string
                               format: date-time
@@ -58,6 +73,7 @@
           required: true
           schema:
             type: string
+      x-room-permission: investigation_key
       security: []
       requestBody:
         required: true
