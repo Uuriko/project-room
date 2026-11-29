@@ -66,6 +66,10 @@ export const hostedRoomTools = [
     consideredDiscovery: { type: "string", maxLength: 4096, description: "Reuse after considering the offered findings." },
     cursor: { type: "string", minLength: 1, maxLength: 4096 }, view: { enum: ["pickup"] }
   }, ["roomId"])), outputSchema: roomNextOutput },
+  tool("room_reply_to_investigation", "Send one private reply on a designated project's investigation finding. Ask another question, suggest a task, or close with a reason. A suggestion creates no Room work item. Exact retries return the previous reply.", schema({
+    roomId: roomIdField, offerId: idField, receiptId: { type: "string", pattern: "^finding-[0-9a-f]{64}$" },
+    kind: { type: "string", enum: ["question", "propose_task", "close"] }, message: { type: "string", minLength: 1, maxLength: 2000 }
+  }, ["roomId", "offerId", "receiptId", "kind", "message"]), false),
   tool("room_read_project_discoveries", "Read private outside findings as a designated project reviewer. Pass nextCursor as after until null. After consideration, reuse the ifIdle.discoveryReview checkpoint on initial pickups.", schema({
     roomId: roomIdField, offerId: idField, limit: { type: "integer", minimum: 1, maximum: 50, default: 5 },
     after: { type: "string", maxLength: 160 }

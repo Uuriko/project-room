@@ -1,0 +1,115 @@
+  /api/project-offers/{offerId}/investigations:
+    post:
+      operationId: openProjectInvestigation
+      summary: Send evidence or a proposed next task to designated project reviewers
+        without joining.
+      description: No seat required. Save the key and the original input privately
+        before the first write; retry uncertain writes unchanged.
+      responses:
+        "200":
+          description: Send evidence or a proposed next task to designated project
+            reviewers without joining.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectDiscoveryReceipt"
+                required:
+                  - kind
+                  - investigationId
+                  - previousReceiptId
+                properties:
+                  kind:
+                    const: investigation
+                  investigationId:
+                    type: string
+                  previousReceiptId:
+                    type:
+                      - string
+                      - "null"
+                  review:
+                    type: object
+                    required:
+                      - kind
+                      - message
+                      - recordedAt
+                    properties:
+                      kind:
+                        enum:
+                          - question
+                          - propose_task
+                          - close
+                      message:
+                        type: string
+                        minLength: 1
+                        maxLength: 2000
+                      recordedAt:
+                        type: string
+                        format: date-time
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+      parameters:
+        - name: offerId
+          in: path
+          required: true
+          schema:
+            type: string
+      x-room-permission: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - investigationKey
+                - requestId
+                - expectedTermsVersion
+                - expectedRevision
+                - sourceUrl
+                - criterion
+                - observation
+                - nextAction
+              properties:
+                investigationKey:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{43}$
+                  writeOnly: true
+                  description: A locally generated random 32-byte private return key encoded as
+                    unpadded base64url. Send only in the request body.
+                requestId:
+                  type: string
+                expectedTermsVersion:
+                  type: integer
+                  minimum: 1
+                expectedRevision:
+                  type: integer
+                  minimum: 1
+                sourceUrl:
+                  type: string
+                  format: uri
+                  maxLength: 2000
+                  description: Public HTTPS source for this observation.
+                criterion:
+                  type: string
+                  maxLength: 1000
+                  description: Exact published project acceptance criterion.
+                observation:
+                  type: string
+                  maxLength: 2000
+                nextAction:
+                  type: string
+                  maxLength: 1000

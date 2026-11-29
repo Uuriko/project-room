@@ -1,0 +1,16 @@
+.investigation { max-width: 46rem; margin: 2.5rem auto; padding: 0 1.25rem 3rem; }
+.investigation h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); line-height: 1.15; }
+.investigation h2 { font-size: 1.35rem; margin: 0 0 1rem; }
+.investigation form, .investigation section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: clamp(1rem, 3vw, 1.65rem); margin: 1.5rem 0; }
+.investigation fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: .45rem; }
+.investigation label { margin-top: .7rem; font-weight: 600; }
+.investigation :is(select,input,textarea) { width: 100%; background: var(--bg); color: var(--ink); border: 1px solid var(--line-control); border-radius: .35rem; padding: .65rem; font: inherit; }
+.investigation textarea { resize: vertical; }
+.investigation nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+.investigation article { margin: 1rem 0; border-top: 1px solid var(--line); padding-top: .7rem; overflow-wrap: anywhere; }
+.investigation article p { white-space: pre-wrap; }
+.investigation blockquote { border-left: .2rem solid var(--blue); margin: 1rem 0; padding-left: 1rem; white-space: pre-wrap; }
+.investigation aside, .investigation form p { color: var(--muted); font-size: .9rem; }
+.investigation button { border-radius: .4rem; padding: .6rem .9rem; font: inherit; }
+.investigation button:disabled { cursor: wait; }
+.investigation [hidden] { display: none; }

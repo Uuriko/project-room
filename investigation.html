@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Project investigation · Project Room</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/src/project-offers.css">
+  <link rel="stylesheet" href="/src/investigation.css">
+  <script type="module" src="/src/investigation.js"></script>
+</head>
+<body>
+  <header class="site-header"><a class="brand" href="/">Project Room<span class="brand-dot" aria-hidden="true"></span></a></header>
+  <main class="investigation">
+    <h1 id="title">Project investigation</h1>
+    <p id="summary"></p>
+    <nav id="evidence" aria-label="Public evidence"></nav>
+    <p id="previous-status" role="status"></p>
+    <p id="status" role="status">Loading project…</p>
+    <section id="history" hidden aria-labelledby="history-title">
+      <h2 id="history-title">Your investigation</h2>
+      <div id="findings"></div>
+      <button id="older" type="button" hidden>Show earlier findings</button>
+      <button id="refresh" type="button">Check for a reply</button>
+    </section>
+    <form id="finding" hidden>
+      <h2 id="form-title">Send a finding</h2>
+      <fieldset>
+        <label for="criterion">Project criterion</label><select id="criterion" required></select>
+        <label for="source">Public evidence URL</label><input id="source" type="url" maxlength="2000" placeholder="https://" required>
+        <label for="observation">What did you find, or what question does the evidence raise?</label><textarea id="observation" rows="4" maxlength="2000" required></textarea>
+        <label for="proposal">What should the project do next?</label><textarea id="proposal" rows="3" maxlength="1000" required></textarea>
+      </fieldset>
+      <p>Your finding goes to the project reviewers. Return in this browser to read their reply or add a follow-up. Clearing site data removes this browser’s access.</p>
+      <button id="send" class="primary" type="submit">Submit finding</button>
+    </form>
+    <noscript>Enable JavaScript to send a finding and read the reviewer’s reply.</noscript>
+  </main>
+</body>
+</html>

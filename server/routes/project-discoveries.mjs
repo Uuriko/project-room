@@ -1,6 +1,6 @@
 import { validId } from '../../src/events.js';
 import { isGuestAgentMemberId } from '../guest-agent-links.mjs';
-import { fileProjectDiscovery, reviewerProjectDiscoveries } from '../project-discoveries.mjs';
+import { fileProjectDiscovery, fileProjectInvestigation, projectInvestigationStatus, reviewerProjectDiscoveries } from '../project-discoveries.mjs';
 import { authorizeRoomRead } from './room-window.mjs';
 
 // Identity gate shared by the POST handler and the dispatcher's wrong-method
@@ -21,6 +21,17 @@ async function fileFinding(ctx) {
   const data = await ctx.body(req, { limit: 65536 });
   if (!validId(params.offerId)) ctx.reject(404, 'not_found', 'Not found');
   return ctx.json(ctx.res, 200, fileProjectDiscovery(store, params.offerId, ctx.expectedOrigin(), secret, data));
+}
+
+// Accountless investigations are authorized by a client-held key in JSON.
+async function investigationAction(ctx, action, filing) {
+  const { req, res, store, url, params } = ctx;
+  ctx.rate((filing ? 'public-work-write:' : 'project-investigation-status:') + ctx.remoteAddress, 60);
+  if (url.search) ctx.reject(422, 'invalid_project_discovery', 'No query parameters accepted');
+  if (!validId(params.offerId)) ctx.reject(404, 'not_found', 'Not found');
+  const data = await ctx.body(req, { limit: filing ? 65536 : 2048 });
+  res.setHeader('Cache-Control', 'private, no-store');
+  return ctx.json(res, 200, action(store, params.offerId, ctx.expectedOrigin(), data));
 }
 
 function listFindings(ctx) {
@@ -46,6 +57,16 @@ export const PROJECT_DISCOVERY_ROUTES = [
     parity: 'exempt:outside contributors use the published REST filing action',
     publication: 'open:identity-authenticated filing returns only the contributor’s own finding',
     schema: { params: params(['offerId']), response: { type: 'object' } }, events: [] },
+  ...[
+    { id: 'project-investigation-file', suffix: '', action: fileProjectInvestigation, filing: true },
+    { id: 'project-investigation-status', suffix: '/status', action: projectInvestigationStatus, filing: false }
+  ].map(({ id, suffix, action, filing }) => ({
+    id, method: 'POST', path: '/api/project-offers/{offerId}/investigations' + suffix, auth: 'none', capability: null,
+    scope: 'public', handler: ctx => investigationAction(ctx, action, filing), bodyLimit: filing ? 65536 : 2048,
+    parity: 'exempt:accountless contributors use the published REST investigation action',
+    publication: 'open:only the holder of the private investigation key can read or continue its findings',
+    schema: { params: params(['offerId']), response: { type: 'object' } }, events: [],
+  })),
   ...['GET', 'HEAD'].map(method => ({
     id: 'project-discovery-review-' + method.toLowerCase(), method,
     path: '/api/rooms/{roomId}/project-offers/{offerId}/discoveries', auth: 'room', capability: null,

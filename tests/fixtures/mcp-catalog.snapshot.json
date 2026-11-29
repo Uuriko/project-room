@@ -1464,6 +1464,16 @@
         "title": "Reply"
       }
     },
+    "room_reply_to_investigation": {
+      "inputSchema": "987cb802d6a7ef95",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "Reply To Investigation"
+      }
+    },
     "room_request_history": {
       "inputSchema": "8343095c6bd97422",
       "annotations": {
@@ -2838,6 +2848,16 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "title": "Reply"
+      }
+    },
+    "room_reply_to_investigation": {
+      "inputSchema": "987cb802d6a7ef95",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "title": "Reply To Investigation"
       }
     },
     "room_request_reply": {

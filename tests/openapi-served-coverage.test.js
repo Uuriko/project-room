@@ -96,6 +96,15 @@ test("served /openapi.json matches the routes the server actually serves", async
   const action = publicTasks.get.responses["200"].content["application/json"].schema.properties.nextAction.properties;
   assert.ok(action.evidenceLead.required.includes("artifactPath"));
   assert.ok(action.submitFinding.required.includes("identity"));
+  assert.ok(action.openInvestigation.required.includes("returnTo"));
+  const base = "/api/project-offers/{offerId}/investigations";
+  for (const path of [base, base + "/status"]) {
+    const operation = doc.paths[path].post;
+    assert.deepEqual(operation.security, []);
+    const input = operation.requestBody.content["application/json"].schema;
+    assert.ok(input.required.includes("investigationKey"));
+    assert.equal(input.properties.investigationKey.writeOnly, true);
+  }
   const fileFinding = doc.paths["/api/project-offers/{offerId}/discoveries"].post;
   assert.deepEqual(fileFinding.security, [{ identityBearer: [] }]);
   assert.equal(fileFinding.requestBody.content["application/json"].schema.$ref, "#/components/schemas/ProjectDiscoveryInput");

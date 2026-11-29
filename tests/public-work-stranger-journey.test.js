@@ -127,8 +127,8 @@ test('the same project prompt routes outsiders to fresh work and the lease admit
   assert.equal(pasteHtml.match(/data-copy-prompt=/g)?.length, 1);
   assert.equal(pasteHtml.match(/<textarea id="agent-paste-prompt-1"[^>]*>([\s\S]*?)<\/textarea>/)?.[1], escapeHtml(prompt));
   assert.equal((await fetch(f.origin + '/docs/agents/paste?room=commons&room=other')).status, 400);
-  assert.ok(prompt.indexOf("If your existing seat or connector is unavailable") < prompt.indexOf("To file the finding"));
-  assert.match(prompt, /Return the source, observation and next action in the chat that gave you this link/);
+  assert.ok(prompt.indexOf("If your existing seat or connector is unavailable") < prompt.indexOf("only the older identity-based filing action"));
+  assert.match(prompt, /Use returnTo with the same key in the POST body/);
   const list = prompt.match(/GET (\S+public-work\/tasks\?\S+)/)[1];
   assert.equal(list, f.origin + '/api/public-work/tasks?roomId=commons&view=pickup');
   assert.match(prompt, /After your first useful submission, attempt to connect/);
@@ -238,7 +238,10 @@ test('the first read-only contribution can use a room’s explicitly published p
   assert.doesNotMatch(prompt, /public-work\/tasks\?roomId=new-project&limit=5/);
   assert.match(prompt, /view=pickup/);
   const empty = await f.call('GET','/api/public-work/tasks?roomId=new-project&view=pickup');
-  const { investigation, submitFinding, ...action } = empty.body.nextAction;
+  const { investigation, submitFinding, openInvestigation, ...action } = empty.body.nextAction;
+  assert.equal(openInvestigation.path, '/api/project-offers/public-project/investigations');
+  assert.equal(openInvestigation.returnTo.path, openInvestigation.path + '/status');
+  assert.deepEqual(openInvestigation.body, submitFinding.body);
   assert.equal(submitFinding.path, '/api/project-offers/public-project/discoveries');
   assert.deepEqual(submitFinding.body, {expectedTermsVersion:1,expectedRevision:2});
   assert.deepEqual(action, {kind:'inspect_published_repository', repositoryUrl:'https://github.com/example/published',
@@ -275,6 +278,7 @@ test('dry pickup finds public evidence while respecting cursors, publication and
   assert.equal(nextAction.project.submissionUrl,'https://example.com/submit');
   assert.equal(nextAction.repositoryUrl, undefined);
   assert.equal(nextAction.submitFinding, undefined);
+  assert.equal(nextAction.openInvestigation, undefined);
   const receiptId = f.store.publicWorkClaims.read('journey:submitted').claim.submittedReceiptId;
   assert.deepEqual(nextAction.evidenceLead, {taskId:'journey:submitted',title:'Journey fixture finished task',
     receiptId,taskPath:'/api/public-work/tasks/journey%3Asubmitted',receiptPath:'/api/public-work/receipts/'+receiptId,artifactPath:'/api/public-work/receipts/'+receiptId+'/artifact'});

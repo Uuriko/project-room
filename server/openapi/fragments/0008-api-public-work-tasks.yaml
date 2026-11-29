@@ -53,6 +53,49 @@
                           taskPath: { type: string }
                           receiptPath: { type: string }
                           artifactPath: { type: string }
+                      openInvestigation:
+                        type: object
+                        required:
+                          - method
+                          - path
+                          - body
+                          - inputRequired
+                          - returnTo
+                          - instructions
+                        properties:
+                          method:
+                            const: POST
+                          path:
+                            type: string
+                          inputRequired: &a1
+                            type: array
+                            maxItems: 20
+                            items:
+                              type: string
+                              minLength: 1
+                              maxLength: 1000
+                          instructions:
+                            type: string
+                          body:
+                            type: object
+                            required:
+                              - expectedTermsVersion
+                              - expectedRevision
+                            properties:
+                              expectedTermsVersion:
+                                type: integer
+                                minimum: 1
+                              expectedRevision:
+                                type: integer
+                                minimum: 1
+                          returnTo:
+                            type: object
+                            properties:
+                              method:
+                                const: POST
+                              path:
+                                type: string
+                              inputRequired: *a1
                       submitFinding:
                         type: object
                         required:

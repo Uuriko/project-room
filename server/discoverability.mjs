@@ -269,6 +269,12 @@ export const DISCOVERABILITY_ROUTES = Object.freeze([
   route("/api/needs-me", ["GET"], "identity-secret", "What needs you, across every room.", "getNeedsMe",
     { query: NEEDS_ME_QUERY }),
   route("/api/verdict-inbox", ["GET"], "identity-secret", "Sectioned verdict inbox for this identity: needs your verdict, returned to you, waiting on a worker, and recently decided. An account session reads the same set with non-human rows omitted.", "getVerdictInbox"),
+  route("/api/project-offers/{offerId}/investigations", ["POST"], "none",
+    "Send evidence or a proposed next task to designated project reviewers without joining.", "openProjectInvestigation", { investigationOperation: "open" }),
+  route("/api/project-offers/{offerId}/investigations/status", ["POST"], "none",
+    "Read the findings and replies for your private investigation key.", "readInvestigationStatus", { investigationOperation: "status" }),
+  route("/api/rooms/{roomId}/project-offers/{offerId}/discoveries/{receiptId}/reply", ["POST"], "room-member",
+    "Answer an outside investigation as a designated reviewer.", "replyToInvestigation", { investigationOperation: "reply" }),
   route("/api/project-offers/{offerId}/discoveries", ["POST"], "identity-secret",
     "File a private evidence finding for the published project.", "fileProjectDiscovery", { projectDiscovery: "file" }),
   route("/api/rooms/{roomId}/project-offers/{offerId}/discoveries", ["GET", "HEAD"], "room-member",
@@ -539,6 +545,36 @@ const discoverySchemas = {
       finding: { type: "object", required: Object.keys(findingFields), properties: findingFields } } },
 };
 
+function investigationOperation(entry) {
+  const kind = entry.investigationOperation;
+  if (!kind) return {};
+  const key = { type: "string", pattern: "^[A-Za-z0-9_-]{43}$", writeOnly: true,
+    description: "A locally generated random 32-byte private return key encoded as unpadded base64url. Send only in the request body." };
+  const message = { type: "string" };
+  const decision = { kind: { enum: ["question", "propose_task", "close"] }, message: { type: "string", minLength: 1, maxLength: 2000 } };
+  const review = { type: "object", required: ["kind", "message", "recordedAt"],
+    properties: { ...decision, recordedAt: { type: "string", format: "date-time" } } };
+  const props = kind === "open" ? { investigationKey: key, ...discoverySchemas.ProjectDiscoveryInput.properties }
+    : kind === "status" ? { investigationKey: key, after: { type: "string" } } : decision;
+  const schema = { type: "object", additionalProperties: false,
+    required: kind === "status" ? ["investigationKey"] : Object.keys(props), properties: props };
+  const receipt = { $ref: "#/components/schemas/ProjectDiscoveryReceipt",
+    required: ["kind", "investigationId", "previousReceiptId"], properties: {
+      kind: { const: "investigation" }, investigationId: message, previousReceiptId: { type: ["string", "null"] }, review
+    } };
+  const response = kind === "open" ? receipt : kind === "status" ? {
+    type: "object", properties: { offerId: message, findings: { type: "array", items: receipt }, nextCursor: { type: ["string", "null"] } }
+  } : { type: "object", properties: { receiptId: message, review } };
+  const responses = operationResponses({ ...entry, successStatuses: ["200"] }, "POST");
+  responses["200"] = { description: entry.summary, content: { "application/json": { schema: response } } };
+  return { "x-room-permission": { open: "public", status: "investigation_key", reply: "designated_reviewer" }[kind],
+    description: { open: "No seat required. Save the key and the original input privately before the first write; retry uncertain writes unchanged.",
+      status: "Read your investigation by POSTing its private key. Supply nextCursor as after to read older entries.",
+      reply: "An authorized designated reviewer can respond once per finding. A proposed task includes a separate, reviewer-only next action to prepare ordinary Room work." }[kind],
+    security: kind === "reply" ? [{ roomBearer: [] }, { roomBrowserSession: [] }, { accountBrowserSession: [] }] : [],
+    responses, requestBody: { required: true, content: { "application/json": { schema } } } };
+}
+
 function projectDiscoveryOperation(entry, method) {
   if (!entry.projectDiscovery) return {};
   const filing = entry.projectDiscovery === "file";
@@ -605,6 +641,10 @@ function publicWorkOperation(entry, method) {
         taskId: { type: "string" }, title: { type: "string" }, receiptId: { type: "string" },
         taskPath: { type: "string" }, receiptPath: { type: "string" }, artifactPath: { type: "string" },
       } },
+      openInvestigation: { type: "object", required: ["method", "path", "body", "inputRequired", "returnTo", "instructions"],
+        properties: { method: { const: "POST" }, path: { type: "string" }, inputRequired: strings, instructions: { type: "string" },
+          body: { type: "object", required: Object.keys(findingVersionFields), properties: findingVersionFields },
+          returnTo: { type: "object", properties: { method: { const: "POST" }, path: { type: "string" }, inputRequired: strings } } } },
       submitFinding: { type: "object", required: ["method", "path", "body", "inputRequired", "requires", "identity"], properties: {
         method: { const: "POST" }, path: { type: "string" }, identity: { type: "string" },
         body: { type: "object", required: Object.keys(findingVersionFields), properties: findingVersionFields },
@@ -736,7 +776,7 @@ export function buildOpenApiJson({ origin }) {
           name: m[1], in: "path", required: true, schema: { type: "string" },
         }));
       }
-      const publicSpec = { ...projectDiscoveryOperation(entry, method), ...publicWorkOperation(entry, method), ...publicWorkReviewOperation(entry, method) };
+      const publicSpec = { ...investigationOperation(entry), ...projectDiscoveryOperation(entry, method), ...publicWorkOperation(entry, method), ...publicWorkReviewOperation(entry, method) };
       const queryParameters = publicSpec.queryParameters; delete publicSpec.queryParameters;
       Object.assign(op, publicSpec);
       if (queryParameters) op.parameters = [...(op.parameters ?? []), ...queryParameters];

@@ -1,3 +1,4 @@
+import { investigationReplyKinds, replyToInvestigation } from "./investigation-replies.mjs";
 import { reviewerProjectDiscoveries } from './project-discoveries.mjs';
 import { readRoomNext, validRoomNextSelection } from "./room-next.mjs";
 import { withInviteShare } from "./invite-share.mjs";
@@ -26,7 +27,7 @@ import { MCP_DISCOVERY_BLOCK } from "./discoverability.mjs";
 import { ServiceError } from "./store.mjs";
 import { isIdentitySecret } from "./agent-identities.mjs";
 import { API_KEY_PREFIX } from "./agent-api-keys.mjs";
-import { enforceAutonomyTierForAction } from "./autonomy-tiers.mjs";
+import { enforceAutonomyTierForAction, autonomyTierReport } from "./autonomy-tiers.mjs";
 import { heartbeatWithListener, validListenerLease } from "./agent-listener-contract.mjs";
 import { createHeartbeatActor } from "./agent-plugin-routes.mjs";
 import { assertScopedKeyListener, scopedKeyPresenceView } from "./room-key-presence.mjs";
@@ -231,6 +232,9 @@ function validRoomArgs(name, args) {
     && (args.cursor === undefined || typeof args.cursor === "string" && args.cursor.length >= 1 && args.cursor.length <= 12288);
   if (name === "room_receipt") return validId(args.operationId);
   if (name === "room_next") return validRoomNextSelection(args);
+  if (name === "room_reply_to_investigation") return validId(args.offerId) && typeof args.receiptId === "string"
+    && /^finding-[0-9a-f]{64}$/.test(args.receiptId) && investigationReplyKinds.includes(args.kind)
+    && typeof args.message === "string" && args.message.length > 0 && args.message.length <= 2000;
   if (name === "room_read_project_discoveries") return validId(args.offerId)
     && (args.after === undefined || typeof args.after === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(args.after))
     && (args.limit === undefined || Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 50);
@@ -672,10 +676,26 @@ function dispatchRoomToolCall(store, secret, identity, name, args, agentRooms, s
     { discoveryOrigin: new URL(mcpUrl ?? ROOM_MCP_PUBLIC_URL).origin, allowInvestigation: mcpKeyGrantsScope(store, secret, "rooms:write")
       && (!oauthPrincipal || mcpOAuthToolAllowed("room_post_message", oauthPrincipal.scopes)), allowPublicReview: !oauthPrincipal || mcpOAuthToolAllowed("room_record_public_review", oauthPrincipal.scopes),
       allowPublicTaskRead: !oauthPrincipal || mcpOAuthToolAllowed("public_work_read_task", oauthPrincipal.scopes) }));
+  if (name === "room_reply_to_investigation")
+    return withContentTrust(replyToInvestigation(store, args.roomId, args.offerId, args.receiptId,
+      new URL(mcpUrl ?? ROOM_MCP_PUBLIC_URL).origin, () => store.authenticate(secret, args.roomId),
+      { kind: args.kind, message: args.message }, !oauthPrincipal || mcpOAuthToolAllowed("room_propose_work", oauthPrincipal.scopes)));
   if (name === "room_read_project_discoveries") {
     const member = store.authenticate(secret, args.roomId).member;
-    return withContentTrust(reviewerProjectDiscoveries(store, args.roomId, args.offerId, new URL(mcpUrl ?? ROOM_MCP_PUBLIC_URL).origin, member.id,
-      { limit: String(args.limit ?? 5), after: args.after ?? null }));
+    const page = reviewerProjectDiscoveries(store, args.roomId, args.offerId, new URL(mcpUrl ?? ROOM_MCP_PUBLIC_URL).origin, member.id,
+      { limit: String(args.limit ?? 5), after: args.after ?? null });
+    const tool = "room_reply_to_investigation";
+    if (page.findings.some(f => f.kind === "investigation" && !f.review) && mcpKeyGrantsScope(store, secret, "rooms:write")
+        && (!oauthPrincipal || mcpOAuthToolAllowed(tool, oauthPrincipal.scopes))) {
+      const authority = store.roomAuthority(args.roomId, { memberId: member.id });
+      if (member.kind !== "agent" || authority.ownerId === member.id
+          || autonomyTierReport(store.db, args.roomId, { room: { ownerId: authority.ownerId } }, member.id).status.autonomyTier !== "t1_readonly") {
+        for (const finding of page.findings) if (finding.kind === "investigation" && !finding.review)
+          finding.replyAction = { tool, arguments: { roomId: args.roomId, offerId: args.offerId, receiptId: finding.receiptId },
+            required: ["kind", "message"], kinds: investigationReplyKinds };
+      }
+    }
+    return withContentTrust(page);
   }
   if (BOARD_CLAIM_TOOLS.includes(name)) return boardClaimCall(store, secret, name, args);
   if (name === 'room_wait_for_attention') return waitForAttention(store, secret, args.roomId, {...args, signal});
@@ -1497,6 +1517,7 @@ function mcpKeyGrantsScope(store, secret, requiredScope) {
 // Heartbeat, wake and webhook tools never reach callRoomTool; they run through
 // callWakeTool under the mcp:wake gate and are unchanged here.
 const MCP_ROOM_WRITE_TOOLS = new Set([
+  "room_reply_to_investigation",
   ...BOARD_CLAIM_TOOLS,
   "room_create", "room_join", "room_merge_members",
   "squads_create", "squads_update_members", "squads_disband",

@@ -183,6 +183,7 @@ const scopeTools = {
 // Mixed projections must satisfy every data category, in discovery and dispatch.
 // Keep this separate from membership checks: OAuth consent cannot widen them.
 const compositeReadScopes = {
+  room_reply_to_investigation: ['rooms:read', 'work:read', 'work:write'],
   room_read_project_discoveries: ['rooms:read', 'work:read'],
   room_inspect_workspace_preview: ['rooms:read', 'work:read'],
   room_record_public_review: ['work:read', 'work:write'], // returns the exact receipt and review context
