@@ -66,6 +66,10 @@ function recordFinding(store, offer, key, actor, input, investigation) {
     if (prior.input_json !== intent) fail(409, 'request_id_reused', 'Request ID already used with different input');
     return JSON.parse(prior.outcome_json);
   }
+  const previous = investigation && store.db.prepare(`SELECT ${receiptIdColumn} AS receiptId, json_extract(outcome_json,'$.investigationId') AS investigationId,
+    json_extract(outcome_json,'$.review.kind') AS reviewKind
+      FROM public_work_requests WHERE offer_id=? AND actor_id=? ORDER BY rowid DESC LIMIT 1`).get(key, actor);
+  if (previous?.reviewKind === 'close') fail(409, 'investigation_closed', 'The reviewer closed this investigation');
   const now = store.now();
   const cutoff = new Date(now - filingWindowMs).toISOString();
   const counts = store.db.prepare(`SELECT COUNT(*) AS total, COUNT(CASE WHEN actor_id=? THEN 1 END) AS mine
@@ -77,8 +81,6 @@ function recordFinding(store, offer, key, actor, input, investigation) {
   const receipt = { status: 'recorded', receiptId, offerId: offer.id, termsVersion: offer.version, revision: offer.revision,
     finding: { sourceUrl, criterion, observation, nextAction }, recordedAt: new Date(now).toISOString() };
   if (investigation) {
-    const previous = store.db.prepare(`SELECT ${receiptIdColumn} AS receiptId, json_extract(outcome_json,'$.investigationId') AS investigationId
-      FROM public_work_requests WHERE offer_id=? AND actor_id=? ORDER BY rowid DESC LIMIT 1`).get(key, actor);
     Object.assign(receipt, { kind: 'investigation', investigationId: previous?.investigationId ?? receiptId,
       previousReceiptId: previous?.receiptId ?? null });
   }

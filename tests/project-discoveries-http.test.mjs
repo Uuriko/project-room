@@ -246,6 +246,10 @@ for (const normalized of [true, false]) test('accountless investigation privatel
   assert.equal(journal.length, 6);
   for (const secret of [key, other]) assert.ok(!JSON.stringify(journal).includes(secret));
   for (const row of journal) assert.match(row.actor_id, /^investigation:[a-f0-9]{64}$/);
+  store.db.prepare("UPDATE public_work_requests SET outcome_json=json_set(outcome_json,'$.review.kind','close') WHERE offer_id=? AND request_id='more-4'").run('project-discovery/commons/native-a');
+  assert.equal((await call(route, null, { ...data, requestId: 'after-close' })).json.error.code, 'investigation_closed');
+  assert.deepEqual(await call(route, null, data), first);
+  assert.equal((await status(key)).json.findings[0].review.kind, 'close');
   store.projectOffers.transition('commons', 'owner', 'native-a', 'withdraw', { requestId: 'withdraw', expectedRevision: 2 });
   assert.equal((await status(key)).status, 404);
 });
