@@ -28,12 +28,13 @@ test("the sender sees mention silence and a delayed receipt cannot replace a new
   store.transaction(() => heartbeatWithListener(store, { identityId: identity.identityId }, {
     hostId: "browser-fixture", mode: "wakeable", cadenceSeconds: 60, listenerLease: { roomId: "commons" },
   }));
-  server = createRoomServer({ store, credentialReadBurst: 600, credentialWriteBurst: 600 });
+  server = createRoomServer({ store, streamInterval: 40, credentialReadBurst: 600, credentialWriteBurst: 600 });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   browser = await chromium.launch(process.env.ROOM_TEST_CHROMIUM_PATH ? { executablePath: process.env.ROOM_TEST_CHROMIUM_PATH } : {});
   const page = await browser.newPage();
   page.setDefaultTimeout(7_000);
-  await page.goto("http://127.0.0.1:" + server.address().port);
+  const origin = "http://127.0.0.1:" + server.address().port;
+  await page.goto(origin);
   await signInFixture(page, owner);
   await openConversation(page);
   const input = page.locator("#message-input");
@@ -64,8 +65,13 @@ test("the sender sees mention silence and a delayed receipt cannot replace a new
     await send("@Receiver check the second task");
     const secondId = await started.promise;
     const receiver = store.issueAccessKey("commons", "receiver");
-    store.command(receiver, "commons", { id: "second-reply", type: "message.posted",
-      data: { messageId: "second-answer", body: "Checked", replyToId: secondId } });
+    const reply = await fetch(origin + "/api/rooms/commons/commands", {
+      method: "POST",
+      headers: { Origin: origin, Authorization: "Bearer " + receiver, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "second-reply", type: "message.posted",
+        data: { messageId: "second-answer", body: "Checked", replyToId: secondId } }),
+    });
+    assert.equal(reply.status, 201);
     const second = statusFor("@Receiver check the second task");
     await second.filter({ hasText: /Replied/i }).waitFor();
     release.resolve();
