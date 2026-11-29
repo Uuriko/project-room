@@ -7,7 +7,7 @@ test("a link-only outsider can ask a reviewer, read the answer and follow up on 
   const f = await privateWorkFixture(t, "normalized-current-v1");
   const offerId = "public-inquiry";
   f.store.projectOffers.create("commons", "owner", {
-    offerId, requestId: "create-inquiry", reviewerMemberIds: ["owner", f.triage.id],
+    offerId, requestId: "create-inquiry", reviewerMemberIds: ["owner", f.triage.id, f.broad.id],
     terms: { kind: "project", title: "Audit the public guide", summary: "Check the documented CLI command",
       acceptanceCriteria: ["Reproduce one public example"], repositoryUrl: "https://github.com/example/project",
       reward: { kind: "unpaid" }, approvalPolicy: { mode: "human" } },
@@ -85,4 +85,22 @@ test("a link-only outsider can ask a reviewer, read the answer and follow up on 
   const review = await f.mcp(f.triage, read.tool, read.arguments);
   assert.ok(review.ok, review.text);
   assert.ok(review.value.findings.some(row => row.receiptId === second.receiptId && row.finding.observation === result.observation));
+
+  const proposal = await f.mcp(f.broad, "room_reply_to_investigation", {
+    offerId, receiptId: second.receiptId, kind: "propose_task", message: "Please document the verified v2 command."
+  });
+  assert.ok(proposal.ok, proposal.text);
+  const prepare = proposal.value.next;
+  assert.equal(prepare.tool, "room_propose_work");
+  const args = { ...prepare.arguments, title: "Document the verified CLI version",
+    definitionOfDone: "The public example names v2 and reproduces the reported output.",
+    accountableMemberId: f.broad.id, mode: "read", independentVerificationRequired: false, ownerDecisionRequired: false };
+  const created = await f.mcp(f.broad, prepare.tool, args);
+  assert.ok(created.ok, created.text);
+  const retry = await f.mcp(f.broad, prepare.tool, args);
+  assert.ok(retry.ok, retry.text);
+  assert.equal(f.item(args.workItemId).title, args.title);
+  const own = await outside(status, { investigationKey });
+  assert.equal(own.findings[0].review.kind, "propose_task");
+  assert.ok(!JSON.stringify(own).includes(args.workItemId));
 });
