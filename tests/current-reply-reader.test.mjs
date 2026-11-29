@@ -129,7 +129,9 @@ test('selected continuation binds viewer and request, rejects tampering and carr
   if(!read.nextRead)break;
   assert.equal(read.current.answerBasis,null);
   assert.throws(()=>store.replyRequests.selected(keys.owner,'commons','question',read.nextRead.arguments),e=>e.code==='reply_cursor_identity_changed');
-  assert.throws(()=>store.replyRequests.selected(keys.reader,'commons','question',{...read.nextRead.arguments,cursor:read.page.nextCursor.slice(0,-2)+'xx'}),e=>e.code==='invalid_reply_cursor');
+  const cursor = read.page.nextCursor;
+  const changedCursor = (cursor[0] === 'A' ? 'B' : 'A') + cursor.slice(1);
+  assert.throws(()=>store.replyRequests.selected(keys.reader,'commons','question',{...read.nextRead.arguments,cursor:changedCursor}),e=>e.code==='invalid_reply_cursor');
   args=read.nextRead.arguments;assert.ok(++pages<20);
  }while(true);
  assert.equal(ids.length,13);assert.equal(new Set(ids).size,13);
