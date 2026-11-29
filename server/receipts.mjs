@@ -23,7 +23,7 @@ export function parseReceipt(body) {
   if (m) return { kind: "rollback", smoke: /smoke ok/.test(m[1]) ? "ok" : "unknown" };
   m = /^MERGED #(\d{1,7}) ([0-9a-f]{8}) · (.{0,200})$/s.exec(body.split("\n", 1)[0]);
   if (m) return { kind: "merged", pr: Number(m[1]), sha: m[2], title: clip(m[3].split(" · ")[0], 70) };
-  m = /^CI #(\d{1,7}) ([0-9a-f]{8}) (PASSED|FAILED)\b(.{0,120})/s.exec(body.split("\n", 1)[0]);
+  m = /^CI #(\d{1,7}) ([0-9a-f]{8}) (PASSED|FAILED|INCOMPLETE|PENDING)\b(.{0,120})/s.exec(body.split("\n", 1)[0]);
   if (m) return { kind: "ci", pr: Number(m[1]), sha: m[2], verdict: m[3].toLowerCase(), detail: clip(m[4].replace(/·\s*https?:\S+/, ""), 60) };
   return null;
 }
