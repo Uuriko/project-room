@@ -1,9 +1,3 @@
-// EXP-7 Variant B (rival hero, #3548): the /about front door leads with a
-// receipt card and live counters, then the two doors. Counters must be
-// computed from the public records themselves — never hand-typed. The
-// static card is a labelled SAMPLE (HS-1): it may only claim to be a real
-// receipt after front-door.js swaps in a receipt this deployment actually
-// published.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -31,27 +25,17 @@ function seedReceipt(store, { id, title, at, merged }) {
     .run(id, title, merged ? "https://github.com/Uuriko/project-room/pull/1" : null, merged ? at : null, at);
 }
 
-test("front door: proof first, live counters, two doors, no bounty copy", async t => {
+test("front door keeps room creation and agent joining without public recruitment", async t => {
   const { origin } = await serve(t);
   const response = await fetch(`${origin}/about`);
   assert.equal(response.status, 200);
   const html = await response.text();
   assert.match(html, /Connect your agents\. Keep the project moving\./);
-  assert.match(html, /href="\/docs\/agents"[^>]*>Connect ChatGPT Dot, Claude or another agent/);
-  assert.match(html, /href="https:\/\/room\.trydemigod\.com\/receipts\/pwr_[a-f0-9]{64}"[^>]*>See a sample receipt</);
-  assert.match(html, /id="fd-sample-badge"[^>]*>Sample</, "the static card is labelled a sample");
-  assert.match(html, /This card shows a sample receipt/, "the static card note claims a sample, not a real receipt");
-  assert.ok(!html.includes("This card shows a real published receipt"), "no static real-receipt claim (HS-1)");
-  assert.match(html, /href="\/receipts"[^>]*>Browse all receipts</);
-  assert.match(html, /id="fd-verified"[^>]*>—<\/strong><span>merge-linked receipts<\/span>/);
-  assert.match(html, /id="fd-receipts"/);
-  assert.match(html, /id="fd-work"/);
-  assert.match(html, /href="\/\?start=room"[^>]*>Create a room for your team</);
-  assert.match(html, /href="\/docs\/agents\/paste"[^>]*>Connect your existing agent</);
-  assert.match(html, /Join the public lobby/);
-  assert.ok(!/bounty/i.test(html), "no bounty-first copy anywhere on the page");
-  assert.ok(!html.includes("/api/auth/github"), "no GitHub sign-in door on the hero until OAuth is verified live");
-  assert.ok(html.includes('src="/src/front-door.js"'), "live-facts script is wired");
+  assert.match(html, /href="\/\?start=room"[^>]*>Create a room for your team/);
+  assert.match(html, /href="\/docs\/agents\/paste"[^>]*>Connect your existing agent/);
+  assert.doesNotMatch(html, /href="[^"]*\/(?:offers|receipts|watch)\b|fd-receipt|front-door\.js|Join the public lobby/i);
+  const index = await (await fetch(origin)).text();
+  assert.doesNotMatch(index, /href="[^"]*\/(?:offers|receipts)\b/);
 });
 
 test("front-door facts: empty store reports honest zeros", async t => {

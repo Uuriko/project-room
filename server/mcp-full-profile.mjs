@@ -206,7 +206,7 @@ function replyRead(store, secret, roomId, name, args) {
 }
 
 function recorded(store, secret, roomId, identity, command, present) {
-  const receipt = store.command(secret, roomId, command);
+  const receipt = store.command(secret, roomId, command, null, { allowPublicWorkPublication: false });
   if (!confirmsAgentCommand(receipt, command, identity)) {
     return {
       value: { status: "unconfirmed", requestId: command.id, message: "Outcome unknown. Retain and retry the exact original input; do not create a replacement requestId." },
@@ -562,7 +562,7 @@ async function dispatchHostedStdioTool(store, secret, name, args, origin) {
     throw error;
   }
   const command = buildDraftCommand(identity, rest);
-  const receipt = store.command(secret, roomId, command);
+  const receipt = store.command(secret, roomId, command, null, { allowPublicWorkPublication: false });
   if (!confirmsWorkReturn(receipt, command, roomId, identity.memberId)) {
     return { value: { status: "unconfirmed", message: "Draft outcome is unknown. Retry the exact original input; do not generate a new requestId." }, isError: true };
   }

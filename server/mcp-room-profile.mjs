@@ -988,7 +988,7 @@ function callInboxTool(store, identity, name, args) {
 }
 
 function commandReceipt(store, secret, roomId, command, status) {
-  const result = store.command(secret, roomId, command);
+  const result = store.command(secret, roomId, command, null, { allowPublicWorkPublication: false });
   return { status: result.duplicate ? "duplicate" : status, command, ...result };
 }
 

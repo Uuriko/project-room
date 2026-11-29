@@ -785,7 +785,7 @@ const client = new RoomClient({
     });
   }
 });
-const ownerOffersUI = installOwnerProjectOffers({ client, getState: () => state, getSession: () => session, host: $(".room-more-actions") });
+const ownerOffersUI = installOwnerProjectOffers({ client, getState: () => state, getSession: () => session, host: $("#existing-public-work-controls") });
 const briefView = new ReturnBrief(client, {
   onChange: renderReturnBrief,
   // A recoverable catch-up error belongs to its own status region. It does not
@@ -6305,23 +6305,20 @@ function syncAcquisitionControls() {
     if (member) { nameBox.checked = member.publicName?.enabled === true; nameBox.disabled = acquisitionBusy; }
   }
   if (tasksControl) {
-    tasksControl.hidden = !isOwner;
-    const list = $("#public-tasks-list");
-    if (isOwner && list) {
-      const open = Object.values(state.workItems ?? {}).filter(item => ["proposed", "accepted", "working", "blocked"].includes(item.state));
-      list.replaceChildren(...open.map(item => {
-        const li = document.createElement("li");
-        const label = document.createElement("label");
-        const box = document.createElement("input");
-        box.type = "checkbox";
-        box.checked = item.publicTask?.enabled === true;
-        box.disabled = acquisitionBusy;
-        box.addEventListener("change", () => sendAcquisition(T.WORK_PUBLIC_SET, { workItemId: item.id, enabled: box.checked }));
-        label.append(box, document.createTextNode(" " + item.title));
-        li.append(label);
-        return li;
-      }));
-    }
+    const publicTasks = Object.values(state.workItems ?? {}).filter(item => item.publicTask?.enabled === true);
+    tasksControl.hidden = !isOwner || !publicTasks.length;
+    $("#public-tasks-list").replaceChildren(...(isOwner ? publicTasks : []).map(item => {
+      const li = document.createElement("li");
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = true;
+      box.disabled = acquisitionBusy;
+      box.addEventListener("change", () => sendAcquisition(T.WORK_PUBLIC_SET, { workItemId: item.id, enabled: false }));
+      label.append(box, document.createTextNode(" " + item.title));
+      li.append(label);
+      return li;
+    }));
   }
 }
 async function sendAcquisition(type, data) {

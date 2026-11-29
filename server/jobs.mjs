@@ -863,18 +863,9 @@ export const JOBS = Object.freeze([
     name: "public-work-reseed",
     cadenceMs: MINUTE_MS,
     runtimes: Object.freeze(["worker", "node"]),
-    // Request a cadence-limited check after an original anchored submission.
-    // This cheap conservative signal is not a zero-supply certificate; the
-    // scheduled runner still requires exact global-zero before replenishing.
-    enabled(_env, store) {
-      if (!store?.publicWorkClaims) return false;
-      return store.publicWorkClaims.starterPoolPending();
-    },
-    disabledReason: () => "Public-work starter pool has claimable tasks or no seed round is due",
-    async run(store, ctx) {
-      if (ctx.room?.reseedPublicWorkStarters) return ctx.room.reseedPublicWorkStarters();
-      return store.publicWorkClaims.reseedStarterPool();
-    }
+    enabled: () => false,
+    disabledReason: () => "New public work publication is closed",
+    async run() { return { seeded: 0 }; },
   }),
   defineJob({
     name: "escrow-epochs",
