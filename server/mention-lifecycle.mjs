@@ -13,6 +13,14 @@ import { MAX_MESSAGE_BODY_CHARS } from "../src/events.js";
 
 export const MENTION_STATES = Object.freeze(["delivered", "acknowledged", "responded", "timed_out"]);
 
+// Sender feedback is independent of the room's longer escalation deadline.
+const MENTION_SILENCE_MS = 10_000;
+export function mentionActivity(row, now) {
+  if (row.respondedAt != null || row.state === "responded") return "responded";
+  if (row.acknowledged || row.state === "acknowledged") return "acknowledged";
+  return now - row.createdAt >= MENTION_SILENCE_MS ? "silent" : "waiting";
+}
+
 // Default mention timeout: 30 minutes. A room may override it via
 // room_mention_settings (owner-configurable); absent rows read as default.
 export const MENTION_TIMEOUT_MS_DEFAULT = 30 * 60 * 1000;
