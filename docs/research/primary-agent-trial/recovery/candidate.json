@@ -1,0 +1,91 @@
+{
+  "mcpRequesterAfter": {
+    "status": 200,
+    "isError": false,
+    "id": "journey",
+    "progress": "error",
+    "note": "The agent produced output. The bridge stopped before it saved an answer. Check the agent session before requesting another run.",
+    "error": null
+  },
+  "head": "1fcc8a3e547c2226b8c8d6e7d7694cea604102e3",
+  "node": "v24.22.3",
+  "logins": "ephemeral same-identity fixture",
+  "lookup": {
+    "status": 200,
+    "id": "journey",
+    "state": "open"
+  },
+  "revoked": {
+    "status": 401
+  },
+  "mcpRequesterBefore": {
+    "status": 200,
+    "isError": false,
+    "id": "journey",
+    "progress": "acknowledged",
+    "note": null,
+    "error": null
+  },
+  "mcpRevoked": {
+    "status": 401,
+    "isError": false,
+    "error": -32001
+  },
+  "mcpRestored": {
+    "status": 200,
+    "isError": false,
+    "id": "journey",
+    "progress": "acknowledged",
+    "note": null,
+    "error": null
+  },
+  "senderWhileRevoked": {
+    "status": 200,
+    "id": "journey",
+    "state": "open",
+    "note": null
+  },
+  "beforeRestore": {
+    "status": "open",
+    "progress": "acknowledged",
+    "note": null,
+    "progressEvent": "eb40bb7b-170d-4d29-92da-43aba2f7a1f3",
+    "eventKinds": [
+      "opened"
+    ],
+    "answers": 0,
+    "localPhase": "result"
+  },
+  "restored": {
+    "status": 200,
+    "id": "journey",
+    "state": "open",
+    "note": null
+  },
+  "afterRestore": {
+    "status": "open",
+    "progress": "error",
+    "note": "The agent produced output. The bridge stopped before it saved an answer. Check the agent session before requesting another run.",
+    "progressEvent": "ca6eab39-1d9a-4dc5-90dd-c21c9bfbe002",
+    "eventKinds": [
+      "opened"
+    ],
+    "answers": 0,
+    "localPhase": "posted"
+  },
+  "afterReplays": {
+    "status": "open",
+    "progress": "error",
+    "note": "The agent produced output. The bridge stopped before it saved an answer. Check the agent session before requesting another run.",
+    "progressEvent": "ca6eab39-1d9a-4dc5-90dd-c21c9bfbe002",
+    "eventKinds": [
+      "opened"
+    ],
+    "answers": 0,
+    "localPhase": "posted"
+  },
+  "startsBeforeOwnerRestore": 1,
+  "startsAfterReplays": 1,
+  "operatorStopSignal": "SIGTERM",
+  "forcedReplays": 2
+}

@@ -285,6 +285,9 @@ export function selectedWorkResult({ db, state, workItemId, sequence, now, compl
             && textVisibleToViewer(db, state, id, viewerId, floor, messageRecords));
         } }) : null;
   const visibleReceipt = result.text?.body === null ? null : result.receipt;
+  const evidencePath = visibleReceipt && exactResultPath({
+    roomId: state.room.id, workItemId, completionEventId: visibleReceipt.eventId
+  });
   const start = visibleReceipt ? selectedStart(db, state.room.id, workItemId, visibleReceipt.eventId, floor) : null;
   const verdict = visibleReceipt ? selectedVerdict(db, state.room.id, work, visibleReceipt, floor) : null;
   const textReceipt = result.kind === "room_text" && visibleReceipt;
@@ -315,7 +318,7 @@ export function selectedWorkResult({ db, state, workItemId, sequence, now, compl
       ...(historicalApproval ? { historicalApproval } : {}),
       ...(releaseChecks ? { releaseChecks } : {}), ...(outcome ? { outcome } : {}) },
     selection: { completionEventId, draftMessageId, status: selectionStatus,
-      ...(visibleReceipt && { evidencePath: exactResultPath({ roomId: state.room.id, workItemId, completionEventId: visibleReceipt.eventId }) }) }, result,
+      ...(evidencePath ? { evidencePath } : {}) }, result,
     ...(result.kind === "room_text" && typeof result.text?.body === "string"
       ? { discussionRead: { method: "GET", path: resultDiscussionPath(state.room.id, result.text.messageId),
         tool: "room_read_work_discussion", arguments: { roomId: state.room.id, workItemId, completionEventId: result.receipt.eventId } } } : {}),
