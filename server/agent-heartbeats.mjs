@@ -1425,11 +1425,11 @@ export class AgentHeartbeats {
     };
   }
 
-  hasWakeWaiter(agentId, roomId, exceptHostId) {
+  hasWakeWaiter(agentId, roomId, eligibleHost) {
     const prefix = `${agentId}\0`;
     for (const [key, waiter] of this._wakeWaiters) {
-      if (key.startsWith(prefix) && key !== prefix + exceptHostId
-          && (waiter.roomId === null || waiter.roomId === roomId)) return true;
+      if (key.startsWith(prefix) && (waiter.roomId === null || waiter.roomId === roomId)
+          && eligibleHost(key.slice(prefix.length))) return true;
     }
     return false;
   }

@@ -42,21 +42,27 @@ function receiverRoutes(store, state, roomId, senderId, memberId, now, leases) {
   const hosts = store.agentHeartbeats.statusOf(identityId).hosts;
   const otherHosts = hosts.filter(host => host.state === "online" && host.hostId !== lease?.listener_id
     && host.hostId !== globalLease?.listener_id);
-  const scopedPrefixes = otherHosts.some(host => isScopedListenerHostId(host.hostId))
-    ? scopedReceiverPrefixes(store, roomId, memberId, identityId, now) : [];
+  let scopedPrefixes;
+  function canReceive(hostId) {
+    if (!isScopedListenerHostId(hostId)) return true;
+    scopedPrefixes ??= scopedReceiverPrefixes(store, roomId, memberId, identityId, now);
+    return scopedPrefixes.some(prefix => hostId.startsWith(prefix));
+  }
+  const listenerActive = Boolean(lease && lease.lease_expires_at > now && canReceive(lease.listener_id));
   const alternateAvailable = Boolean(
-    (globalLease && globalLease.lease_expires_at > now && globalLease.listener_id !== lease?.listener_id)
-    || otherHosts.some(host => !isScopedListenerHostId(host.hostId)
-      || scopedPrefixes.some(prefix => host.hostId.startsWith(prefix)))
-    || store.agentHeartbeats.hasWakeWaiter(identityId, roomId, lease?.listener_id)
+    (globalLease && globalLease.lease_expires_at > now && (!listenerActive || globalLease.listener_id !== lease.listener_id)
+      && canReceive(globalLease.listener_id))
+    || otherHosts.some(host => canReceive(host.hostId))
+    || store.agentHeartbeats.hasWakeWaiter(identityId, roomId,
+      hostId => (!listenerActive || hostId !== lease.listener_id) && canReceive(hostId))
     || store.hasNativeMentionRoute?.(roomId, memberId)
     || ((hosts.length || sleeperWakeEnabled(store, roomId)) && hasWakeSubscription(store, identityId))
     || store.agentHeartbeats.pushTargets(identityId).length
   );
   let route = "unknown";
-  if (lease && lease.lease_expires_at > now) route = "listener";
+  if (listenerActive) route = "listener";
   else if (alternateAvailable) route = "alternate";
-  else if (lease) route = "expired";
+  else if (lease && lease.lease_expires_at <= now) route = "expired";
   return { route, leaseExpiresAt: lease ? new Date(lease.lease_expires_at).toISOString() : null, alternateAvailable };
 }
 

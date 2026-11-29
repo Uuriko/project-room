@@ -41,10 +41,18 @@ test("the sender's original receipt follows exact lease expiry, alternate delive
   assert.equal(receipt().receiverStatus.route, "expired");
   heartbeatWithListener(store, roomKeyPresenceAuth(store, recipient), { hostId: "second", mode: "pull-only" }, { roomKey: true });
   assert.deepEqual(receipt().receiverStatus, { route: "alternate", leaseExpiresAt: expiry, alternateAvailable: true });
+  // Rotate the backup's credential while both its presence and poll remain fresh.
+  const auth = roomKeyPresenceAuth(store, recipient);
+  const release = store.agentHeartbeats.addWakeWaiter(agent.identityId, auth.hostPrefix + "derived", {
+    roomId: "commons", onWake() {} });
+  const replacement = store.issueAccessKey("commons", "listener");
+  assert.equal(receipt().receiverStatus.route, "expired");
+  release();
+  heartbeatWithListener(store, roomKeyPresenceAuth(store, replacement), { hostId: "second", mode: "pull-only" }, { roomKey: true });
   const resumed = lease();
   assert.deepEqual(receipt().receiverStatus, { route: "listener", leaseExpiresAt: new Date(resumed.leaseExpiresAt).toISOString(), alternateAvailable: true });
   assert.equal(receipt().activity, "silent");
-  assert.deepEqual(listMentionReceipts(store, recipient, "commons").receipts, []);
+  assert.deepEqual(listMentionReceipts(store, replacement, "commons").receipts, []);
   store.db.prepare("INSERT INTO wake_queue_pause VALUES(?,?,?,?)").run("commons", "listener", now, "private reason");
   assert.deepEqual(receipt().receiverStatus, { route: "paused", leaseExpiresAt: null, alternateAvailable: false });
 });
