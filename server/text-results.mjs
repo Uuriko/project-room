@@ -5,13 +5,24 @@ import { isDeepStrictEqual } from "node:util";
 import { nativeTextEvidence, validResultBody, proposalContext, reportedProducer, validateResultSegments } from "../src/work-packet.js";
 import { nextWorkStep, workActions, workThreadHref } from "../src/workflow.js";
 import { messageInHistory } from "./history-visibility.mjs";
-import { WORK_REVISION_TYPES } from "../src/events.js";
+import { EVENT_TYPES as T, WORK_REVISION_TYPES } from "../src/events.js";
 
 const check = condition => { if (!condition) throw new Error("Native result evidence requires reconciliation"); };
 export const textVersion = body => {
   check(validResultBody(body));
   return `sha256:${createHash("sha256").update(body, "utf8").digest("hex")}`;
 };
+
+const followingRevision = previous => previous.type === T.WORK_PROPOSED ? 0 : previous.data.expectedRevision + 1;
+
+// A published source verdict advances the work revision even without a CAS
+// field. Keep the same revision record shape for existing restore scratch.
+export function textRevisionAfterSourceVerdicts(previous, verdicts = 1) {
+  check(previous);
+  const expectedRevision = followingRevision(previous) + verdicts - 1;
+  check(Number.isSafeInteger(expectedRevision) && expectedRevision >= 0);
+  return { type: T.WORK_VERDICT_PUBLISHED, data: { expectedRevision } };
+}
 
 // Retained events, not the truncated browser tail, bind old messages to their post.
 export function storedText(db, state, workItemId, messageId, messageEventId = null, messageRecords = null) {
@@ -23,8 +34,15 @@ export function storedText(db, state, workItemId, messageId, messageEventId = nu
   validateStoredTextIdentity({roomId:state.room.id,workItemId,messageId,row,message,post});
   let previous = null;
   if (["packetId", "basisRevision", "allowOlderBasis"].some(key => Object.hasOwn(post.data, key))) {
-    const prior = db.prepare(`SELECT body FROM events WHERE room_id=? AND sequence<? AND json_extract(body,'$.data.workItemId')=? AND (json_extract(body,'$.type')='work.proposed' OR (json_extract(body,'$.type') IN (${WORK_REVISION_TYPES.map(() => "?").join(",")}) AND json_type(body,'$.data.expectedRevision')='integer')) ORDER BY sequence DESC LIMIT 1`).get(state.room.id, row.sequence, workItemId, ...WORK_REVISION_TYPES);
-    check(prior); previous = JSON.parse(prior.body);
+    const prior = db.prepare(`SELECT body,sequence FROM events WHERE room_id=? AND sequence<? AND json_extract(body,'$.data.workItemId')=? AND (json_extract(body,'$.type')='work.proposed' OR (json_extract(body,'$.type') IN (${WORK_REVISION_TYPES.map(() => "?").join(",")}) AND json_type(body,'$.data.expectedRevision')='integer')) ORDER BY sequence DESC LIMIT 1`).get(state.room.id, row.sequence, workItemId, ...WORK_REVISION_TYPES);
+    check(prior);
+    previous = JSON.parse(prior.body);
+    if (prior.sequence + 1 < row.sequence) {
+      const between = db.prepare(`SELECT count(*) AS verdicts FROM events WHERE room_id=? AND sequence>? AND sequence<?
+        AND json_extract(body,'$.type')=? AND json_extract(body,'$.data.workItemId')=? AND json_extract(body,'$.data.expectedRevision') IS NULL`)
+        .get(state.room.id, prior.sequence, row.sequence, T.WORK_VERDICT_PUBLISHED, workItemId);
+      if (between.verdicts > 0) previous = textRevisionAfterSourceVerdicts(previous, between.verdicts);
+    }
   }
   return storedTextFromEvidence({roomId:state.room.id,workItemId,messageId,row,message,post,previous,
     citedVersion:message?.deletedAt && post.data.body == null ? citedEvidenceVersion(state,messageId) : null});
@@ -49,7 +67,7 @@ export function storedTextFromEvidence({roomId,workItemId,messageId,row,message,
   let proposal = null;
   if (["packetId", "basisRevision", "allowOlderBasis"].some(key => Object.hasOwn(post.data, key))) {
     check(previous);
-    proposal = proposalContext(post.data, { revision: previous.type === "work.proposed" ? 0 : previous.data.expectedRevision + 1 });
+    proposal = proposalContext(post.data, { revision: followingRevision(previous) });
   }
   check(isDeepStrictEqual(message.proposal ?? null, proposal));
   // PRIV-1: a redacted log no longer holds the text. The hash stays on the

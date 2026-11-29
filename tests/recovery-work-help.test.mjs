@@ -11,8 +11,8 @@ import {initialRecoveryProjectionScan,scanRecoveryProjectionChunk,REPLAY_CODEC_I
 import {seedRecoveryWorkHelpSource} from './helpers/recovery-work-help-source.mjs';
 const token=['synthetic','work','help','restore','1101'].join('-');
 async function post(store,body){const r=await operatorRestoreResponse(new Request('https://room.example/api/operator/restore',{method:'POST',headers:{authorization:'Bearer '+token,...(typeof body==='string'?{}:{'content-type':'application/json'})},body:typeof body==='string'?body:JSON.stringify(body)}),token,store);return{status:r.status,body:await r.json()};}
-async function fixture(t,{checkpoint=true,duplicateCheckpoint=false}={}){
- const source=new RoomStore(':memory:');t.after(()=>source.close());seedRecoveryWorkHelpSource(source,{checkpoint});if(duplicateCheckpoint){const row=source.db.prepare("SELECT projection FROM projection_checkpoints WHERE room_id='legacy-room'").get(),value=JSON.parse(row.projection);source.transaction(()=>source.db.prepare("UPDATE projection_checkpoints SET projection=? WHERE room_id='legacy-room'").run(row.projection.slice(0,-1)+',\"room\":'+JSON.stringify(value.room)+'}'));assert.doesNotThrow(()=>auditRecovery(source));}const store=new RoomStore(':memory:');t.after(()=>store.close());let response=await post(store,exportNdjsonText(source.db)),calls=0;
+async function fixture(t,{checkpoint=true,duplicateCheckpoint=false,sourceVerdicts=false}={}){
+ const source=new RoomStore(':memory:');t.after(()=>source.close());seedRecoveryWorkHelpSource(source,{checkpoint,sourceVerdicts});if(duplicateCheckpoint){const row=source.db.prepare("SELECT projection FROM projection_checkpoints WHERE room_id='legacy-room'").get(),value=JSON.parse(row.projection);source.transaction(()=>source.db.prepare("UPDATE projection_checkpoints SET projection=? WHERE room_id='legacy-room'").run(row.projection.slice(0,-1)+',\"room\":'+JSON.stringify(value.room)+'}'));assert.doesNotThrow(()=>auditRecovery(source));}const store=new RoomStore(':memory:');t.after(()=>store.close());let response=await post(store,exportNdjsonText(source.db)),calls=0;
  while(restoreProgress(store.db).progress?.audit?.stage!=='replay_events'){assert.equal(response.status,202,JSON.stringify(response.body.error));response=await post(store,{restoreId:response.body.restoreId,sourceSeal:response.body.sourceSeal,expectedRevision:response.body.revision,requestId:'help-prepare-'+calls++});assert.ok(calls<100);}
  const state=restoreProgress(store.db),step=(p,options)=>withRestoreTransaction(store,()=>withRestoreAuditRows(store.db,state.restore_id,scratch=>advanceRecoveryWorkHelp(store,scratch,state.restore_id,'legacy-room',p,state.seal,options)));
  return{source,store,state,step};
@@ -21,6 +21,13 @@ for(const checkpoint of [false,true])test('exact historical help/offer/member/ow
  const f=await fixture(t,{checkpoint});let p=initialRecoveryWorkHelp(),calls=0,offerAtoms=0;
  while(p.stage!=='complete'){const result=f.step(p);if(p.stage==='offers')offerAtoms+=result.units;p=result.cursor;assert.notEqual(p.stage,'deferred',p.reason);assert.ok(result.units<=32);assert.ok(++calls<100);}
  assert.equal(p.offers,2);assert.equal(p.relevant,1);assert.equal(p.helps,1);assert.equal(p.room.ownerId,'heir');assert.equal(p.checkpointChecked,true);assert.ok(p.offerChecks>0);t.diagnostic(JSON.stringify({calls,offerAtoms,checkpoint,sequence:p.sequence}));
+});
+test('restored help accepts historical verdicts before and after its checkpoint',async t=>{
+ const f=await fixture(t,{sourceVerdicts:true});
+ const restored=drive(f,p=>p.stage==='complete');
+ assert.equal(restored.helps,1);
+ assert.equal(restored.offers,2);
+ assert.equal(restored.checkpointChecked,true);
 });
 function drive(f,until,p=initialRecoveryWorkHelp()){
  for(let i=0;i<1000;i++){if(until(p))return p;if(['complete','deferred'].includes(p.stage))throw Error('Target phase not reached: '+JSON.stringify(p));p=f.step(p,{maxUnits:1}).cursor;}throw Error('Too many help atoms');

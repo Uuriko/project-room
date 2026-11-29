@@ -505,3 +505,26 @@ test("the release outcome waits for exact deployment and independent smoke accep
   assert.equal(withdrawn.smokeTest.completionEventId, undefined);
   assert.equal(JSON.parse(f.store.db.prepare("SELECT body FROM events WHERE id=?").get(verdict.event.id).body).data.result, "pass");
 });
+
+test("a revision-less source verdict preserves subsequent packet evidence", async t => {
+  const f = await setup(t);
+  const prior = f.item().revision;
+  for (const head of ["a".repeat(40), "b".repeat(40)]) {
+    const verdict = f.send(T.WORK_VERDICT_PUBLISHED, {
+      workItemId: f.workItemId, repository: "Uuriko/project-room", pullNumber: 1,
+      head, verdict: "pass", summary: "Independent source fixture"
+    }, "reviewer");
+    assert.equal(verdict.event.type, T.WORK_VERDICT_PUBLISHED);
+    assert.equal(Object.hasOwn(verdict.event.data, "expectedRevision"), false);
+  }
+  const basisRevision = prior + 2;
+  assert.equal(f.item().revision, basisRevision);
+  const posted = f.post("Packet after source verdict", { packetId: "post-verdict", basisRevision });
+  const preview = await f.client.workResult(f.workItemId, { draftMessageId: posted.event.data.messageId });
+  assert.equal(preview.result.text.proposal.submittedAtRevision, basisRevision);
+  f.mutate(T.WORK_STARTED);
+  f.mutate(T.WORK_COMPLETED, f.input(posted));
+  assert.doesNotThrow(() => auditRecovery(f.store));
+  const completed = await f.client.workResult(f.workItemId);
+  assert.equal(completed.result.text.proposal.submittedAtRevision, basisRevision);
+});

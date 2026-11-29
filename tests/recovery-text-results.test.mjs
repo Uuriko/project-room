@@ -61,6 +61,9 @@ test('receipt history covers external parent and exact proposal bases without re
  const add=(type,data)=>{const incoming=event({roomId,actorId,type,data});history.push(incoming);return incoming;};
  add('work.proposed',{workItemId,title:'Result history',definitionOfDone:'Exact saved artifacts',accountableMemberId:'owner'});add('work.accepted',{workItemId,expectedRevision:revision++});
  for(let i=0;i<20;i++){
+  if(i===1){
+   for(let n=0;n<2;n++){add('work.verdict_published',{workItemId,repository:'Uuriko/project-room',pullNumber:1,head:String(n+1).repeat(40),verdict:'pass',summary:'Historical source check '+n});revision++;}
+  }
   const body='Exact result '+i,post=i?add('message.posted',{messageId:'result-'+i,workItemId,body,packetId:'packet-'+i,basisRevision:revision}):null;
   const completed=add('work.completed',{workItemId,expectedRevision:revision++,summary:'Result '+i,nextAction:'Review',producerId:'owner',...(post?{evidenceKind:'room_text',evidenceMessageId:'result-'+i,evidenceMessageEventId:post.id,evidenceVersion:textVersion(body),previousCompletionEventId:previous}:{evidenceUrl:'https://example.test/result',evidenceVersion:'external-v1'})});previous=completed.id;
   if(i<19){add('work.blocked',{workItemId,expectedRevision:revision++,reason:'Improve result',nextAction:'Continue'});add('work.started',{workItemId,expectedRevision:revision++,resolvedBlocker:'Resuming'});}

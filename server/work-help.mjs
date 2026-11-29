@@ -120,7 +120,8 @@ export function advanceWorkHelpWork(previous,e) {
           state: "proposed", revision: 0, receipt: null };
       }
       if (mutations.has(e.type)) {
-        check(item && d.expectedRevision === item.revision);
+        const verdictWithoutExpectedRevision = e.type === "work.verdict_published" && d.expectedRevision == null;
+        check(item && (verdictWithoutExpectedRevision || d.expectedRevision === item.revision));
         if (transitions[e.type]) item.state = transitions[e.type];
         if (e.type === "work.completed") item.receipt = { eventId: e.id, evidenceVersion: d.evidenceVersion };
         if (e.type === "verification.recorded" && d.result === "fail" && d.completionEventId === item.receipt?.eventId

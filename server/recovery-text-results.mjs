@@ -1,7 +1,7 @@
 import {Buffer} from 'node:buffer';
 import {nativeTextEvidence} from '../src/work-packet.js';
 import {WORK_REVISION_TYPES} from '../src/events.js';
-import {auditTextReceipt,storedTextFromEvidence} from './text-results.mjs';
+import {auditTextReceipt,storedTextFromEvidence,textRevisionAfterSourceVerdicts} from './text-results.mjs';
 import {withCurrentAuditUnits} from './current-room-repository.mjs';
 import {inRestoreContext,restoreProgress,RESTORE_AUDIT_UNIT_BYTES} from './restore-admission.mjs';
 import {MESSAGE_PROOF_SELECT} from './write-integrity.mjs';
@@ -79,6 +79,10 @@ export function advanceRecoveryTextResults(store,scratch,restoreId,roomId,previo
     scratch.set('history',roomId,'textPrevious',data.workItemId,event.id);
    }
    if(typeof data.workItemId==='string'&&(event.type==='work.proposed'||WORK_REVISION_TYPES.includes(event.type)&&Number.isInteger(data.expectedRevision)))scratch.set('history',roomId,'textRevision',data.workItemId,{type:event.type,data:{expectedRevision:data.expectedRevision??null}});
+   else if(typeof data.workItemId==='string'&&event.type==='work.verdict_published'&&data.expectedRevision==null){
+    const previous=scratch.get('history',roomId,'textRevision',data.workItemId);
+    scratch.set('history',roomId,'textRevision',data.workItemId,textRevisionAfterSourceVerdicts(previous));
+   }
    p.sequence=row.sequence;units++;
   }
   return{cursor:p,units,bytes,done:p.stage==='complete'};
