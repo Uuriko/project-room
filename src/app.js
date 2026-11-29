@@ -3248,13 +3248,14 @@ async function refreshMentionStatus(force = false) {
   const generation = client.generation, roomId = state.room.id, senderId = session.member.id;
   const key = JSON.stringify([generation, roomId, senderId, client.sequence, [...new Set(nodes.map(n => n.dataset.mentionStatus))].sort()]);
   if (key === mentionReadKey && !force) { paintMentionStatus(nodes); return; }
-  if (mentionFlight === key) return;
+  if (mentionFlight?.key === key && !force) return;
   if (mentionReadKey !== key) { mentionRows.clear(); paintMentionStatus(nodes); }
   mentionReadKey = key;
-  mentionFlight = key;
+  const ticket = { key };
+  mentionFlight = ticket;
   try {
-    const view = await client.request(client.path("/mentions?view=receipts"));
-    if (key !== mentionReadKey || generation !== client.generation || session?.member.id !== senderId ||
+    const view = await client.request(client.path("/mentions?view=receipts"), { fresh: true });
+    if (mentionFlight !== ticket || key !== mentionReadKey || generation !== client.generation || session?.member.id !== senderId ||
         view.roomId !== roomId || view.senderId !== senderId) return;
     const visible = new Set(nodes.map(n => n.dataset.mentionStatus));
     const rows = new Map();
@@ -3274,9 +3275,9 @@ async function refreshMentionStatus(force = false) {
     clearTimeout(mentionDeadline);
     if (Number.isFinite(delay)) mentionDeadline = setTimeout(() => void refreshMentionStatus(true), delay);
   } catch {
-    if (key === mentionReadKey) { mentionRows.clear(); paintMentionStatus(nodes); }
+    if (mentionFlight === ticket) { mentionRows.clear(); paintMentionStatus(nodes); }
   } finally {
-    if (mentionFlight === key) mentionFlight = null;
+    if (mentionFlight === ticket) mentionFlight = null;
   }
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshMentionStatus(true); });
