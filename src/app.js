@@ -3247,7 +3247,7 @@ async function refreshMentionStatus(force = false) {
   const nodes = [...document.querySelectorAll("[data-mention-status]")];
   if (!nodes.length) return;
   const generation = client.generation, roomId = state.room.id, senderId = session.member.id;
-  const key = JSON.stringify([generation, roomId, senderId, [...new Set(nodes.map(n => n.dataset.mentionStatus))].sort()]);
+  const key = JSON.stringify([generation, roomId, senderId, client.sequence, [...new Set(nodes.map(n => n.dataset.mentionStatus))].sort()]);
   if (key === mentionReadKey && !force) { paintMentionStatus(nodes); return; }
   if (mentionFlight === key) return;
   if (mentionReadKey !== key) { mentionRows.clear(); paintMentionStatus(nodes); }
