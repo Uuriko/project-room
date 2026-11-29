@@ -112,6 +112,14 @@ export class HttpTestRoom extends ProjectRoom {
       seedRecordedReply({ store: this.store, token: slot.token, binding: session.sessionBinding, sourceId: envelope.sourceId });
       return Response.json({ ownerKey: this.store.issueAccessKey('commons', 'owner'), accountKey, sourceId: envelope.sourceId });
     }
+    if (url.pathname === '/__test-project-offer-seed' && request.method === 'POST') {
+      // LOCAL TEST ONLY: seed an existing draft/publication through the pre-closure
+      // store path; public HTTP refuses fresh publication (public_work_publication_closed).
+      const { action, offerId, input } = await request.json();
+      const offers = this.store.projectOffers;
+      return Response.json(action === 'create' ? offers.create('commons', 'owner', input)
+        : offers.transition('commons', 'owner', offerId, action, input));
+    }
     if (url.pathname === '/__test-dm-consent' && request.method === 'POST') {
       // LOCAL TEST ONLY: approve a DM direction without the target's session.
       const { fromMemberId, toMemberId } = await request.json();

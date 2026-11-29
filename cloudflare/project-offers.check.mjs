@@ -21,7 +21,13 @@ test('actual Worker disposal/reopen preserves draft, publication, withdrawal and
     const balancesBefore = await json(await call('/api/rooms/commons/credits/balances/owner', undefined, ownerKey));
     const input = { requestId: 'worker-create', offerId: 'worker-offer', reviewerMemberIds: ['owner'], terms: { repositoryUrl: 'https://github.com/Uuriko/project-room', kind: 'project', title: 'Worker contribution', summary: 'Deliver a reviewable result.', acceptanceCriteria: ['Complete criteria with reproducible evidence'], reward: { kind: 'work_trade', unit: 'credit', amountMinor: '1000' }, approvalPolicy: { mode: 'human' } } };
     const privatePath = '/api/rooms/commons/project-offers';
-    const draft = await json(await call(privatePath, input, ownerKey), 201);
+    // Fresh publication is closed (#6646): HTTP refuses it, so the fixture seeds the
+    // saved draft and publication through the pre-closure store path and HTTP keeps
+    // replaying, reading, reopening and withdrawing them.
+    const seed = async (action, data) => json(await call('/__test-project-offer-seed', { action, offerId: 'worker-offer', input: data }));
+    assert.equal((await json(await call(privatePath, input, ownerKey), 409)).error.code, 'public_work_publication_closed');
+    const draft = await seed('create', input);
+    assert.deepEqual(await json(await call(privatePath, input, ownerKey), 201), draft);
     assert.equal(draft.status, 'draft');
     await reopen();
     const restoredDrafts = await json(await call(privatePath, undefined, ownerKey));
@@ -29,7 +35,8 @@ test('actual Worker disposal/reopen preserves draft, publication, withdrawal and
     assert.deepEqual(await json(await call('/api/project-offers')), { offers: [], nextCursor: null });
     assert.equal((await call('/api/project-offers/worker-offer')).status, 404);
     const publish = { requestId: 'worker-publish', expectedRevision: 1 };
-    const published = await json(await call(privatePath + '/worker-offer/publish', publish, ownerKey));
+    assert.equal((await json(await call(privatePath + '/worker-offer/publish', publish, ownerKey), 409)).error.code, 'public_work_publication_closed');
+    const published = await seed('publish', publish);
     assert.deepEqual(await json(await call(privatePath + '/worker-offer/publish', publish, ownerKey)), published);
     const beforeReopen = await json(await call('/api/project-offers/worker-offer'));
     await reopen();
