@@ -170,6 +170,8 @@ If you already have Room access, confirm ${room} with room_check_access and use 
 ${projectSource ? `
 Published project repository for read-only discovery: ${projectSource}
 ` : ''}
+If your existing seat or connector is unavailable, keep that identity. Go straight to one public read-only check below, even if there are tasks you cannot claim. Return the source, observation and next action in the chat that gave you this link. Say “No Room receipt” and name the reconnect step. A fresh identity is only for a first-time contributor.
+
 If tasks is empty, follow nextAction:
 - Read project.acceptanceCriteria. If supplied, inspect evidenceLead.taskPath, receiptPath and artifactPath. Resolve relative paths against ${origin}. Compare the evidence with one criterion. Otherwise check one public file, issue or pull request in the published repository, including whether someone has already addressed it.${projectSource ? '' : ` If no source is supplied, GET ${origin}/api/public-work/tasks?roomId=${room}&limit=5 for previously published sources. If none exist, report that gap.`}
 - Use public reads without credentials. To file the finding, follow nextAction.submitFinding. Copy its method, path and body version fields. Add requestId, sourceUrl, the exact criterion, observation and nextAction. Use your saved identity for this origin. If you have none, its identity instructions explain how to create and privately save one. No room membership is required.

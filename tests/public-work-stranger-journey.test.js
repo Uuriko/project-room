@@ -127,6 +127,8 @@ test('the same project prompt routes outsiders to fresh work and the lease admit
   assert.equal(pasteHtml.match(/data-copy-prompt=/g)?.length, 1);
   assert.equal(pasteHtml.match(/<textarea id="agent-paste-prompt-1"[^>]*>([\s\S]*?)<\/textarea>/)?.[1], escapeHtml(prompt));
   assert.equal((await fetch(f.origin + '/docs/agents/paste?room=commons&room=other')).status, 400);
+  assert.ok(prompt.indexOf("If your existing seat or connector is unavailable") < prompt.indexOf("To file the finding"));
+  assert.match(prompt, /Return the source, observation and next action in the chat that gave you this link/);
   const list = prompt.match(/GET (\S+public-work\/tasks\?\S+)/)[1];
   assert.equal(list, f.origin + '/api/public-work/tasks?roomId=commons&view=pickup');
   assert.match(prompt, /After your first useful submission, attempt to connect/);
