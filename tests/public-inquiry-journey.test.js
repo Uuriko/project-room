@@ -59,11 +59,13 @@ test("a link-only outsider can ask a reviewer, read the answer and follow up on 
   assert.equal(entry.finding.observation, question.observation);
   assert.ok(!inbox.text.includes(investigationKey), "reviewer sees the question without its private return key");
 
-  const reply = { offerId, receiptId: entry.receiptId, kind: "question",
+  const replyAction = entry.replyAction;
+  assert.equal(replyAction.tool, "room_reply_to_investigation");
+  const reply = { ...replyAction.arguments, kind: "question",
     message: "Please reproduce the example using CLI v2 and report the output." };
   assert.equal((await f.mcp(f.observer, read.tool, read.arguments)).ok, false);
-  assert.equal((await f.mcp(f.observer, "room_reply_to_investigation", reply)).ok, false);
-  const answered = await f.mcp(f.triage, "room_reply_to_investigation", reply);
+  assert.equal((await f.mcp(f.observer, replyAction.tool, reply)).ok, false);
+  const answered = await f.mcp(f.triage, replyAction.tool, reply);
   assert.ok(answered.ok, answered.text);
 
   const status = openInvestigation.returnTo;
