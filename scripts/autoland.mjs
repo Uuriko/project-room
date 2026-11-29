@@ -17,99 +17,10 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
 export const LABEL = "autoland";
-export const REQUIRED_CHECKS = Object.freeze([
-  "safety-net",
-  "mechanical",
-  "test",
-  "contract",
-  "lint",
-  "browser",
-  "cloudflare",
-]);
-export const PASSING_CONCLUSIONS = Object.freeze(["success", "skipped", "neutral"]);
+import { evaluateHeadChecks } from "../server/head-qualification.mjs";
+export { REQUIRED_CHECKS, PASSING_CONCLUSIONS, indexLatestCheckRuns, indexLatestStatuses, evaluateHeadChecks } from "../server/head-qualification.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
-
-export function indexLatestCheckRuns(runs) {
-  const byName = new Map();
-  for (const run of runs || []) {
-    if (!run || typeof run.name !== "string" || !run.name) continue;
-    const previous = byName.get(run.name);
-    if (!previous || prefer(run, previous)) byName.set(run.name, run);
-  }
-  return byName;
-}
-
-// One check name can report from several workflow runs on the same head (the
-// pull_request event fires again on every label change). A real result beats a
-// `skipped` one from a later event: an unrelated label change must not hide an
-// earlier failure behind a newer skipped run. Otherwise the newer run wins.
-function prefer(candidate, previous) {
-  const candidateSkipped = candidate.conclusion === "skipped";
-  const previousSkipped = previous.conclusion === "skipped";
-  if (candidateSkipped !== previousSkipped) return !candidateSkipped;
-  return newerCheck(candidate, previous);
-}
-
-function newerCheck(a, b) {
-  const at = Date.parse(a.completed_at || a.started_at || 0) || 0;
-  const bt = Date.parse(b.completed_at || b.started_at || 0) || 0;
-  if (at !== bt) return at > bt;
-  return (a.id || 0) > (b.id || 0);
-}
-
-export function indexLatestStatuses(statuses) {
-  const byContext = new Map();
-  for (const status of statuses || []) {
-    if (!status || typeof status.context !== "string" || !status.context) continue;
-    const previous = byContext.get(status.context);
-    const at = Date.parse(status.updated_at || 0) || 0;
-    const bt = previous ? Date.parse(previous.updated_at || 0) || 0 : -1;
-    if (!previous || at > bt || (at === bt && (status.id || 0) > (previous.id || 0))) {
-      byContext.set(status.context, status);
-    }
-  }
-  return byContext;
-}
-
-/**
- * Every latest check run on the head must have completed with a passing
- * conclusion. Browser shards are not treated as advisory: the repo does
- * not mark them continue-on-error or otherwise optional, so a failed
- * shard blocks land. Named jobs from RELEASE-MERGE-GATE.md must also be
- * present, so an `autoland` label cannot skip the ready-to-land suite.
- */
-export function evaluateHeadChecks(runs, statuses = []) {
-  const byName = indexLatestCheckRuns(runs);
-  const problems = [];
-  const pending = [];
-  for (const [name, run] of byName) {
-    if (run.status !== "completed") {
-      pending.push(`${name}: ${run.status || "unknown"}`);
-      continue;
-    }
-    if (!PASSING_CONCLUSIONS.includes(run.conclusion)) {
-      problems.push(`${name}: ${run.conclusion || "unknown"}`);
-    }
-  }
-  const byContext = indexLatestStatuses(statuses);
-  for (const [context, status] of byContext) {
-    if (byName.has(context)) continue;
-    if (status.state === "pending") pending.push(`${context}: pending`);
-    else if (status.state !== "success") problems.push(`${context}: ${status.state || "unknown"}`);
-  }
-  for (const name of REQUIRED_CHECKS) {
-    const run = byName.get(name);
-    if (!run) problems.push(`${name}: missing`);
-    // `skipped` alone means the labeled suite did not run (no ready-to-land).
-    else if (run.conclusion === "skipped") problems.push(`${name}: only skipped (add ready-to-land)`);
-  }
-  return {
-    ok: problems.length === 0 && pending.length === 0,
-    problems,
-    pending,
-  };
-}
 
 export function isEligiblePr(pr, checkEvaluation) {
   if (!pr || pr.state !== "open") return { ok: false, reason: "not open" };

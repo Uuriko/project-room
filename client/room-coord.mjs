@@ -486,7 +486,7 @@ export function digest({ events = [], status } = {}) {
     for (const claim of status.live) out.push(`- ${claim.id} · ${claim.owner} · ${claim.state} · lease ${claim.leaseExpiresAt ?? "none"}${claim.files.length ? ` · ${claim.files.join(", ")}` : ""}`);
     if (status.expiring.length) out.push("", "## Expiring soon", ...status.expiring.map(claim => `- ${claim.id} · ${claim.owner} · ${claim.leaseExpiresAt}`));
     if (status.overlaps.length) out.push("", "## Overlapping claims", ...status.overlaps.map(o => `- ${o.claims.join(" + ")} · ${o.paths.join(", ")}`));
-    if (status.landQueue?.length) out.push("", "## Land queue", ...status.landQueue.map(item => `- ${item.repo}#${item.prNumber} · checks ${item.checks ?? "unknown"} · ${item.mergeable ?? "unknown"}`));
+    if (status.landQueue?.length) out.push("", "## Land queue", ...status.landQueue.map(item => `- ${item.repo}#${item.prNumber} · ${item.qualification?.detail ?? `checks ${item.checks ?? "unknown"}`} · ${item.mergeable ?? "unknown"}`));
   }
   const lines = events.map(eventLine).filter(entry => Number.isSafeInteger(entry.seq));
   if (lines.length) out.push(...(out.length ? [""] : []), `## Activity (${lines.length} events)`, ...lines.map(entry => entry.line));

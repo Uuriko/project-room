@@ -73,10 +73,11 @@ test("project state: typed receipts answer when the log holds a deploy anchor, a
   send("MERGED #10 aaaaaaaa · first change");
   send("PROD DEPLOY aaaaaaaa · strict smoke success · live smoke success");
   send("MERGED #11 bbbbbbbb · second change");
+  send("CI #11 bbbbbbbb INCOMPLETE Safety net passed. Qualification hasn’t run.");
   send("CI #11 bbbbbbbb PASSED · ok");
   send("PROD DEPLOY cccccccc · ROLL FORWARD REQUIRED · smoke failure");
   send("PROD DEPLOY dddddddd · strict smoke success · live smoke success", { toMemberId: "producer" }); // private: not a receipt
-  assert.deepEqual(log(f.store.db).map(r => r.type), ["pr.merged", "deploy.finished", "smoke.passed", "pr.merged", "ci.settled", "deploy.finished", "smoke.failed"]);
+  assert.deepEqual(log(f.store.db).map(r => r.type), ["pr.merged", "deploy.finished", "smoke.passed", "pr.merged", "ci.observed", "ci.settled", "deploy.finished", "smoke.failed"]);
   const typed = readProjectState(f.store, f.keys.owner, "commons");
   assert.equal(typed.receiptWindow.source, "log");
   f.store.db.exec("DROP INDEX room_signal_log_receipts; DROP TABLE room_signal_log");

@@ -925,3 +925,21 @@ test("a later list pass heals a mirrored claim left with a stale owner", async t
   assert.deepEqual(migrateLandQueueClaims(store), { copied: 0 });
   assert.equal(store.workClaims.get("commons", itemId).owner, memberId);
 });
+
+
+test("Project Room Land and CLI distinguish a safety net from qualification, including pre-policy cached rows", async t => {
+  const { store } = fixture(t);
+  const repo = "Uuriko/project-room";
+  const scene = snapshot();
+  scene.status = { total_count: 0, statuses: [], state: "pending" };
+  scene.checks = { total_count: 1, check_runs: [{ id: 1, name: "safety-net", conclusion: "success", status: "completed" }] };
+  store.landQueue.configure({fetchImpl: mockGitHub(() => scene).fetchImpl});
+  const { item } = await store.landQueue.add("commons", "owner", { repo, prNumber: 6639 });
+  assert.equal(item.checks, "pending");
+  assert.equal(item.qualification.verdict, "INCOMPLETE");
+  const { digest } = await import("../client/room-coord.mjs");
+  assert.match(digest({status:{live:[],expiring:[],overlaps:[],landQueue:[item]}}), /Safety net passed. Qualification hasn’t run/);
+  store.db.prepare("UPDATE land_queue SET checks_state='green',poll_etag=NULL WHERE item_id=?").run(item.itemId);
+  const legacy = store.landQueue.list("commons", "owner").items[0];
+  assert.equal(legacy.checks, "pending");
+});

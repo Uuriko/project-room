@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 
 export const SIGNAL_TYPES = Object.freeze([
   "wake.sent", "wake.delivered", "wake.acked", "wake.dropped", "turn.completed",
-  "pr.merged", "ci.settled", "deploy.finished", "smoke.passed", "smoke.failed", "rollback"
+  "pr.merged", "ci.observed", "ci.settled", "deploy.finished", "smoke.passed", "smoke.failed", "rollback"
 ]);
 export const SIGNAL_DETAIL_MAX_BYTES = 256;
 export const SIGNAL_LOG_MAX_ROWS = 5000;
