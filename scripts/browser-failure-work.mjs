@@ -42,6 +42,8 @@ export function buildBrowserFailureWork(options) {
     .filter(row => /^100(?:644|755) blob /.test(row)).map(row => row.slice(row.indexOf('\t') + 1)));
   if (receipt.files.some(file => !tracked.has(file))) fail('Receipt names a file outside source revision');
   const xml = junitBytes.toString('utf8');
+  // The producer permits only an optional XML declaration and whitespace outside the root.
+  if (!/^\s*(?:<\?xml[^>]*>\s*)?<testsuites\b/.test(xml) || !/<\/testsuites>\s*$/.test(xml)) fail('Malformed JUnit document');
   const parsed = parseJunit(xml, { cwd: resolve(sourceRoot), workIntake: true });
   if (!parsed.complete || parsed.cases.length > 10000) fail('Invalid JUnit document or testcase count');
   const failed = parsed.cases.filter(item => item.status === 'failed');

@@ -51,6 +51,8 @@ export function parseJunitEvidence(xml, { workIntake = false } = {}) {
       if (rootSeen || !CONTAINERS.has(name) || (workIntake && name !== "testsuites")) throw new InvalidJunitEvidence();
       rootSeen = true;
       frame.container = true;
+    } else if (workIntake && name === "testsuites") {
+      throw new InvalidJunitEvidence();
     } else if (parent.container && name === "testsuite") {
       frame.container = true;
     }

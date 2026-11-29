@@ -124,3 +124,17 @@ test('intake refuses unaccounted cases or failure elements and standalone suites
     assert.throws(() => buildBrowserFailureWork(f.options));
   }
 });
+
+test('work intake preserves the Node reporter document boundaries', t => {
+  const f = fixture(t);
+  for (const xml of [
+    '<!-- before -->' + f.xml(), '<?xml version="1.0"?><!-- before -->' + f.xml(),
+    f.xml() + '<!-- after -->', f.xml() + '<?after report?>', f.xml() + '<testsuites/>',
+    f.xml() + '<testsuites></testsuites>', f.xml().replace('</testsuites>', '<testsuites/></testsuites>'),
+  ]) {
+    f.save(f.receipt, xml);
+    assert.throws(() => buildBrowserFailureWork(f.options));
+  }
+  f.save(f.receipt, '\uFEFF<?xml version="1.0"?>\n' + f.xml() + '\n');
+  assert.equal(buildBrowserFailureWork(f.options).failures.length, 1);
+});
