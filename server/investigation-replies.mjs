@@ -37,7 +37,7 @@ export function replyToInvestigation(store, roomId, offerId, receiptId, origin, 
         || input.message.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(input.message)
         || scrubString(input.message) !== input.message)
       fail(422, "invalid_investigation_reply", "Supply a reply kind and a message of 1 through 2,000 characters");
-    const row = store.db.prepare(`SELECT rowid, outcome_json FROM public_work_requests
+    const row = store.db.prepare(`SELECT rowid, outcome_json FROM public_work_requests INDEXED BY investigation_receipt
       WHERE offer_id=? AND actor_id GLOB 'investigation:*'
         AND json_extract(outcome_json,'$.kind')='investigation' AND json_extract(outcome_json,'$.receiptId')=?`)
       .get("project-discovery/" + roomId + "/" + offerId, receiptId);
