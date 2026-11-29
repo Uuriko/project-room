@@ -79,6 +79,7 @@ test("browser runs when a shared browser-check helper changes", () => {
   assert.equal(classifyChanges(["scripts/room-chrome.mjs"]).browser, true);
   assert.equal(classifyChanges(["scripts/helpers/google-oauth-fixture.mjs"]).browser, true);
   assert.equal(classifyChanges(["scripts/browser-suites.mjs"]).browser, true);
+  assert.equal(classifyChanges(["scripts/junit-evidence.mjs"]).browser, true);
   // server/ modules the checks import (transitively, via the server).
   assert.equal(classifyChanges(["server/room-entry.mjs"]).browser, true);
 });
