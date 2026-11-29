@@ -4584,7 +4584,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           if (current.member.id !== auth.member.id) reject(403, "access_denied", "The acting identity changed");
           if (current.kind === "api-key" && !(current.apiKeyScopes ?? []).some(scope => scope === "rooms:write" || scope === "rooms:*")) reject(403, "insufficient_scope", "API key lacks rooms:write");
           return action === "follow-up"
-            ? store.publicWorkSuccessors.create(roomId, current.member.id, pathId(publicWorkFollowUpMatch[2]), data)
+            ? store.publicWorkSuccessors.create(roomId, current.member.id, pathId(publicWorkFollowUpMatch[2]), data, { allowNew: false })
             : store.publicWorkReviews[action](roomId, current.member.id, pathId(publicWorkRoomReviewMatch[2]), data);
         });
         return json(res, 200, result);
@@ -4599,10 +4599,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
             const current = roomAuth(selected, roomId, fence);
             if (current.member.id !== auth.member.id) reject(403, "access_denied", "The acting identity changed");
             if (current.kind === "api-key" && !(current.apiKeyScopes ?? []).some(scope => scope === "rooms:write" || scope === "rooms:*")) reject(403, "insufficient_scope", "API key lacks rooms:write");
-            if (projectOfferClaimsMatch) return store.publicWorkClaims.enable(roomId, current.member.id, pathId(projectOfferClaimsMatch[2]), data);
+            if (projectOfferClaimsMatch) return store.publicWorkClaims.enable(roomId, current.member.id, pathId(projectOfferClaimsMatch[2]), data, { allowNew: false });
             return projectOfferActionMatch
-              ? store.projectOffers.transition(roomId, current.member.id, pathId(projectOfferActionMatch[2]), projectOfferPublishMatch ? "publish" : "withdraw", data)
-              : store.projectOffers.create(roomId, current.member.id, data);
+              ? store.projectOffers.transition(roomId, current.member.id, pathId(projectOfferActionMatch[2]), projectOfferPublishMatch ? "publish" : "withdraw", data, { allowNew: false })
+              : store.projectOffers.create(roomId, current.member.id, data, { allowNew: false });
           });
           return json(res, projectOfferActionMatch ? 200 : 201, outcome);
         }
@@ -5969,7 +5969,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           [ATTR.ROOM_ID]: roomId, [ATTR.INGRESS]: "api" } });
         try {
           if (typeof command?.type === "string") inboundSpan.setAttribute(ATTR.EVENT_TYPE, command.type);
-          const result = store.command(selected.token, roomId, command, fence, { listenerToken: req.headers["x-room-listener-token"] });
+          const result = store.command(selected.token, roomId, command, fence, { listenerToken: req.headers["x-room-listener-token"], allowPublicWorkPublication: false });
           if (!result?.duplicate && result?.event?.type === "message.posted") clearBeat(typingBeats, roomId, result.event.actorId);
           const messageId = result?.event?.data?.messageId ?? result?.event?.id;
           if (typeof messageId === "string") inboundSpan.setAttribute(ATTR.MESSAGE_ID, messageId);

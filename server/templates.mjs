@@ -183,9 +183,7 @@ export function applyRoomTemplate(store, token, binding, request) {
       mode: "read",
       ...(item.labels ? { labels: [...item.labels] } : {}),
     });
-    // The owner applied this catalog text, so the starter tasks are the ones
-    // a later public room page is allowed to show. Other tasks stay private.
-    send(`tpl-${template.slug}-pub-${item.id}`, T.WORK_PUBLIC_SET, { workItemId, enabled: true });
+
   }
   // Native templates already seed canonical tasks. Keep the historical
   // board only for historical rooms; never create a second assignment system.

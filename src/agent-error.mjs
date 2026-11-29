@@ -414,6 +414,12 @@ export const ERROR_REGISTRY = {
     },
     catalog: { http: 409, retry: "no", recovery: "Do not submit again. Read the task (GET /api/public-work/tasks/<taskId>) — claim.submittedReceiptId names the recorded receipt; for other work, list GET /api/public-work/tasks." },
   },
+  public_work_publication_closed: {
+    status: "action_required",
+    hint: "New public work publication is closed. Use private New work for a new task.",
+    next: [command("Recover a previously recorded publication outcome with its original request ID and unchanged input. Continue existing published work from its current record.")],
+    catalog: { http: 409, retry: "no", recovery: "Use private New work for a new task. Existing published work can still be serviced. Recover a previously recorded publication outcome with its original request ID and unchanged input." },
+  },
   // Public-work surface. Verbatim port of the G4 branch (message-shaped:
   // the message names the holder and the lease expiry).
   public_work_claim_conflict: {

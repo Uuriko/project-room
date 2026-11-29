@@ -31,17 +31,19 @@ const privatePath = '/api/rooms/commons/project-offers';
 const publicPath = '/api/project-offers';
 const json = async (response, status = 200) => { assert.equal(response.status, status, await response.clone().text()); return response.json(); };
 
-test('real HTTP draft/publish/full public brief/withdraw and stable replay never move credits', async t => {
+test('HTTP preserves saved draft and publication receipts, brief and withdrawal without moving credits', async t => {
   const { store, call } = await fixture(t);
   const before = store.db.prepare('SELECT count(*) AS n FROM bounty_journal').get().n;
   const input = offerInput();
-  const draft = await json(await call(privatePath, input), 201);
+  assert.equal((await json(await call(privatePath, input), 409)).error.code, 'public_work_publication_closed');
+  const draft = store.projectOffers.create('commons', 'owner', input);
   assert.equal(draft.status, 'draft');
   assert.deepEqual(await json(await call(publicPath, undefined, null)), { offers: [], nextCursor: null });
   assert.equal((await call(`${publicPath}/${input.offerId}`, undefined, null)).status, 404);
   assert.deepEqual(await json(await call(privatePath, input), 201), draft);
   const publishInput = { requestId: 'publish-1', expectedRevision: 1 };
-  const published = await json(await call(`${privatePath}/${input.offerId}/publish`, publishInput));
+  assert.equal((await json(await call(`${privatePath}/${input.offerId}/publish`, publishInput), 409)).error.code, 'public_work_publication_closed');
+  const published = store.projectOffers.transition('commons', 'owner', input.offerId, 'publish', publishInput);
   assert.deepEqual(await json(await call(`${privatePath}/${input.offerId}/publish`, publishInput)), published);
   assert.equal(published.revision, 2); assert.equal(published.version, 1);
   const publicOffer = await json(await call(`${publicPath}/${input.offerId}`, undefined, null));
@@ -59,14 +61,14 @@ test('real HTTP draft/publish/full public brief/withdraw and stable replay never
 });
 
 test('real HTTP rejects non-owner, secret-shaped/unknown fields, invalid review standing and stale revisions', async t => {
-  const { call, peerKey } = await fixture(t);
+  const { call, peerKey, store } = await fixture(t);
   assert.equal((await call(privatePath, offerInput(), peerKey)).status, 403);
   assert.equal((await call(privatePath, undefined, peerKey)).status, 403);
   assert.equal((await call(privatePath, offerInput(), null)).status, 401);
   for (const alter of [input => { input.terms.paymentStatus = 'paid'; }, input => { input.terms.summary = 'Bearer ' + 'private-value'; }, input => { input.terms.repositoryUrl = 'https://example.test/?token=value'; }, input => { input.reviewerMemberIds = ['missing']; }, input => { input.terms.approvalPolicy.mode = 'agent'; }, input => { input.workItemId = 'missing'; }, input => { input.terms.reward.unit = 'credit'; }]) {
     const input = offerInput(); alter(input); assert.equal((await call(privatePath, input)).status, 422);
   }
-  await json(await call(privatePath, offerInput()), 201);
+  store.projectOffers.create('commons', 'owner', offerInput());
   assert.equal((await call(privatePath, { ...offerInput(), terms: { ...offerInput().terms, title: 'Changed' } })).status, 409);
   assert.equal((await call(`${privatePath}/software-review/publish`, { requestId: 'stale', expectedRevision: 9 })).status, 409);
   assert.equal((await call(publicPath, {}, null)).status, 405);
@@ -107,13 +109,41 @@ test('held owner upload cannot create after the actual credential is revoked', {
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM project_offer_requests').get().n, 0);
 });
 
-test('lost committed publish response retries the same intent and preserves one publication', async t => {
+test('recovery of a previously committed publication returns the exact recorded receipt', async t => {
   const { call, store } = await fixture(t); const input = offerInput('lost-response');
-  await json(await call(privatePath, input), 201);
+  store.projectOffers.create('commons', 'owner', input);
   const intent = { requestId: 'stable-publish', expectedRevision: 1 };
-  await assert.rejects(async () => { const response = await call(`${privatePath}/${input.offerId}/publish`, intent); await json(response); throw new TypeError('Synthetic response lost after real commit'); }, TypeError);
+  const original = store.projectOffers.transition('commons', 'owner', input.offerId, 'publish', intent);
   const replay = await json(await call(`${privatePath}/${input.offerId}/publish`, intent));
+  assert.deepEqual(replay, original);
   assert.equal(replay.revision, 2);
   assert.equal(store.db.prepare('SELECT count(*) AS n FROM project_offer_requests WHERE request_id=?').get(intent.requestId).n, 1);
   assert.equal((await json(await call(publicPath, undefined, null))).offers.length, 1);
+});
+
+test('new public claims cannot be enabled for a saved offer, but an old enable receipt can be recovered', async t => {
+  const { store, call } = await fixture(t);
+  const input = offerInput('claims-published');
+  input.terms.reward = { kind: 'unpaid' };
+  store.projectOffers.create('commons', 'owner', input);
+  store.projectOffers.transition('commons', 'owner', input.offerId, 'publish', { requestId: 'claims-publish', expectedRevision: 1 });
+  const enable = { requestId: 'claims-enable', expectedRevision: 2, expectedTermsVersion: 1, repositoryRef: 'main', files: ['src/example.js'] };
+  const path = `${privatePath}/${input.offerId}/claims`;
+  assert.equal((await json(await call(path, enable), 409)).error.code, 'public_work_publication_closed');
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM public_work_tasks').get().n, 0);
+  const historical = store.publicWorkClaims.enable('commons', 'owner', input.offerId, enable);
+  assert.deepEqual(await json(await call(path, enable)), historical);
+});
+
+test('public Room task listings cannot be added through generic commands', async t => {
+  const { store, call, ownerKey } = await fixture(t);
+  store.command(ownerKey, 'commons', { id: 'private-task', type: 'work.proposed', data: {
+    workItemId: 'private-task', title: 'Private task', definitionOfDone: 'Record one result', accountableMemberId: 'owner', mode: 'read',
+  } });
+  const publish = { id: 'public-task', type: 'work.public_set', data: { workItemId: 'private-task', enabled: true } };
+  const seq = store.headSequence('commons');
+  assert.equal((await json(await call('/api/rooms/commons/commands', publish), 409)).error.code, 'public_work_publication_closed');
+  assert.equal(store.headSequence('commons'), seq);
+  const unpublish = { ...publish, id: 'hide-task', data: { ...publish.data, enabled: false } };
+  await json(await call('/api/rooms/commons/commands', unpublish), 201);
 });
