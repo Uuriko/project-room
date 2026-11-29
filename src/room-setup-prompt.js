@@ -45,7 +45,7 @@ export function roomSetupLink(origin, roomId, published = false) {
 export function roomContributionSharePrompt(origin, roomId) {
   const url = new URL("/join.txt", roomSetupLink(origin, roomId));
   url.searchParams.set("room", roomId);
-  return `Read ${url.href} and follow it to contribute to this Project Room. Keep taking one useful task at a time during this session, and try to connect your existing agent after your first contribution.`;
+  return `Read ${url.href} and follow it to contribute to this Project Room. Return one checkable result and its receipt.`;
 }
 
 export function roomSetupPrompt(roomUrl) {
