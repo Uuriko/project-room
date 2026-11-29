@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { RoomStore } from "../server/store.mjs";
 import { initialRoom } from "../server/bootstrap.mjs";
 import { listMentionReceipts } from "../server/mention-receipts.mjs";
+import { setTier } from "../server/autonomy-tiers.mjs";
 import { linkWithProof } from "./helpers/link-with-proof.mjs";
 
 test("a fresh receiver and transport acknowledgment cannot conceal ten seconds of silence on a mention", t => {
@@ -41,3 +42,33 @@ test("a fresh receiver and transport acknowledgment cannot conceal ten seconds o
   assert.equal(receipt().state, "responded");
   assert.equal(receipt().activity, "responded");
 });
+
+for (const representation of [undefined, "normalized-current-v1"]) {
+  test(`formal progress is visible only on its own mention in ${representation ?? "legacy"} storage`, t => {
+    let now = Date.parse("2026-11-01T12:00:00Z");
+    const store = new RoomStore(":memory:", { now: () => now });
+    t.after(() => store.close());
+    store.initialize(initialRoom("commons"), { representation });
+    const owner = store.issueAccessKey("commons", "owner");
+    const identity = store.identities.create("Receiver");
+    linkWithProof(store, owner, "commons", identity, { memberId: "receiver", displayName: "Receiver", permissions: [] });
+    const receiver = store.issueAccessKey("commons", "receiver");
+    setTier(store.db, "commons", "receiver", "t2_standard", { updatedBy: "owner", nowMs: now });
+    store.dmConsents.request("commons", "owner", "receiver", "Two related questions");
+    store.dmConsents.decide("commons", "receiver", "owner", "approve");
+    const ask = id => store.command(owner, "commons", { id, type: "message.posted",
+      data: { messageId: id, body: "@Receiver please review", toMemberId: "receiver", requestKind: "reply" } }).event;
+    const active = ask("active-ask"), quiet = ask("quiet-ask");
+    now += 10_000;
+    for (const progress of ["accepted", "working", "needs_input", "error"]) {
+      store.command(receiver, "commons", { id: progress, type: "reply_request.progressed",
+        data: { requestMessageId: "active-ask", expectedRequestRevision: 0, progress } });
+      const receipts = listMentionReceipts(store, owner, "commons").receipts;
+      assert.equal(receipts.find(row => row.messageEventId === active.id).activity, progress);
+      assert.equal(receipts.find(row => row.messageEventId === quiet.id).activity, "silent");
+    }
+    store.command(owner, "commons", { id: "cancel", type: "reply_request.cancelled",
+      data: { requestMessageId: "active-ask", expectedRequestRevision: 0, reason: "No longer needed" } });
+    assert.equal(listMentionReceipts(store, owner, "commons").receipts.find(row => row.messageEventId === active.id).activity, "cancelled");
+  });
+}

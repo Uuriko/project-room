@@ -1,4 +1,5 @@
 import { AGENT_TALK_POLICY_SCHEMA } from "./agent-talk-policy.mjs";
+import { REPLY_PROGRESS_STATES } from "../src/reply-requests.js";
 import { MAX_MESSAGE_BODY_CHARS } from "../src/events.js";
 
 // #658: mention lifecycle tracking — pure state machine, mention schema,
@@ -15,8 +16,11 @@ export const MENTION_STATES = Object.freeze(["delivered", "acknowledged", "respo
 
 // Sender feedback is independent of the room's longer escalation deadline.
 const MENTION_SILENCE_MS = 10_000;
-export function mentionActivity(row, now) {
+export function mentionActivity(row, now, request = null) {
+  if (request?.status === "cancelled" || request?.status === "declined") return request.status;
+  if (request?.status === "answered") return "responded";
   if (row.respondedAt != null || row.state === "responded") return "responded";
+  if (REPLY_PROGRESS_STATES.includes(request?.progressState)) return request.progressState;
   if (row.acknowledged || row.state === "acknowledged") return "acknowledged";
   return now - row.createdAt >= MENTION_SILENCE_MS ? "silent" : "waiting";
 }
