@@ -1294,6 +1294,8 @@ const LOOKUP_INDEXES = `
   CREATE INDEX IF NOT EXISTS project_discovery_time ON public_work_requests
     (offer_id, json_extract(outcome_json,'$.recordedAt'), json_extract(outcome_json,'$.receiptId'))
     WHERE offer_id GLOB 'project-discovery/*';
+  CREATE INDEX IF NOT EXISTS investigation_receipt ON public_work_requests
+    (offer_id, json_extract(outcome_json,'$.receiptId')) WHERE actor_id GLOB 'investigation:*';
   CREATE INDEX IF NOT EXISTS gmail_pending_account ON gmail_pending(account_id);
   CREATE INDEX IF NOT EXISTS guest_selfserve_idem_member ON guest_selfserve_idem(member_id);
 `;
