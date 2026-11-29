@@ -251,5 +251,12 @@ for (const normalized of [true, false]) test('accountless investigation privatel
   assert.deepEqual(await call(route, null, data), first);
   assert.equal((await status(key)).json.findings[0].review.kind, 'close');
   store.projectOffers.transition('commons', 'owner', 'native-a', 'withdraw', { requestId: 'withdraw', expectedRevision: 2 });
-  assert.equal((await status(key)).status, 404);
+  const withdrawn = await status(key);
+  for (const result of [withdrawn, await status(other), await call(route, null, data)]) {
+    assert.equal(result.status, 404);
+    assert.equal(result.json.error.code, 'offer_not_found');
+    assert.ok(!JSON.stringify(result.json).includes(first.json.receiptId));
+  }
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM public_work_requests WHERE offer_id=?')
+    .get('project-discovery/commons/native-a').n, journal.length);
 });

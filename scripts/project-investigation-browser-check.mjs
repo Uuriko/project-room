@@ -40,13 +40,12 @@ try {
     } else await route.continue();
   });
   await page.getByRole('button', { name: 'Submit finding' }).click();
-  await page.getByText('Your submission is saved in this browser.', { exact: false }).waitFor();
+  await page.getByText('Your finding may already be recorded.', { exact: false }).waitFor();
   await page.reload();
   await page.getByRole('button', { name: 'Retry saved submission' }).click();
   await page.getByRole('button', { name: 'Submit finding' }).waitFor();
   assert.equal(submissions.length, 2);
-  assert.equal(submissions[0].requestId, submissions[1].requestId);
-  assert.equal(submissions[0].investigationKey, submissions[1].investigationKey);
+  assert.deepEqual(submissions[1], submissions[0]);
   const journal = 'project-discovery/commons/' + id;
   const history = () => store.db.prepare('SELECT outcome_json FROM public_work_requests WHERE offer_id=? ORDER BY rowid').all(journal).map(row => JSON.parse(row.outcome_json));
   assert.equal(history().length, 1);
@@ -74,7 +73,38 @@ try {
   await stranger.goto(url);
   await stranger.getByRole('button', { name: 'Submit finding' }).waitFor();
   assert.equal(await stranger.locator('#findings article').count(), 0);
-  console.log('Browser investigation passed: lost-response retry, reviewer question, linked follow-up, browser resume and fresh-profile isolation.');
+  // A second contributor loses confirmation, then the owner withdraws before retry.
+  const attempts = [];
+  await stranger.route('**/investigations', async route => {
+    attempts.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    if (attempts.length === 1) {
+      assert.equal(response.status(), 200);
+      await route.abort('failed');
+    } else {
+      assert.equal(response.status(), 404);
+      await route.fulfill({ response });
+    }
+  });
+  await stranger.getByLabel('Public evidence URL').fill('https://example.org/check');
+  await stranger.getByLabel('What did you find').fill('Second contributor checked the example.');
+  await stranger.getByLabel('What should the project').fill('Confirm the example.');
+  await stranger.getByRole('button', { name: 'Submit finding' }).click();
+  await stranger.getByText('Your finding may already be recorded.', { exact: false }).waitFor();
+  store.projectOffers.transition('commons', 'owner', id, 'withdraw', { requestId: 'withdraw', expectedRevision: 2 });
+  await stranger.getByRole('button', { name: 'Retry saved submission' }).click();
+  const unavailable = stranger.getByText('Its private receipt is unavailable.', { exact: false });
+  await unavailable.waitFor();
+  assert.deepEqual(attempts, [attempts[0], attempts[0]]);
+  assert.equal(history().length, 3);
+  assert.equal(history().filter(row => row.finding.observation === attempts[0].observation).length, 1);
+  assert.equal(await stranger.locator('#finding').isVisible(), false);
+  await stranger.reload();
+  await unavailable.waitFor();
+  await resumed.getByRole('button', { name: 'Check for a reply' }).click();
+  await resumed.getByText('The private receipt is no longer available.').waitFor();
+  assert.equal(await resumed.locator('#findings article').count(), 0);
+  console.log('Browser investigation passed: lost-response retry, reviewer question, linked follow-up, browser resume and fresh-profile isolation, withdrawal before retry and closed private history.');
 } finally {
   if (browser) await browser.close();
   server.closeStreams(); server.closeAllConnections();

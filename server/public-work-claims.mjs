@@ -303,7 +303,7 @@ export class PublicWorkClaims {
           body: { expectedTermsVersion: project.version, expectedRevision: project.revision },
           inputRequired: ['investigationKey', 'requestId', 'sourceUrl', 'criterion', 'observation', 'nextAction'],
           returnTo: { method: 'POST', path: project.path + '/investigations/status', inputRequired: ['investigationKey'] },
-          instructions: 'Generate 32 random bytes locally and encode as unpadded base64url. Save this investigationKey privately before posting. No account, connector or membership is required. The designated Room reviewer can answer this investigation.',
+          instructions: 'Generate 32 random bytes locally and encode as unpadded base64url. Save this investigationKey privately before posting. No account, connector or membership is required. The designated Room reviewer can answer this investigation. Save the exact request before sending. If confirmation is lost, retry that request while the offer is open. After withdrawal the private receipt is unavailable; the finding may already be recorded. Do not file it again.',
         }, submitFinding: {
           method: 'POST', path, body: { expectedTermsVersion: project.version, expectedRevision: project.revision },
           inputRequired: ['requestId', 'sourceUrl', 'criterion', 'observation', 'nextAction'], requires: ['saved_identity'],

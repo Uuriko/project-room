@@ -10,6 +10,16 @@ const save = value => localStorage.setItem(slot, JSON.stringify(value));
 const key = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
   .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 
+const pendingConfirmation = 'Confirmation was lost. Your finding may already be recorded. Retry the saved submission in this browser to check.';
+const unavailableConfirmation = 'Your earlier finding may already be recorded. Its private receipt is unavailable. Keep the saved submission in this browser and do not file it again.';
+
+function unavailable(pending) {
+  byId('findings').replaceChildren();
+  byId('history').hidden = true;
+  form.hidden = true;
+  status(pending ? unavailableConfirmation : 'The private receipt is no longer available.');
+}
+
 async function json(path, body) {
   const response = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'omit', cache: 'no-store', redirect: 'error',
     ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
@@ -97,8 +107,8 @@ async function submit() {
       save(saved);
       await refresh();
     } else if (error.status === 429) status('The filing limit was reached. Your submission is saved for a later retry.');
-    else if (error.status === 404) status('This project is no longer accepting investigations. Your pending submission is saved in this browser.');
-    else status('Your submission is saved in this browser. Retry to check or send the same finding.');
+    else if (error.status === 404) unavailable(true);
+    else status(pendingConfirmation);
     return;
   }
   delete saved.pending;
@@ -115,7 +125,10 @@ async function run(action) {
   const buttons = [byId('send'), byId('older'), byId('refresh')];
   buttons.forEach(button => { button.disabled = true; });
   try { await action(); }
-  catch { status('Could not read your private receipt. Reload this page to retry in this browser.'); }
+  catch (error) {
+    if (error.status === 404) unavailable(Boolean(read()?.pending));
+    else status('Could not read your private receipt. Reload this page to retry in this browser.');
+  }
   finally { busy = false; buttons.forEach(button => { button.disabled = false; }); }
 }
 form.addEventListener('submit', event => {
@@ -136,7 +149,13 @@ async function open() {
   const publicOfferPath = id => '/api/project-offers/' + encodeURIComponent(id);
   try { project = await json(publicOfferPath(offerId)); }
   catch (error) {
-    if (error.status !== 404 || !validId(available) || available === offerId) throw error;
+    if (error.status !== 404) throw error;
+    const prior = JSON.parse(localStorage.getItem(roomSlot + '/' + offerId) || 'null');
+    if (!validId(available) || available === offerId) {
+      unavailable(Boolean(prior?.pending));
+      return;
+    }
+    if (prior?.pending) byId('previous-status').textContent = unavailableConfirmation;
     offerId = available;
     project = await json(publicOfferPath(offerId));
   }
@@ -150,7 +169,7 @@ async function open() {
   localStorage.setItem(roomSlot, offerId);
   byId('title').textContent = project.title;
   byId('summary').textContent = project.summary;
-  const evidenceLead = action.project?.id === offerId ? action.evidenceLead : null;
+  const evidenceLead = action?.project?.id === offerId ? action.evidenceLead : null;
   const links = [['Published project', offerPath], ['Repository', project.repositoryUrl], ['Public task', evidenceLead?.taskPath],
     ['Public receipt', evidenceLead?.receiptPath], ['Submitted artifact', evidenceLead?.artifactPath]];
   for (const [label, href] of links) {
@@ -163,7 +182,7 @@ async function open() {
   status('');
   if (saved?.investigationKey) {
     try { await refresh(); } catch (error) { if (!(error.status === 404 && !saved.recorded)) throw error; }
-    if (saved.pending) { restorePending(saved.pending); status('Submission confirmation is pending. Retry the saved submission.'); }
+    if (saved.pending) { restorePending(saved.pending); status(pendingConfirmation); }
   }
 }
 open().catch(() => status('Could not open this project. Check the link and allow site storage, then reload.'));
