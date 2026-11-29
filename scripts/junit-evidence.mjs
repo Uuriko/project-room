@@ -32,7 +32,7 @@ export function readJunitXml(path) {
 
 // Structural parsing only. Incomplete evidence produces no case, suite,
 // or timing. Callers still use the test process status for the CI verdict.
-export function parseJunitEvidence(xml) {
+export function parseJunitEvidence(xml, { workIntake = false } = {}) {
   const incomplete = { complete: false, cases: [], suites: [], totals: {} };
   const text = String(xml ?? "");
   if (Buffer.byteLength(text) > MAX_JUNIT_BYTES) return incomplete;
@@ -42,12 +42,13 @@ export function parseJunitEvidence(xml) {
   const parser = require("sax").parser(true, { strictEntities: true });
   let rootSeen = false;
   parser.onerror = parser.ondoctype = () => { throw new InvalidJunitEvidence(); };
+  if (workIntake) parser.onsgmldeclaration = parser.onerror;
   parser.onopentag = ({ name, attributes }) => {
     if (frames.length >= MAX_DEPTH) throw new InvalidJunitEvidence();
     const parent = frames.at(-1);
     const frame = { suite: parent?.suite, failure: parent?.failure };
     if (!parent) {
-      if (rootSeen || !CONTAINERS.has(name)) throw new InvalidJunitEvidence();
+      if (rootSeen || !CONTAINERS.has(name) || (workIntake && name !== "testsuites")) throw new InvalidJunitEvidence();
       rootSeen = true;
       frame.container = true;
     } else if (parent.container && name === "testsuite") {
@@ -59,12 +60,16 @@ export function parseJunitEvidence(xml) {
     }
     if (parent?.container && name === "testcase") {
       frame.testcase = { attributes, suite: frame.suite };
+    } else if (workIntake && name === "testcase") {
+      throw new InvalidJunitEvidence();
     }
-    if (parent?.testcase) {
-      if (name === "skipped") parent.testcase.skipped = true;
-      if ((name === "failure" || name === "error") && !parent.testcase.failure) {
+    if (parent?.testcase && name === "skipped") parent.testcase.skipped = true;
+    if (name === "failure" || name === "error") {
+      if (parent?.testcase && !parent.testcase.failure) {
         frame.failure = { name, attributes, text: "" };
         parent.testcase.failure = frame.failure;
+      } else if (workIntake) {
+        throw new InvalidJunitEvidence();
       }
     }
     frames.push(frame);

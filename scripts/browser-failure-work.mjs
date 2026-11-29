@@ -42,22 +42,10 @@ export function buildBrowserFailureWork(options) {
     .filter(row => /^100(?:644|755) blob /.test(row)).map(row => row.slice(row.indexOf('\t') + 1)));
   if (receipt.files.some(file => !tracked.has(file))) fail('Receipt names a file outside source revision');
   const xml = junitBytes.toString('utf8');
-  if (!/^\s*(?:<\?xml[^>]*>\s*)?<testsuites\b/.test(xml) || !/<\/testsuites>\s*$/.test(xml)
-    || /<!DOCTYPE|<!ENTITY/i.test(xml)) fail('Malformed JUnit document');
-  // parseJunit intentionally tolerates reporter variation. Intake additionally
-  // refuses incomplete cases and mismatched failed-case cardinality.
-  const openings = [...xml.matchAll(/<testcase\b(?:[^>"\n]|"[^"]*")*>/g)];
-  const closes = [...xml.matchAll(/<\/testcase>/g)].length;
-  if (openings.filter(match => !/\/\s*>$/.test(match[0])).length !== closes) fail('Incomplete JUnit testcases');
-  for (const tag of ['failure', 'error']) {
-    const starts = [...xml.matchAll(new RegExp(`<${tag}\\b(?:[^>"\\n]|"[^"]*")*>`, 'g'))];
-    if (starts.filter(match => !/\/\s*>$/.test(match[0])).length !== [...xml.matchAll(new RegExp(`</${tag}>`, 'g'))].length)
-      fail('Incomplete JUnit failure');
-  }
-  const parsed = parseJunit(xml, { cwd: resolve(sourceRoot) });
-  if (parsed.cases.length !== openings.length || parsed.cases.length > 10000) fail('Invalid testcase count');
+  const parsed = parseJunit(xml, { cwd: resolve(sourceRoot), workIntake: true });
+  if (!parsed.complete || parsed.cases.length > 10000) fail('Invalid JUnit document or testcase count');
   const failed = parsed.cases.filter(item => item.status === 'failed');
-  if (!failed.length || failed.length > 100 || [...xml.matchAll(/<(?:failure|error)\b/g)].length !== failed.length) fail('Require 1–100 actual failed cases');
+  if (!failed.length || failed.length > 100) fail('Require 1–100 actual failed cases');
   const byId = new Map();
   for (const item of parsed.cases) {
     const script = item.file;

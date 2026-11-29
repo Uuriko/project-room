@@ -36,8 +36,8 @@ function displayPath(file, cwd) {
 }
 
 // Returns { complete, cases: [{ status, suite, file, name, message, seconds }], totals }.
-export function parseJunit(xml, { cwd = process.cwd() } = {}) {
-  const evidence = parseJunitEvidence(xml);
+export function parseJunit(xml, { cwd = process.cwd(), workIntake = false } = {}) {
+  const evidence = parseJunitEvidence(xml, { workIntake });
   const cases = evidence.cases.map(({ attributes, failure, skipped }) => {
     const file = displayPath(nodeAttribute(attributes.file), cwd);
     const classname = attributes.classname === "test" ? "" : nodeAttribute(attributes.classname);
