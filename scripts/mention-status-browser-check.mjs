@@ -39,33 +39,39 @@ test("the sender sees mention silence and a delayed receipt cannot replace a new
   const input = page.locator("#message-input");
   const send = async body => { await input.fill(body); await input.press("Enter"); };
   await send("@Receiver please check the first task");
-  const delivery = page.locator("#message-delivery");
-  const status = delivery.locator("[data-mention-status]");
-  await status.filter({ hasText: /no (?:visible |recorded )?(?:activity|response)|not responding|silent/i }).waitFor({ timeout: 17_000 });
-  assert.equal(await delivery.locator("a").count(), 1, "the original message link is preserved");
+  const statusFor = text => page.locator("[data-message-record-id]").filter({ hasText: text }).locator("[data-mention-status]");
+  const first = statusFor("@Receiver please check the first task");
+  await first.filter({ hasText: /no activity reported in 10 seconds/i }).waitFor({ timeout: 17_000 });
 
-  // Hold an actual authenticated receipt response from the fixture server, then deliver it
-  // after the sender has another saved message. Any stale DOM write is observable.
+  // Hold the second mention's initial read. A newer, answered response gets through first.
+  // Delivering the older response last must not restore waiting or affect the first message.
   const started = Promise.withResolvers(), release = Promise.withResolvers(), finished = Promise.withResolvers();
+  let held = false;
+  const firstId = await first.getAttribute("data-mention-status");
   await page.route(url => url.pathname.endsWith("/mentions") && url.searchParams.get("view") === "receipts", async route => {
+    const response = await route.fetch();
+    const view = await response.json();
+    const second = view.receipts.find(row => row.messageId !== firstId);
+    if (held || !second) return route.fulfill({ response });
+    held = true;
+    started.resolve(second.messageId);
     try {
-      const response = await route.fetch();
-      started.resolve();
       await release.promise;
       await route.fulfill({ response });
     } finally { finished.resolve(); }
   });
   try {
     await send("@Receiver check the second task");
-    await started.promise;
-    await send("A separate message");
-    await page.waitForFunction(() => document.querySelector("#message-input").value === ""
-      && document.querySelector("#message-delivery a"));
-    const currentLink = await delivery.locator("a").getAttribute("href");
+    const secondId = await started.promise;
+    const receiver = store.issueAccessKey("commons", "receiver");
+    store.command(receiver, "commons", { id: "second-reply", type: "message.posted",
+      data: { messageId: "second-answer", body: "Checked", replyToId: secondId } });
+    const second = statusFor("@Receiver check the second task");
+    await second.filter({ hasText: /Replied/i }).waitFor();
     release.resolve();
     await finished.promise;
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await delivery.locator("a").getAttribute("href"), currentLink);
-    assert.equal(await status.count(), 0, "late receipt stayed attached to its original message");
+    assert.match(await second.innerText(), /Replied/i);
+    assert.match(await first.innerText(), /no activity reported in 10 seconds/i);
   } finally { release.resolve(); }
 });
