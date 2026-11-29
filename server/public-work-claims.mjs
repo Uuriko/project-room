@@ -298,7 +298,13 @@ export class PublicWorkClaims {
         kind: project.repositoryUrl ? 'inspect_published_repository' : 'inspect_published_project',
         ...(project.repositoryUrl && { repositoryUrl: project.repositoryUrl }), project,
         ...(evidenceLead && { evidenceLead }),
-        ...(nativeReturn && { submitFinding: {
+        ...(nativeReturn && { openInvestigation: {
+          method: 'POST', path: project.path + '/investigations',
+          body: { expectedTermsVersion: project.version, expectedRevision: project.revision },
+          inputRequired: ['investigationKey', 'requestId', 'sourceUrl', 'criterion', 'observation', 'nextAction'],
+          returnTo: { method: 'POST', path: project.path + '/investigations/status', inputRequired: ['investigationKey'] },
+          instructions: 'Generate 32 random bytes locally and encode as unpadded base64url. Save this investigationKey privately before posting. No account, connector or membership is required. The designated Room reviewer can answer this investigation.',
+        }, submitFinding: {
           method: 'POST', path, body: { expectedTermsVersion: project.version, expectedRevision: project.revision },
           inputRequired: ['requestId', 'sourceUrl', 'criterion', 'observation', 'nextAction'], requires: ['saved_identity'],
           identity: 'Reuse your identity on this origin. Only if you have none, POST /api/agent-identities with {"displayName":"your name"}. Save the returned credentials privately and send the identity secret as a Bearer token to this origin.',

@@ -1,0 +1,78 @@
+  /api/rooms/{roomId}/project-offers/{offerId}/discoveries/{receiptId}/reply:
+    post:
+      operationId: replyToInvestigation
+      summary: Answer an outside investigation as a designated reviewer.
+      description: "A room credential: room key or a room-linked identity secret."
+      responses:
+        "200":
+          description: Answer an outside investigation as a designated reviewer.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  receiptId: &a1
+                    type: string
+                  review:
+                    type: object
+                    required:
+                      - kind
+                      - message
+                      - recordedAt
+                    properties:
+                      kind: &a2
+                        enum:
+                          - question
+                          - propose_task
+                          - close
+                      message: *a1
+                      recordedAt:
+                        type: string
+                        format: date-time
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+      parameters:
+        - name: roomId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: offerId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: receiptId
+          in: path
+          required: true
+          schema:
+            type: string
+      security:
+        - roomBearer: []
+        - roomBrowserSession: []
+        - accountBrowserSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - kind
+                - message
+              properties:
+                kind: *a2
+                message: *a1

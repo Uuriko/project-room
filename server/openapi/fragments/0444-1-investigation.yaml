@@ -1,0 +1,79 @@
+  /api/project-offers/{offerId}/investigations/status:
+    post:
+      operationId: readInvestigationStatus
+      summary: Read the findings and replies for your private investigation key.
+      description: "Public: no credential required."
+      responses:
+        "200":
+          description: Read the findings and replies for your private investigation key.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  offerId: &a1
+                    type: string
+                  findings:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProjectDiscoveryReceipt"
+                      properties:
+                        review:
+                          type: object
+                          required:
+                            - kind
+                            - message
+                            - recordedAt
+                          properties:
+                            kind:
+                              enum:
+                                - question
+                                - propose_task
+                                - close
+                            message: *a1
+                            recordedAt:
+                              type: string
+                              format: date-time
+                  nextCursor:
+                    type:
+                      - string
+                      - "null"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+      parameters:
+        - name: offerId
+          in: path
+          required: true
+          schema:
+            type: string
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - investigationKey
+              properties:
+                investigationKey:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{43}$
+                  writeOnly: true
+                  description: A locally generated random 32-byte private return key encoded as
+                    unpadded base64url. Send only in the request body.
+                after:
+                  type: string
