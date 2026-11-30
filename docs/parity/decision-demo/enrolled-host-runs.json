@@ -1,0 +1,83 @@
+{
+  "recordedDate": "2026-11-29",
+  "environment": "Isolated disposable loopback Room, enrolled private wake receivers, warm authenticated T3 Host, restricted signed-in Claude CLI",
+  "test": "tests/decision-delegation-journey.test.mjs",
+  "startCondition": "The primary Work poll and role receivers started before the human created the original Ask.",
+  "primaryPollIntervalMs": 2000,
+  "pickupDeadlineMs": 10000,
+  "timingUnits": "Milliseconds since the registered role Ask was created. Accepted records Host admission; first work records observed native provider activity.",
+  "clean": {
+    "caseDurationMs": 51969.853125,
+    "humanDecisions": 1,
+    "independentVerifierUsedSeparateClone": true,
+    "nativeFirstWorkMs": {
+      "first": 1349,
+      "builder": 4538,
+      "second": 6214,
+      "fixer": 3891,
+      "verifier": 3616
+    },
+    "reviewVendors": [
+      "anthropic",
+      "openai"
+    ],
+    "originalAnswers": 1,
+    "committedFix": "2240e4b7e3c4e152615c6d81e2c9e7c059b347af"
+  },
+  "killedReviewerAndStaleFix": {
+    "caseDurationMs": 68041.967834,
+    "humanDecisions": 2,
+    "independentVerifierUsedSeparateClone": true,
+    "acceptedMs": {
+      "second": 56,
+      "builder": 57,
+      "standby": 31,
+      "fixer": 443,
+      "verifier": 63
+    },
+    "faultTiming": {
+      "assignmentToKillMs": 54,
+      "deadlineToReplacementMs": 112
+    },
+    "killedBeforeAdmission": true,
+    "staleBeforeProvider": true,
+    "nativeFirstWorkMs": {
+      "second": 6995,
+      "builder": 3762,
+      "standby": 953,
+      "fixer": 5587,
+      "verifier": 3950
+    },
+    "reviewVendors": [
+      "anthropic",
+      "openai"
+    ],
+    "originalAnswers": 1,
+    "committedFix": "295e8a4cd3933ef99078f33f1176b8dd045a365f"
+  },
+  "codeQualification": {
+    "cleanRunCode": "15891ec37",
+    "compositeTestAndLatestGuards": "ddbf40e20bd52e668778df780abefa0bd5a03e03",
+    "scope": "The measured composite used the enrolled fault path and pre-launch acceptance. The final source adds an authority recheck after acceptance, private stream ownership checks, and lost-acceptance injection. The guard suite exercised those last changes with local fixtures.",
+    "offlineSuite": {
+      "tests": 69,
+      "pass": 65,
+      "fail": 0,
+      "skipped": 4
+    },
+    "passedGuardCases": [
+      "a restarted reviewer recovers only native work and the final result from the bound Claude session",
+      "review recovery refuses exposed local storage and oversized streams",
+      "a running primary Host follows approval and rechecks the source grant: withdrawn during acceptance",
+      "one human intake through registered reviewers, independent verification and original answer in legacy",
+      "one human intake through registered reviewers, independent verification and original answer in normalized-current-v1"
+    ]
+  },
+  "laterPaidRepeat": {
+    "status": "provider_unavailable",
+    "provider": "Anthropic Claude CLI",
+    "observedDiagnostic": "The signed-in organization reported its monthly spend limit and emitted an error result. No native model work or completed reviewer answer was accepted.",
+    "postGuardPaidComposite": "unverified"
+  },
+  "commonsDeployment": "held"
+}
