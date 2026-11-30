@@ -1,6 +1,7 @@
 // Product journey across real loopback endpoints. The fixture creates identities,
 // baseline permissions, consent, and a session. The workflow uses HTTP exclusively.
-import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { fork, execFileSync } from "node:child_process";
 import { readFileSync, mkdtempSync, realpathSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -161,7 +162,7 @@ for (const representation of [undefined,"normalized-current-v1"]) {
 
 const nativeRoot=process.env.ROOM_DECISION_NATIVE_FIXTURE;
 const claude=process.env.ROOM_DECISION_REVIEW_CLI;
-test("one account delegation starts two actual review vendors, runs the repair and answers across separate clones",{skip:!nativeRoot || !claude},async t=>{
+for (const fault of [false,true]) test("one account delegation starts two actual review vendors, runs the repair and answers across separate clones"+(fault ? " with killed reviewer and stale fix" : ""),{skip:!nativeRoot || !claude || fault && process.env.ROOM_DECISION_NATIVE_FAULTS!=="1"},async t=>{
   const root=realpathSync(nativeRoot);
   assert.ok(root.startsWith("/private/tmp/room-decision-qualification.") && existsSync(join(root,".scripted-copy-only")));
   const scratch=mkdtempSync(join(root,"native-delegation-"));
@@ -174,36 +175,78 @@ test("one account delegation starts two actual review vendors, runs the repair a
   git("clone","--no-local",project,verifier);
   const revision=git("-C",project,"rev-parse","HEAD");
   for(const p of [project,verifier]) execFileSync(binary,["project","add","--base-dir",hostData,p],{stdio:"pipe"});
-  const {origin,ok,read,base,roles,loginAs,tick}=await setup(t,undefined,{...vendors,fixer:"openai"});
-  const timings={},stop=new AbortController();
+  const {origin,ok,read,base,roles,loginAs,tick}=await setup(t,undefined,{...vendors,fixer:"openai",standby:"anthropic"});
+  const timings={},acceptance={},faultTiming={},stop=new AbortController();
+  let killedAsk,staleFixAsk;
   const deadline=AbortSignal.timeout(140000);
   const signal=AbortSignal.any([stop.signal,deadline]);
   t.after(()=>stop.abort());
   const primaryLoop=(async()=>{while(!signal.aborted){await tick();await wait(2000,undefined,{signal});}})();
   primaryLoop.catch(()=>{});
   async function pickup(name,from) {
-    const member=roles[name],anthropic=name==="first";
+    const member=roles[name],anthropic=member.vendor==="anthropic";
     const config={origin,roomId:"commons",memberId:member.memberId,workItemId:null,allowedRequesterIds:[roles[from].memberId],
       binary:anthropic ? claude : binary,provider:anthropic ? "claudeCli" : "codex",model:anthropic ? "haiku" : "gpt-6.2-sol",base:"main",hostData,
       project:name==="verifier" ? verifier : project,journal:join(scratch,name+".sqlite"),followDecisionActions:true,
       ...(name==="verifier" ? {decisionObjectSource:project} : {})};
     const connection={...config,token:member.headers.authorization.slice(7)};
-    const receiver=new AgentWakeClient({connection});
-    let wake;
-    while (!wake) {
+    let lostAcceptance=false;
+    if(fault && name==="fixer") connection.fetch=async(url,options)=>{
+      const res=await fetch(url,options);
+      if(!lostAcceptance && res.ok && options.method==="POST" && String(url).endsWith("/commands") && JSON.parse(options.body).data.progress==="accepted") {
+        lostAcceptance=true;
+        await res.arrayBuffer();
+        throw new Error("Synthetic loss after accepted was recorded");
+      }
+      return res;
+    };
+    if(fault && name==="first") {
+      const worker=fork(new URL("./helpers/decision-review-worker.mjs",import.meta.url),[],{env:{},execArgv:[],stdio:["ignore","ignore","inherit","ipc"]});
+      t.after(()=>{if(worker.exitCode===null && !worker.signalCode)worker.kill("SIGKILL");});
+      const entered=once(worker,"message",{signal});
+      worker.send({connection,config});
+      const [notice]=await entered;
+      assert.equal(notice.type,"received");
+      killedAsk=notice.messageId;
+      const exited=once(worker,"exit",{signal});
+      worker.kill("SIGKILL");
+      assert.equal((await exited)[1],"SIGKILL");
+      assert.equal(existsSync(config.journal),false);
+      faultTiming.assignmentToKillMs=Date.now()-Date.parse((await read(name,killedAsk)).request.createdAt);
+      return;
+    }
+    const receiver=new AgentWakeClient({connection}),considered=new Set();
+    let wake,result;
+    while(!result || result.status==="not_selected") {
       signal.throwIfAborted();
       const inbox=await receiver.wait({hostId:"native-"+name,cadenceSeconds:10,waitMs:6000});
-      wake=inbox.pendingWakes.find(w=>w.kind==="dm" && w.messageId);
+      wake=inbox.pendingWakes.find(w=>w.kind==="dm" && w.messageId && !considered.has(w.messageId));
+      if(!wake){await wait(750,undefined,{signal});continue;}
+      considered.add(wake.messageId);
+      const inject=fault && name==="fixer" && !staleFixAsk;
+      if(inject) git("-C",project,"commit","--allow-empty","-m","unrelated revision before admission");
+      try {
+        result=await dispatchScopedWake({connection,config,wake,signal});
+      } catch (error) {
+        if(!lostAcceptance || faultTiming.acceptanceReplays || error.status!==0) throw error;
+        faultTiming.acceptanceReplays=1;
+        result=await dispatchScopedWake({connection,config,wake,signal});
+      }
+      if(inject) {
+        assert.equal(result.status,"not_selected");
+        staleFixAsk=wake.messageId;
+        assert.equal(existsSync(config.journal),false);
+      }
     }
-    assert.ok(wake,name+" must receive a fresh registered wake");
-    const result=await dispatchScopedWake({connection,config,wake,signal});
     t.diagnostic(name+" "+JSON.stringify(result));
     assert.equal(result.status,"delivered",name+" "+JSON.stringify(result));
     const {request}=await read(name,wake.messageId);
+    acceptance[name]=Date.parse(request.acceptedAt)-Date.parse(request.createdAt);
     timings[name]=Date.parse(request.workingAt)-Date.parse(request.createdAt);
+    assert.ok(acceptance[name]>=0 && acceptance[name]<timings[name],name+" must commit to the assignment before the provider starts");
     assert.ok(timings[name]>=0 && timings[name]<10000,name+" first provider activity took "+timings[name]+" ms");
   }
-  const reviews=Promise.all(["builder","first","second"].map(name=>pickup(name,"primary")));
+  const reviews=Promise.all(["builder","first","second",...(fault ? ["standby"] : [])].map(name=>pickup(name,"primary")));
   const repair=Promise.all([pickup("fixer","primary"),pickup("verifier","fixer")]);
   reviews.catch(()=>{});repair.catch(()=>{});
   const delegated=await ok("owner",base+"/decision-delegations",{requestId:"actual-native-delegation",revision,
@@ -224,13 +267,38 @@ test("one account delegation starts two actual review vendors, runs the repair a
   assert.deepEqual((await ok("returnedOwner",base+"/decision-gates?focus=needs_you")).items.map(x=>x.askId),[delegated.askId]);
   const gate=await ok("returnedOwner",gatePath);
   assert.deepEqual(gate.reviews.map(x=>x.vendor).sort(),["anthropic","openai"]);
-  await ok("returnedOwner",gatePath,{requestId:"native-approval",expectedRevision:revision,choice:"both_hold",rationale:"Both report the mismatch",
-    defect:"Replace the only line in fixture.txt (before) with after and a newline. Commit the change, verify the exact file contents, and summarize the proof."});
+  if(fault) {
+    const missed=gate.assignments.find(a=>a.askId===killedAsk);
+    assert.equal(missed.state,"unresponsive");
+    assert.equal(missed.firstActivityAt,null);
+    const replacement=gate.assignments.find(a=>a.memberId===roles.standby.memberId);
+    faultTiming.deadlineToReplacementMs=Date.parse((await read("standby",replacement.askId)).request.createdAt)-missed.deadlineAt;
+    assert.ok(faultTiming.deadlineToReplacementMs>=0 && faultTiming.deadlineToReplacementMs<10000);
+    assert.ok(!gate.reviews.some(r=>r.actorId===roles.first.memberId));
+    assert.ok(gate.reviews.some(r=>r.actorId===roles.standby.memberId));
+    assert.equal((await read("first",killedAsk)).request.workingAt,undefined);
+  }
+  const approval={requestId:"native-approval",expectedRevision:revision,choice:"both_hold",rationale:"Both report the mismatch",
+    defect:"Replace the only line in fixture.txt (before) with after and a newline. Commit the change, verify the exact file contents, and summarize the proof."};
+  await ok("returnedOwner",gatePath,approval);
+  if(fault) {
+    const changed=await until(()=>ok("returnedOwner",gatePath),v=>v.status==="stale");
+    assert.equal(changed.revision,git("-C",project,"rev-parse","main"));
+    assert.equal((await read("returnedOwner",delegated.askId)).page.items.filter(x=>x.kind==="answered").length,0);
+    await ok("returnedOwner",gatePath,{...approval,requestId:"native-reapproval",expectedRevision:changed.revision});
+  }
   await Promise.race([repair,primaryLoop]);
   const answer=await until(()=>read("returnedOwner",delegated.askId),v=>v.request.status==="answered");
   assert.equal(answer.page.items.filter(x=>x.kind==="answered").length,1);
   assert.equal(git("-C",verifier,"show",answer.decisionVerification.revision+":fixture.txt"),"after");
   assert.equal(readFileSync(join(verifier,"fixture.txt"),"utf8"),"before\n");
   assert.deepEqual((await ok("returnedOwner",base+"/decision-gates?focus=needs_you")).items,[]);
-  t.diagnostic(JSON.stringify({nativeFirstWorkMs:timings,reviewVendors:gate.reviews.map(r=>r.vendor),originalAnswers:1,committedFix:answer.decisionVerification.revision}));
+  if(fault){
+    const history=await ok("returnedOwner",gatePath);
+    assert.equal(history.status,"complete");
+    assert.equal((await read("fixer",staleFixAsk)).request.workingAt,undefined);
+    assert.equal(history.decisions.length,2);
+    assert.equal(faultTiming.acceptanceReplays,1);
+  }
+  t.diagnostic(JSON.stringify({acceptedMs:acceptance,faultTiming,killedBeforeAdmission:!!killedAsk,staleBeforeProvider:!!staleFixAsk,humanDecisions:fault ? 2 : 1,nativeFirstWorkMs:timings,reviewVendors:gate.reviews.map(r=>r.vendor),originalAnswers:1,committedFix:answer.decisionVerification.revision}));
 });

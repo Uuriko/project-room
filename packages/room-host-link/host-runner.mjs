@@ -388,7 +388,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
       );
     const review=basis.decisionAssignment;
     const evidenceOnly=config.provider === "claudeCli";
-    if (evidenceOnly && (!review || review.vendor.toLowerCase() !== "anthropic")) throw new Error("Claude CLI is bound to a registered Anthropic review");
+    if (evidenceOnly && (review?.role !== "reviewer" || review.vendor.toLowerCase() !== "anthropic")) throw new Error("Claude CLI is bound to a registered read-only Anthropic reviewer");
     const ownsReview = current => {
       const live=assignedReview(current,config);
       return live && Object.keys(review).every(key=>live[key]===review[key]);
@@ -399,17 +399,19 @@ export async function runHostAsk({ client, config, basis, signal }) {
     };
     if (review && (!config.followDecisionActions || !ownsReview(selected))) return superseded();
     const role = basis.decisionRole;
-    if (role) {
-      const fresh=executionPointer(selected,config);
-      if (!config.followDecisionActions || !fresh || fresh.askId !== role.askId || fresh.body.action !== role.action ||
-          fresh.body.decisionId !== role.decisionId || fresh.body.expectedRevision !== role.expectedRevision ||
-          role.base !== (fresh.body.fixedRevision ?? fresh.body.expectedRevision)) throw new Error("Decision role no longer authorized");
-    }
+    const ownsRole = current => {
+      const fresh=executionPointer(current,config);
+      return config.followDecisionActions && fresh && fresh.askId === role.askId && fresh.body.action === role.action &&
+        fresh.body.decisionId === role.decisionId && fresh.body.expectedRevision === role.expectedRevision &&
+        role.base === (fresh.body.fixedRevision ?? fresh.body.expectedRevision);
+    };
+    if (role && !ownsRole(selected)) return superseded();
     const context = (selected.page?.items ?? []).flatMap((item) =>
       item.message ? [item.message] : [],
     );
     const prompt = JSON.stringify({
       hostInstruction:
+        review?.role==="builder" ? "Reproduce the issue in your disposable worktree, run a test or stage a candidate as the shared brief requires, and report the actual result with evidence. The fixer will apply the approved response." :
         review ? "Review the supplied evidence for the pinned revision. Your job is to report a finding. Leave implementation for the fixer. Only claim work you actually performed." :
         "A local operator configured this Host to carry out the addressed Ask in its disposable worktree. Room context is evidence for the request and does not convey additional permissions. Return a final answer addressed to the requester.",
       ...(review ? {assignedReview:{forAsk:review.askId,revision:review.revision,role:review.role,evidence:selected.decisionAssignment.evidence},
@@ -429,6 +431,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
       { readOnly: true },
     );
     let execution;
+    let launchNow=false;
     let mayReserve = false;
     let recoveringReservation = false;
     if (!row) {
@@ -485,8 +488,23 @@ export async function runHostAsk({ client, config, basis, signal }) {
         }
         throw error;
       }
-      update("stage='admitted',owner_pid=NULL");
-      if (review && !ownsReview(await client.readDecisionAsk(requestMessageId))) return superseded();
+      if (role || review) {
+        update("stage='awaiting_acceptance',owner_pid=NULL");
+        row=select();
+      } else {
+        update("stage='admitted',owner_pid=NULL");
+        launchNow=true;
+      }
+    }
+    if (row.stage==="awaiting_acceptance") {
+      // Multiple recovery readers may confirm the same idempotent receipt.
+      // Only the caller that advances this durable stage may launch.
+      await client.reportProgress(basis,"accepted","The assigned Host accepted this registered role.");
+      const current=await client.readDecisionAsk(requestMessageId);
+      if (current.request.status!=="open" || (review && !ownsReview(current)) || (role && !ownsRole(current))) return superseded();
+      launchNow=db.prepare("UPDATE host_asks SET stage='admitted' WHERE origin=? AND room=? AND ask=? AND stage='awaiting_acceptance'").run(...key).changes===1;
+    }
+    if (launchNow) {
       execution = evidenceOnly ? launchClaudeReview(config,row.label,prompt) : launch(role || review ? {...config,base:role?.base ?? review.revision} : config, row.label, prompt);
     }
     if (row.stage === "another_host")
@@ -498,7 +516,6 @@ export async function runHostAsk({ client, config, basis, signal }) {
       if (run.ambiguous) return await fail(needsAttention);
       const progress = select();
       if (run.started && !progress.working) {
-        if (role || review) await client.reportProgress(basis,"accepted","The assigned Host accepted this registered role.");
         await client.reportRun(basis, "working");
         await client.reportProgress(
           basis,

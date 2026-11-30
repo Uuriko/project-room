@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,7 +18,8 @@ import { HubClient } from "./hub-client.mjs";
 import { admitDecisionRole, continuePrimaryDecision, decisionRoleResult, decisionPoller, followPrimaryDecision, gitRevision } from "./decision-continuation.mjs";
 
 const native = process.env.ROOM_DECISION_NATIVE_FIXTURE;
-for (const useProvider of [false,...(native ? [true] : [])]) test("a running primary Host follows approval, detects stale work and returns once after two lost confirmations: "+(useProvider ? "native T3" : "deterministic Git"), async t => {
+for (const mode of ["deterministic Git","withdrawn during acceptance",...(native ? ["native T3"] : [])]) test("a running primary Host follows approval and rechecks the source grant: "+mode, async t => {
+  const useProvider=mode==="native T3";
   process.env.ROOM_DECISION_GATE = "1";
   const store = new RoomStore(":memory:");
   store.initialize(initialRoom());
@@ -82,6 +84,44 @@ for (const useProvider of [false,...(native ? [true] : [])]) test("a running pri
   await until(()=>dispatched.length===2);
   const assigned=await fixer.client.readAsk(dispatched[1]);
   const pickupMs={};
+  if(mode==="withdrawn during acceptance") {
+    const hostData=join(workspace,"dry-host");
+    mkdirSync(join(hostData,"userdata"),{recursive:true});
+    new DatabaseSync(join(hostData,"userdata","statev2.sqlite")).close();
+    const marker=join(workspace,"launched");
+    const binary=join(workspace,"should-never-launch");
+    writeFileSync(binary,'#!/bin/sh\ntouch "'+marker+'"\n',{mode:0o700});
+    Object.assign(fixer.config,{binary,hostData,model:"unused",provider:"codex",journal:join(workspace,"fixer.sqlite")});
+    const acceptedIds=[];
+    const connection={...fixer.connection,fetch:async(url,options)=>{
+      const response=await fetch(url,options);
+      if(response.ok && options.method==="POST" && String(url).endsWith("/commands")){
+        const command=JSON.parse(options.body);
+        if(command.data.progress==="accepted"){
+          acceptedIds.push(command.id);
+          if(acceptedIds.length===1) {await response.arrayBuffer();throw new Error("Lost acceptance receipt");}
+          store.command(owner,roomId,{id:"withdraw-source",type:"message.deleted",data:{messageId:askId,expectedMessageRevision:0}});
+        }
+      }
+      return response;
+    }};
+    const inbox=await new AgentWakeClient({connection}).wait({hostId:"withdrawal-receiver",cadenceSeconds:10,waitMs:0});
+    const wake=inbox.pendingWakes.find(w=>w.messageId===dispatched[1]);
+    assert.ok(wake);
+    const dispatch=()=>dispatchScopedWake({connection,config:fixer.config,wake});
+    await assert.rejects(dispatch,{status:0});
+    assert.equal(existsSync(marker),false);
+    assert.equal((await dispatch()).status,"superseded");
+    assert.equal(acceptedIds.length,2);
+    assert.equal(acceptedIds[0],acceptedIds[1]);
+    assert.equal(existsSync(marker),false);
+    const child=await fixer.client.readAsk(dispatched[1]);
+    assert.equal(child.request.status,"open");
+    assert.ok(child.request.acceptedAt);
+    assert.equal(child.request.workingAt,undefined);
+    assert.equal(child.decisionExecution,undefined);
+    return;
+  }
   async function providerPickup(receiver,requestId) {
     const poller=new AgentWakeClient({connection:receiver.connection});
     const inbox=await poller.wait({hostId:"fixture-"+receiver.id,cadenceSeconds:10,waitMs:0});

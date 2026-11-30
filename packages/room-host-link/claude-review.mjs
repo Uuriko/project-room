@@ -2,16 +2,26 @@
 // Direct stdout to a private attempt file so a Host restart can recover the
 // existing session without launching the same assignment again.
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, lstatSync } from "node:fs";
 import { join } from "node:path";
 
 const limit=4_194_304;
 const directory=(config,label)=>join(config.journal+".reviews",label);
 const session=label=>label.slice("room-ask-".length);
 
+function privateEntry(entry,directory) {
+  const info=lstatSync(entry);
+  if ((directory ? !info.isDirectory() : !info.isFile()) || (info.mode & 0o077) || (process.getuid && info.uid!==process.getuid()))
+    throw new Error("Private Claude review storage is required");
+  return info;
+}
+
 export function launchClaudeReview(config,label,prompt) {
   const cwd=directory(config,label);
-  mkdirSync(cwd,{recursive:true,mode:0o700});
+  for(const dir of [config.journal+".reviews",cwd]){
+    mkdirSync(dir,{recursive:true,mode:0o700});
+    privateEntry(dir,true);
+  }
   const output=openSync(join(cwd,"events.jsonl"),"wx",0o600);
   const env={};
   // Supply the existing desktop user's native authentication context only.
@@ -39,7 +49,9 @@ export function claudeReviewSnapshot(config,label) {
   const file=join(directory(config,label),"events.jsonl");
   let data,updated;
   try {
-    const info=statSync(file);
+    privateEntry(config.journal+".reviews",true);
+    privateEntry(directory(config,label),true);
+    const info=privateEntry(file,false);
     updated=info.mtime.toISOString();
     if (info.size>limit) return {status:"failed"};
     data=readFileSync(file,"utf8");
