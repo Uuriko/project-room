@@ -376,6 +376,14 @@ test("create → fund → claim moves PROPOSED → FUNDED → CLAIMED", async ()
   assert.equal(claimed.body.bounty.claimant, GROK);
 });
 
+test("list includes pricingGuidance null when no settled bounties", async () => {
+  const { store } = makeStore();
+  const res = await call(store, { method: "GET", route: "list" });
+  assert.equal(res.statusCode, 200);
+  assert.ok("pricingGuidance" in res.body, "pricingGuidance field should be present");
+  assert.equal(res.body.pricingGuidance, null);
+});
+
 // --- sybil-resolver owner gate -------------------------------------------------
 
 test("a non-owner resolving a sybil flag → 403 owner_required before the body is read", async () => {
