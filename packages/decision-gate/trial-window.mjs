@@ -6,7 +6,12 @@ import { chromium } from "playwright";
 import { RoomStore, PILOT_LIMITS } from "../../server/store.mjs";
 import { createRoomServer } from "../../server/http.mjs";
 
-const [root,dist] = process.argv.slice(2);
+const [root,dist,mode] = process.argv.slice(2);
+const automated = mode === "--scripted-copy";
+if (automated) {
+  assert((await realpath(root)).startsWith("/private/tmp/room-decision-qualification."));
+  assert.equal(await readFile(join(root,".scripted-copy-only"),"utf8"),"");
+} else assert.equal(mode,undefined);
 assert((await realpath(root)).startsWith("/private/tmp/room-decision-"));
 assert.equal(await readFile(join(root,".room-decision-trial"),"utf8"),"");
 assert.equal(process.env.ROOM_DECISION_GATE,"1");
@@ -32,7 +37,7 @@ server.on("request",(req,res)=>{
 });
 await new Promise(ok=>server.listen(0,"127.0.0.1",ok));
 origin = "http://127.0.0.1:"+server.address().port;
-const browser = await chromium.launch({headless:false});
+const browser = await chromium.launch({headless:automated});
 try {
   const page = await browser.newPage();
   const client=page.context().request;
@@ -44,7 +49,27 @@ try {
   const url=origin+"/room-ask.html?room=commons&needsYou=1&decision="+trace.askId+"&account=1";
   await page.goto(url);
   await page.getByText("Which findings hold?").waitFor();
-  await page.bringToFront();
-  console.log("Human decision ready",url);
-  await new Promise(ok=>browser.on("disconnected",ok));
+  if (automated) {
+    // The simulated requester acts only on a sibling copy of the rehearsal.
+    const submit = async (rationale) => {
+      await page.getByLabel("Both hold in their stated scopes").check();
+      await page.getByLabel("Reasoning").fill(rationale);
+      await page.getByLabel("Defect to fix").fill("The account-only requester needs the same session selection in the reader as the API.");
+      const recorded = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === gatePath);
+      await page.getByRole("button", {name:"Record decision"}).click();
+      assert.equal((await recorded).status(),200);
+    };
+    await submit("Launcher isolation holds and the account-only reader refuses the requester at this revision.");
+    await page.getByText(/The revision changed before the fix started/).first().waitFor();
+    await submit("The unrelated commit preserves both observations. Apply the session fix to this revision.");
+    await page.getByRole("status").getByText("complete",{exact:true}).or(page.getByText("complete",{exact:true})).first().waitFor({timeout:240000});
+    await page.getByRole("link",{name:"Work / Needs you"}).click();
+    await page.getByRole("heading",{name:"Needs you"}).waitFor();
+    assert.equal(await page.locator("li a").evaluateAll((links,id)=>links.filter(a=>new URL(a.href).searchParams.get("decision")===id).length,trace.askId),0);
+    console.log(JSON.stringify({fixture:true,browserDecisions:2,manualRelays:0,workCleared:true}));
+  } else {
+    await page.bringToFront();
+    console.log("Human decision ready",url);
+    await new Promise(ok=>browser.on("disconnected",ok));
+  }
 }finally{server.closeAllConnections();server.close();db.close();await browser.close();}

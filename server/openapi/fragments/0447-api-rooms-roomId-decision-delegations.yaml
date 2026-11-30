@@ -1,0 +1,28 @@
+  /api/rooms/{roomId}/decision-delegations:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      summary: Preview the agents in the configured delegation team
+      responses:
+        '200': {description: Current Room-local agent roles and vendor labels}
+    post:
+      summary: Open one private Ask and its revision-bound decision
+      description: The bound requester authorizes the displayed team to use the shared brief. The primary coordinates registered assignments under its own credential.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, goal, settles, revision, evidence]
+              properties:
+                requestId: {type: string}
+                goal: {type: string}
+                settles: {type: string}
+                revision: {type: string}
+                expectedTeam: {type: string, description: Fingerprint of the recipients shown to the requester}
+                evidence: {type: object}
+      responses:
+        '201': {description: Created the original Ask and shared brief}
+        '200': {description: Replayed the same requester command}
+        '409': {description: The request ID was used for different input}

@@ -1,3 +1,4 @@
+import { selectedDelegationAssignment } from "./decision-delegation.mjs";
 import { selectedDecisionVerification } from "./decision-gate-access.mjs";
 import { selectedExecutionAction } from "./decision-execution.mjs";
 import {readCurrentReplies,selectedRequestWakeDelivery,selectedHostAttempt} from './current-reply-reader.mjs';
@@ -168,8 +169,9 @@ export class ReplyRequests {
     const view = options.view === "compact" ? compactReplySelection(selected) : selected;
     const verification = selectedDecisionVerification(this.store, token, roomId, requestMessageId, options.expectedSessionBinding ?? null);
     const execution = selectedExecutionAction(this.store,token,roomId,selected,options.expectedSessionBinding ?? null);
-    if (!verification && !execution) return view;
-    return { ...view, ...(verification ? {decisionVerification:verification} : {}), ...(execution ? {decisionExecution:execution} : {}) };
+    const assignment = selectedDelegationAssignment(this.store,token,roomId,selected,options.expectedSessionBinding ?? null);
+    if (!verification && !execution && !assignment) return view;
+    return { ...view, ...(assignment ? {decisionAssignment:assignment} : {}), ...(verification ? {decisionVerification:verification} : {}), ...(execution ? {decisionExecution:execution} : {}) };
   }
   history(token, roomId, options = {}) {
     return this.page(token, roomId, { ...options, direction: options.direction ?? "incoming", requestMessageId: null });
