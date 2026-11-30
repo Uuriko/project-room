@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+
 import { MAX_REPLY_RESPONSE_CHARS } from "../../src/reply-requests.js";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -84,7 +84,7 @@ async function setup(t) {
     memberId: "worker",
     workItemId: null,
     binary: join(root, "missing-t3"),
-    project: root,
+    project: join(root, "project"),
     hostData: root,
     journal: join(root, "admission.sqlite"),
     model: "gpt-6.2-sol",
@@ -92,10 +92,12 @@ async function setup(t) {
     base: "main",
     waitMs: 1500,
   };
+  mkdirSync(config.project);
   mkdirSync(join(root, "userdata"));
   const fixture = new DatabaseSync(join(root, "userdata", "statev2.sqlite"));
-  fixture.exec(`CREATE TABLE orchestration_v2_projection_threads(thread_id,title,payload_json);
-    CREATE TABLE orchestration_v2_projection_runs(thread_id,run_id,status)`);
+  fixture.exec(`CREATE TABLE orchestration_v2_projection_threads(thread_id,title,payload_json,project_id);
+    CREATE TABLE projection_projects(project_id,workspace_root,deleted_at);
+    CREATE TABLE orchestration_v2_projection_runs(thread_id,run_id,status,provider_instance_id)`);
   fixture.close();
   return { client, reader, config, basis, createdAt: ask.event.at };
 }
@@ -162,7 +164,6 @@ test(
       hostData: process.env.ROOM_TRIAL_T3_DATA,
       project: process.env.ROOM_TRIAL_T3_PROJECT,
       waitMs: 120000,
-      evidencePath: "fixture.txt",
     });
     const real = client.submitAnswer.bind(client);
     client.submitAnswer = async (command) => {
@@ -186,7 +187,7 @@ test(
     assert.equal(selected.request.status, "answered");
     const answers = selected.page.items.filter((x) => x.kind === "answered");
     assert.equal(answers.length, 1);
-    assert.match(answers[0].message.body, /-before\n\+after/);
+    assert.ok(answers[0].message.body.trim());
     const log = new DatabaseSync(config.journal, { readOnly: true });
     const { label } = log.prepare("SELECT label FROM host_asks").get();
     log.close();
@@ -221,7 +222,7 @@ async function projectedRun(
   {
     phase = "final_answer",
     content = "verified",
-    evidencePath,
+    foreignProject = false,
     slow = false,
   } = {},
 ) {
@@ -240,28 +241,6 @@ async function projectedRun(
     join(config.hostData, "userdata", "server-runtime.json"),
     JSON.stringify({ pid: process.pid }),
   );
-  if (evidencePath) {
-    config.evidencePath = evidencePath;
-    execFileSync("git", ["init", "-q", config.project]);
-    mkdirSync(join(config.project, "bundle"));
-    writeFileSync(join(config.project, "bundle", "private.txt"), "original");
-    execFileSync("git", ["-C", config.project, "add", "bundle"]);
-    execFileSync("git", [
-      "-C",
-      config.project,
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "commit",
-      "-qm",
-      "seed",
-    ]);
-    writeFileSync(
-      join(config.project, "bundle", "private.txt"),
-      "private change",
-    );
-  }
   // Plant the pinned provider event shapes only after the local admission
   // exists. The real-vendor integration above qualifies the actual adapter.
   const timer = setInterval(() => {
@@ -272,15 +251,22 @@ async function projectedRun(
     if (ask?.stage !== "admitted") return;
     clearInterval(timer);
     db.prepare(
-      "INSERT INTO orchestration_v2_projection_threads VALUES(?,?,?)",
+      "INSERT INTO orchestration_v2_projection_threads VALUES(?,?,?,?)",
     ).run(
       "thread",
       ask.label,
-      JSON.stringify({ worktreePath: config.project }),
+      JSON.stringify({
+        worktreePath: join(config.hostData, "worktrees", "fixture"),
+      }),
+      "p",
+    );
+    db.prepare("INSERT INTO projection_projects VALUES(?,?,NULL)").run(
+      "p",
+      foreignProject ? "/unrelated" : config.project,
     );
     db.prepare(
-      "INSERT INTO orchestration_v2_projection_runs VALUES(?,?,?)",
-    ).run("thread", "run", slow ? "running" : "completed");
+      "INSERT INTO orchestration_v2_projection_runs VALUES(?,?,?,?)",
+    ).run("thread", "run", slow ? "running" : "completed", "codex");
     db.prepare(
       "INSERT INTO orchestration_v2_projection_run_attempts VALUES(?,?,?)",
     ).run("thread", "run", "attempt");
@@ -342,10 +328,44 @@ test("oversized answer is kept exactly in an owner-only file", async (t) => {
   assert.equal(statSync(join(folder, name)).mode & 0o077, 0);
 });
 
-test("a directory evidence selector cannot attach its descendants", async (t) => {
-  const { reader, result } = await projectedRun(t, { evidencePath: "bundle" });
+test("file capture configuration is refused before a Hub reservation", async (t) => {
+  const { config, client, basis, reader } = await setup(t);
+  await assert.rejects(
+    runHostAsk({
+      config: { ...config, evidencePath: "fixture.txt" },
+      client,
+      basis,
+    }),
+    /file capture is unavailable/,
+  );
+  assert.equal((await reader.readAsk("ask")).current.hostAttempt, undefined);
+});
+
+test("a thread under a different registered project cannot publish to the Ask", async (t) => {
+  const { reader, result } = await projectedRun(t, { foreignProject: true });
   assert.equal(result.status, "needs_attention");
-  const original = await reader.readAsk("ask");
-  assert.equal(original.request.status, "open");
-  assert(!JSON.stringify(original).includes("private change"));
+  assert.equal((await reader.readAsk("ask")).request.status, "open");
+});
+
+test("the T3 control client gets an isolated working directory and a minimal environment", async (t) => {
+  const { config, client, basis } = await setup(t);
+  // Record only whether a harmless marker was present. No credential values
+  // or operator environment contents are printed or written to the fixture.
+  const previously = process.env.ROOM_TRIAL_SENTINEL;
+  process.env.ROOM_TRIAL_SENTINEL = "fixture-only";
+  t.after(() => {
+    if (previously === undefined) delete process.env.ROOM_TRIAL_SENTINEL;
+    else process.env.ROOM_TRIAL_SENTINEL = previously;
+  });
+  config.binary = join(config.hostData, "test-control-cli");
+  writeFileSync(
+    config.binary,
+    '#!/bin/sh\nif [ -n "$ROOM_TRIAL_SENTINEL" ] || [ "$PWD" != "$T3CODE_HOME" ] || [ "$HOME" != "$T3CODE_HOME" ]; then echo wrong > control-env-check; else echo isolated > control-env-check; fi\necho "No T3 Code project matches" >&2\nexit 1\n',
+    { mode: 0o700 },
+  );
+  await runHostAsk({ config, client, basis });
+  assert.equal(
+    readFileSync(join(config.hostData, "control-env-check"), "utf8").trim(),
+    "isolated",
+  );
 });
