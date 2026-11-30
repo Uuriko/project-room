@@ -291,3 +291,43 @@ test("a stalled Hub transport times out without exposing its credential", async 
       error.code === "hub_timeout" && !error.message.includes(args.token),
   );
 });
+
+test("later error observations keep separate stable receipts on the same ask", async (t) => {
+  const { hub, basis, reader } = await setup(t);
+  const first = await hub.reportProgress(
+    basis,
+    "error",
+    "No provider activity yet",
+    "silence",
+  );
+  const final = await hub.reportProgress(
+    basis,
+    "error",
+    "Provider exited before start",
+    "provider-failed",
+  );
+  assert.notEqual(first.event.id, final.event.id);
+  assert.equal(
+    (
+      await hub.reportProgress(
+        basis,
+        "error",
+        "No provider activity yet",
+        "silence",
+      )
+    ).duplicate,
+    true,
+  );
+  assert.equal(
+    (await reader.readAsk("ask")).request.progressNote,
+    "Provider exited before start",
+  );
+  await assert.rejects(
+    hub.reportProgress(basis, "error", "changed payload", "silence"),
+    { status: 409 },
+  );
+  await assert.rejects(
+    hub.reportProgress(basis, "error", "invalid id", "contains spaces"),
+    { status: 422 },
+  );
+});

@@ -159,11 +159,16 @@ export class HubClient {
     return this.#call((signal) => this.#agent.requestRuns(input, { signal }));
   }
 
-  async reportProgress(basis, progress, note) {
+  async reportProgress(basis, progress, note, observationId) {
+    if (observationId !== undefined && !validId(observationId))
+      throw new HubError(422, "invalid_observation_id");
     const { requestMessageId, expectedRequestRevision, contextEventId } =
       runInput(basis, "working");
     const command = {
-      id: commandId(basis, progress),
+      id: commandId(
+        basis,
+        observationId === undefined ? progress : [progress, observationId],
+      ),
       type: "reply_request.progressed",
       data: {
         requestMessageId,
