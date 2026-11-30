@@ -105,10 +105,14 @@ export class RequestRuns {
     });
   }
   apply(token, roomId, input, binding = null) {
-    if (!input || Array.isArray(input) || Object.keys(input).some(k => !["requestMessageId", "attemptId", "action", "expectedRequestRevision", "contextEventId"].includes(k))
+    if (!input || Array.isArray(input) || Object.keys(input).some(k => !["requestMessageId", "attemptId", "action", "expectedRequestRevision", "contextEventId", "requireCurrentContext"].includes(k))
       || !validId(input.requestMessageId) || !validId(input.attemptId)
       || !["claim", "working", "result_ready", "needs_attention", "delivered"].includes(input.action))
       fail("invalid_request_run", "Choose one request, attempt and supported action", 422);
+    const intermediate = input.action === "result_ready" || input.action === "needs_attention";
+    if (Object.hasOwn(input, "requireCurrentContext") && (!intermediate || input.requireCurrentContext !== true
+      || !Number.isSafeInteger(input.expectedRequestRevision) || input.expectedRequestRevision < 0 || !validId(input.contextEventId)))
+      fail("invalid_request_run", "A fenced intermediate report requires both the request revision and its context event", 422);
     return this.store.transaction(() => {
       const auth = this.store.authenticate(token, roomId, binding);
       const current = isCurrentRoom(this.store.db, roomId);
@@ -134,7 +138,8 @@ export class RequestRuns {
       // Intermediate host reports are only meaningful while the request is
       // still open: a cancelled or declined (or already answered) request must
       // not be flipped to result_ready / needs_attention by a stale host.
-      if ((input.action === "result_ready" || input.action === "needs_attention") && request.status !== "open")
+      if (intermediate && (request.status !== "open" || (input.requireCurrentContext
+        && (request.revision !== input.expectedRequestRevision || request.contextEventId !== input.contextEventId))))
         fail("request_run_changed", "Request changed, paused or closed; inspect the original attempt");
       if (input.action === "claim") {
         if (row) fail("request_run_owned", "This attempt is already reserved; its execution outcome must be reconciled");

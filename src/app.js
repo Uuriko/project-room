@@ -1,3 +1,4 @@
+import { askRunStatus } from "./reply-requests.js";
 import { createDirectConversationWindow, createMessageSelection, createConversationDirectory } from "./direct-conversation-window.js";
 import { stashGoogleRoom, consumeGoogleRoom } from "./google-room-return.js";
 import { roomContributionSharePrompt, roomSetupLink } from "./room-setup-prompt.js";
@@ -3204,11 +3205,9 @@ function restoreComposer(draft) {
 }
 function requestRunLabel(id) {
   if(client.sectionAvailability('requestRuns')?.available===false)return uiText("currentRoom.executionUnavailable");
-  const run = requestRuns[id];
-  if (!run || state?.replyRequests?.[id]?.status !== "open") return "";
-  const status = run.state === "working" && Date.now() - run.updatedAt > 120000 ? "unknown" : run.state;
-  return ({ working: "Agent working", result_ready: "Result saved · delivery pending",
-    needs_attention: "Host needs attention · original attempt retained", unknown: "Host connection lost · original attempt retained" })[status] ?? "";
+  const request = state?.replyRequests?.[id];
+  if (!request || ![request.requesterId, request.recipientId].includes(session?.member.id)) return "";
+  return askRunStatus(request, requestRuns[id]);
 }
 async function refreshRequestRuns({ force = false } = {}) {
   if(client.sectionAvailability('requestRuns')?.available===false)return;

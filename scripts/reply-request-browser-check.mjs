@@ -194,7 +194,7 @@ test("original conversation shows host progress and recovery without changing th
     expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
   f.store.requestRuns.apply(f.keys.producer, "commons", input);
   const owner = await f.login("owner"), row = (await record(owner, requestMessageId));
-  await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent === "Agent working", requestMessageId);
+  await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent === "Attempt reserved · awaiting activity", requestMessageId);
   assert.equal(f.state().replyRequests[requestMessageId].revision, request.revision);
   f.store.requestRuns.apply(f.keys.producer, "commons", { ...input, action: "needs_attention" });
   // The operational poll does not require a new room event or a page reload.

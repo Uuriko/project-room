@@ -272,3 +272,19 @@ export function cancelReplyRequest(state, incoming) {
   Object.assign(request, { status: "cancelled", revision: data.expectedRequestRevision + 1,
     terminalEventId: incoming.id, terminalActorId: incoming.actorId, closedAt: incoming.at, reason: data.reason });
 }
+
+// For a selected request party. A run reservation alone cannot establish provider activity.
+export function askRunStatus(request, run, now = Date.now()) {
+  if (!request || request.status !== "open") return "";
+  if (run?.state === "result_ready") return "Result saved · delivery pending";
+  if (request.progressState === "error" || request.progressState === "needs_input") {
+    const label = request.progressState === "error" ? "Host needs attention" : "Awaiting input";
+    return request.progressNote ? label + " · " + request.progressNote : label;
+  }
+  if (run?.state === "needs_attention") return "Host needs attention · original attempt retained";
+  if (run?.state === "unknown" || (run?.state === "working" && now - run.updatedAt > 120000))
+    return "Host connection lost · original attempt retained";
+  if (request.progressState === "working") return "Agent reported working";
+  if (run?.state === "working") return "Attempt reserved · awaiting activity";
+  return "";
+}
