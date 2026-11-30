@@ -14,7 +14,7 @@ import { openGate, recordReview, decide, readDecision } from "../decision-gate/g
 import { AgentWakeClient } from "../../client/agent-wake.mjs";
 import { dispatchScopedWake } from "./scoped-wake.mjs";
 import { HubClient } from "./hub-client.mjs";
-import { admitDecisionRole, continuePrimaryDecision, decisionRoleResult, followPrimaryDecision, gitRevision } from "./decision-continuation.mjs";
+import { admitDecisionRole, continuePrimaryDecision, decisionRoleResult, decisionPoller, followPrimaryDecision, gitRevision } from "./decision-continuation.mjs";
 
 const native = process.env.ROOM_DECISION_NATIVE_FIXTURE;
 for (const useProvider of [false,...(native ? [true] : [])]) test("a running primary Host follows approval, detects stale work and returns once after two lost confirmations: "+(useProvider ? "native T3" : "deterministic Git"), async t => {
@@ -81,6 +81,7 @@ for (const useProvider of [false,...(native ? [true] : [])]) test("a running pri
   decide(store.db,{...approval,requestId:"second",expectedRevision:changed});
   await until(()=>dispatched.length===2);
   const assigned=await fixer.client.readAsk(dispatched[1]);
+  const pickupMs={};
   async function providerPickup(receiver,requestId) {
     const poller=new AgentWakeClient({connection:receiver.connection});
     const inbox=await poller.wait({hostId:"fixture-"+receiver.id,cadenceSeconds:10,waitMs:0});
@@ -88,6 +89,10 @@ for (const useProvider of [false,...(native ? [true] : [])]) test("a running pri
     assert.ok(wake,"registered assignment must yield its own wake");
     const result=await dispatchScopedWake({connection:receiver.connection,config:receiver.config,wake,signal:AbortSignal.timeout(150000)});
     assert.equal(result.status,"delivered",JSON.stringify(result));
+    const {request}=await receiver.client.readAsk(requestId);
+    const firstWork=Date.parse(request.workingAt);
+    pickupMs[receiver === fixer ? "fixer" : "verifier"]=firstWork-Date.parse(request.createdAt);
+    assert.ok(Number.isFinite(firstWork),"receiver must record verified provider activity");
   }
   if(useProvider) {
     await providerPickup(fixer,dispatched[1]);
@@ -118,5 +123,19 @@ for (const useProvider of [false,...(native ? [true] : [])]) test("a running pri
   assert.equal(result.page.items.filter(i=>i.kind==="answered").length,1);
   assert.equal((await continuePrimaryDecision({...primary,askId})).status,"answered");
   t.diagnostic(JSON.stringify({decisionToPrimaryPickupMs:Date.parse(stale.request.createdAt)-approvedAt,dispatches:2,staleStarts:0,
-    lostConfirmations:2,originalAnswers:1,provider:useProvider ? "native T3" : "deterministic Git result fixture"}));
+    lostConfirmations:2,originalAnswers:1,pickupMs,provider:useProvider ? "native T3" : "deterministic Git result fixture"}));
+});
+
+test("Work polling rotates through authorized pending assignments when four earlier gates remain open",async()=>{
+  const config={origin:"https://fixture.invalid",roomId:"commons",memberId:"primary",workItemId:null,allowedRequesterIds:["owner"],followDecisionActions:true};
+  const rows=Array.from({length:9},(_,i)=>({askId:"ask-"+i,viewerId:"primary",roomId:"commons",status:"pending"}));
+  const advances=[],errors=[];
+  const client={...config,listDecisionWork:async()=>({items:rows}),
+    readDecisionAsk:async id=>({roomId:"commons",viewerId:"primary",request:{id,status:"open",recipientId:"primary",requesterId:"owner",workItemId:null}}),
+    readDecisionGate:async id=>({...rows.find(r=>r.askId===id),assignedWorkflow:true,revision:"a".repeat(40)}),
+    advanceDecisionAssignments:async id=>advances.push(id)};
+  const poll=decisionPoller({client,config,onError:(_,error)=>errors.push(error)});
+  for(let i=0;i<3;i++){await poll.tick();await poll.drain();}
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(new Set(advances),new Set(rows.map(r=>r.askId)));
 });

@@ -1,5 +1,7 @@
 // Product journey across real loopback endpoints. The fixture creates identities,
 // baseline permissions, consent, and a session. The workflow uses HTTP exclusively.
+import { decisionPoller } from "../packages/room-host-link/decision-continuation.mjs";
+import { HubClient } from "../packages/room-host-link/hub-client.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { RoomStore } from "../server/store.mjs";
@@ -70,12 +72,16 @@ async function setup(t, representation) {
     assert.equal(pointer.method,"POST");assert.ok(pointer.path.startsWith(base+"/decision-gates/"));
     return ok(name,pointer.path,{...pointer.body,...extra});
   }
-  return {call,ok,read,answer,act,base,roles,loginAs};
+  const primary=new HubClient({origin,roomId,memberId:roles.primary.memberId,token:roles.primary.headers.authorization.slice(7)});
+  const errors=[];
+  const poll=decisionPoller({client:primary,config:{origin,roomId,memberId:roles.primary.memberId,allowedRequesterIds:["owner"],workItemId:null,followDecisionActions:true},onError:(id,e)=>errors.push(e)});
+  const tick=async()=>{await poll.tick();await poll.drain();if(errors.length)throw errors.shift();};
+  return {call,ok,read,answer,act,base,roles,loginAs,tick};
 }
 
 for (const representation of [undefined,"normalized-current-v1"]) {
   test("one human intake through registered reviewers, independent verification and original answer in "+(representation??"legacy"), async t=>{
-    const {call,ok,read,answer,act,base,roles,loginAs}=await setup(t,representation);
+    const {call,ok,read,answer,act,base,roles,loginAs,tick}=await setup(t,representation);
     const input={requestId:"journey-intake",goal:"Repair the fixture checkout",settles:"Which reviewed repair to run",
       revision,evidence:{diff:"-old\n+new",testOutput:"The first fixture assertion fails"}};
     const created=await ok("owner",base+"/decision-delegations",input);
@@ -85,6 +91,7 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     assert.equal(replay.askId,id);
     const gatePath=base+"/decision-gates/"+id;
     const advance={action:"advance",expectedRevision:revision};
+    await tick();
     const assignments=await ok("primary",gatePath+"/assignments",advance);
     assert.equal(assignments.assignments.length,3);
     for (const task of assignments.assignments) {
@@ -102,7 +109,7 @@ for (const representation of [undefined,"normalized-current-v1"]) {
       }
       await answer(name,task.askId,JSON.stringify({forAsk:id,revision,claim:name+" finding",evidence:name+" observed evidence"}),"submit-"+name);
     }
-    await ok("primary",gatePath+"/assignments",advance);
+    await tick();
     loginAs("returnedOwner");
     assert.deepEqual(await ok("returnedOwner",base+"/decision-delegations",input),{askId:id,duplicate:true});
     const needs=await ok("returnedOwner",base+"/decision-gates?focus=needs_you");
@@ -116,6 +123,7 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     assert.equal(approved.status,"approved");
     assert.equal((await ok("returnedOwner",gatePath,choice)).status,"approved");
     const selected=await read("primary",id);
+    await tick();
     const dispatch=await act("primary",selected.decisionExecution,{brief:choice.defect});
     assert.equal((await act("primary",selected.decisionExecution,{brief:choice.defect})).assignmentAskId,dispatch.assignmentAskId);
     const fixAsk=await read("fixer",dispatch.assignmentAskId);
@@ -127,6 +135,7 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     const verified=await act("verifier",verifierAsk.decisionExecution,{verdict:"passed",evidence:"Independent fixture check passed"});
     assert.equal(verified.status,"complete");
     const returning=await read("primary",id);
+    await tick();
     const terminal=await act("primary",returning.decisionExecution);
     assert.equal((await act("primary",returning.decisionExecution)).messageId,terminal.messageId);
     const result=await read("returnedOwner",id);

@@ -2,6 +2,7 @@
 // quoted transcripts and model output never supply a URL or a credential.
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { isRequestEligible } from "../../client/request-runner.mjs";
 import { validId } from "../../src/events.js";
 
 const commit = value => typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
@@ -110,6 +111,13 @@ export async function admitDecisionRole({client,config,selected}) {
   let pointer = executionPointer(selected,config);
   if (!pointer) return null;
   if (pointer.body.action === "claim_fix") {
+    if (!selected.current?.answerBasis) return null;
+    const work = await client.agentWork();
+    const queued = work.requests.find(item => item.id === assigned);
+    if (!queued || queued.revision !== selected.request.revision || !isRequestEligible(queued,{
+      owned:Object.hasOwn(work.runs,assigned), blocked:Object.hasOwn(work.blockedBy ?? {},assigned),
+      runState:work.runs[assigned]?.state, hasPendingDelivery:false,
+    })) return null;
     const observedRevision = gitRevision(config.project,config.base);
     const response = await client.actOnDecision(pointer.askId,{...pointer.body,observedRevision});
     if (response.status !== "active") return null;
@@ -155,13 +163,20 @@ export function decisionPoller({client,config,signal,onError = () => {}}) {
   if (config.followDecisionActions !== true || !Array.isArray(config.allowedRequesterIds) || !config.allowedRequesterIds.length)
     throw new Error("Configure the decision Host requester and work scope first");
   const busy = new Map(), closed = new Set();
+  let cursor;
   async function tick() {
     signal?.throwIfAborted();
     const work=await client.listDecisionWork();
-    for (const item of work.items) {
+    const items=work.items;
+    const visible = new Set(items.map(item=>item.askId));
+    for (const id of closed) if (!visible.has(id)) closed.delete(id);
+    const start=items.findIndex(item=>item.askId === cursor)+1;
+    for (let offset=0;offset<items.length && busy.size<4;offset++) {
+      const item=items[(start+offset)%items.length];
+      cursor=item.askId;
       const id=item.askId;
       if (!validId(id) || item.viewerId !== config.memberId || item.roomId !== config.roomId ||
-          busy.has(id) || closed.has(id) || busy.size >= 4 || !["pending","approved","active","complete"].includes(item.status)) continue;
+          busy.has(id) || closed.has(id) || !["pending","approved","active","complete"].includes(item.status)) continue;
       const task=(async()=>{
         const selected=await client.readDecisionAsk(id);
         if (selected.request.recipientId !== config.memberId || selected.request.workItemId !== config.workItemId ||

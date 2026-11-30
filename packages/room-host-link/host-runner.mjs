@@ -494,6 +494,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
       if (run.ambiguous) return await fail(needsAttention);
       const progress = select();
       if (run.started && !progress.working) {
+        if (role || review) await client.reportProgress(basis,"accepted","The assigned Host accepted this registered role.");
         await client.reportRun(basis, "working");
         await client.reportProgress(
           basis,
@@ -631,7 +632,13 @@ if (
     const {decisionPoller}=await import("./decision-continuation.mjs");
     const poll=decisionPoller({client,config,onError:(id,e)=>console.error("Decision Host",id,e.code ?? e.name)});
     for (;;) {
-      await poll.tick();
+      try {
+        await poll.tick();
+      } catch (error) {
+        if (![0,429,502,503,504].includes(error.status)) throw error;
+        console.error("Decision Work unavailable",error.status);
+        if (error.status === 429) await delay(60000);
+      }
       await delay(2000);
     }
   } else if (basisFile === "--follow-decision") {
