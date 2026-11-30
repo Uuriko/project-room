@@ -2,7 +2,11 @@
 
 <a id="current-scope-and-cuts"></a>
 
-## Current scope and cuts
+## Current build direction
+
+On November 29, John authorized the Hub, per-machine Host, and desktop, web and mobile workspace. The Ask carries the conversation, sessions, original evidence, exact-revision decisions and takeover state. Inbox, Work with triage and Loops, Ask view, and Agents & Machines are in scope. Track additional donor capabilities and integration evidence in the [parity scoreboard](parity/scoreboard.md). The first integration gate is a disposable Commons-copy trial. Production cutover requires John's explicit go and a tested migration preserving existing identities and data.
+
+## November 13 scope and cuts (historical)
 
 Reconciled November 13, 2026 after John asked why agents were restarting work
 already cut. This section owns current scope and supersedes conflicting scope,
