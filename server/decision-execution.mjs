@@ -48,23 +48,25 @@ export function decisionExecutionNext(view, selected) {
 
 // Check the source grant without authenticating as its requester or reading its
 // text into any generated role packet. A correction or withdrawal stops old work.
-function visibleOpening(store, roomId, id) {
+export function visibleOpening(store, roomId, id) {
   const opening=isCurrentRoom(store.db,roomId) ? readCurrentMessage(store.db,roomId,id)?.value
     : messageRepository(store,roomId).get(id);
   return opening && !opening.deletedAt ? opening : null;
 }
-function sourceCurrent(store, gate, contextId, returned = null) {
+export function sourceCurrent(store, gate, contextId, returned = null, viewerId = null) {
   const {roomId,askId,recipientId,requesterId} = gate;
   const current = isCurrentRoom(store.db,roomId);
   const legacy = current ? null : store.room(roomId).state;
   const record = (domain,id) => current ? readCurrentRecord(store.db,roomId,domain,id) : legacy[domain]?.[id];
   const request = record("replyRequests",askId);
   if (!request || request.requesterId !== requesterId || request.recipientId !== recipientId ||
-      !(request.status === "open" || returned && request.responseMessageId === returned) ||
-      (request.status === "open" && request.contextEventId !== contextId)) return false;
+      !(request.status === "open" || returned && request.responseMessageId === returned && visibleOpening(store,roomId,returned)) ||
+      request.contextEventId !== (contextId ?? request.openingEventId)) return false;
   const opening = visibleOpening(store,roomId,askId);
-  return !!opening && !opening.deletedAt && [requesterId,recipientId].every(id => record("members",id)?.active &&
-    messageInHistory(opening,store.historyFloor(roomId,id))) && !store.dmConsents.deniedDirection(roomId,recipientId,requesterId);
+  const readers=viewerId ? [viewerId] : [requesterId,recipientId];
+  return !!opening && !opening.deletedAt && readers.every(id => record("members",id)?.active &&
+    messageInHistory(opening,store.historyFloor(roomId,id))) && !store.dmConsents.deniedDirection(roomId,recipientId,requesterId) &&
+    !store.dmConsents.deniedDirection(roomId,requesterId,recipientId);
 }
 
 function tableExists(db,name) {
