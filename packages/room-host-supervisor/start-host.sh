@@ -3,5 +3,6 @@
 set -eu
 : "${ROOM_HUB_ORIGIN:?set the Room Hub origin}"
 [ "$#" -gt 0 ] || { echo 'Supply the Host executable and its arguments' >&2; exit 2; }
-node "$(dirname "$0")/await-hub.mjs" "$ROOM_HUB_ORIGIN"
-exec "$@"
+binary=$(command -v "$1")
+shift
+exec node "$(dirname "$0")/await-hub.mjs" "$ROOM_HUB_ORIGIN" "$binary" "$@"

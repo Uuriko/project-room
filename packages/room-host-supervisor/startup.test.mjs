@@ -34,3 +34,20 @@ test('shutdown interrupts backoff and never announces readiness', async () => {
   }), { name: 'AbortError' });
   assert.deepEqual(events.map(entry => entry.event), ['hub_unreachable']);
 });
+
+test('terminating the launcher during retry releases its pipes and leaves no probe child', async () => {
+  const { spawn } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const launcher = fileURLToPath(new URL('./start-host.sh', import.meta.url));
+  const child = spawn(launcher, [process.execPath,'--version'], {
+    env: {...process.env, ROOM_HUB_ORIGIN:'http://127.0.0.1:1'},
+    stdio:['ignore','ignore','pipe'],
+  });
+  const closed = once(child, 'close', {signal:AbortSignal.timeout(5000)});
+  try {
+    const [chunk] = await once(child.stderr, 'data',{signal:AbortSignal.timeout(2000)});
+    assert.match(String(chunk), /hub_unreachable/);
+    child.kill('SIGTERM');
+    assert.deepEqual(await closed,[null,'SIGTERM']);
+  } finally { child.kill('SIGKILL'); }
+});
