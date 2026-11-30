@@ -5,7 +5,7 @@ const {RoomStore} = await import('../server/store.mjs');
 import {initialRoom} from '../server/bootstrap.mjs';
 import {event} from '../src/events.js';
 import {linkWithProof} from './helpers/link-with-proof.mjs';
-import {openGate,recordReview} from '../packages/decision-gate/gate.mjs';
+import {openGate,recordReview,claimFix,verifyFix} from '../packages/decision-gate/gate.mjs';
 
 const {createRoomServer} = await import('../server/http.mjs');
 for (const representation of [undefined, 'normalized-current-v1']) {
@@ -69,10 +69,26 @@ for (const representation of [undefined, 'normalized-current-v1']) {
     assert.equal(reply.structuredContent?.decision?.actorId,recipient.identityId,JSON.stringify(reply));
     assert.equal(reply.structuredContent.decision.authority,"assigned_agent");
     assert.ok((await mcp(recipient.secret,"room_record_decision",{askId,...input,action:"reconcile"})).isError);
+    const allWork = await rest('?focus=work',recipient.secret);
+    assert.equal(allWork.status,200);
+    assert.deepEqual(allWork.body.items.map(item => item.askId),[askId,delegatedAsk]);
+    assert.deepEqual((await mcp(recipient.secret,"room_list_needs_you",{focus:"work"})).structuredContent,allWork.body);
+    assert.deepEqual((await rest('?focus=work',outsider.secret)).body.items,[]);
+    const dispatched=claimFix(store.db,{roomId,askId:delegatedAsk,actorId:"fix",decisionId:input.requestId,expectedRevision:revision,observedRevision:revision});
+    assert.equal(dispatched.started,true);
+    const verification={actorId:"verify",revision:"b".repeat(40),evidence:{testOutput:"Verified the fixed build."}};
+    verifyFix(store.db,{roomId,askId:delegatedAsk,...verification});
+    const original=await mcp(recipient.secret,"room_read_request",{requestMessageId:delegatedAsk});
+    assert.deepEqual(original.structuredContent.decisionVerification,verification);
+    assert.equal(original.structuredContent.request.id,delegatedAsk);
+    assert.equal(original.structuredContent.request.status,"open");
+    assert.equal((await rest('?focus=work',recipient.secret)).body.items.find(i=>i.askId===delegatedAsk).status,"complete");
     const rev = store.authenticate(recipient.secret,roomId).member.revision ?? 0;
     for(const [i,active] of [false,true].entries()) store.command(owner,roomId,{id:'access-'+i,type:'member.access_changed',data:{memberId:recipient.identityId,expectedMemberRevision:rev+i,active,permissions:[]}});
     const rejoined=store.issueAccessKey(roomId,recipient.identityId);
     assert.deepEqual((await rest('?focus=needs_you',rejoined)).body.items,[]);
+    assert.deepEqual((await rest('?focus=work',rejoined)).body.items,[]);
+    assert.throws(()=>store.replyRequests.selected(rejoined,roomId,delegatedAsk),{status:404});
     assert.equal((await rest('/chosen',rejoined)).status,404);
     for(let i=0;i<2;i++) {
       const response = await fetch(origin+path+'/chosen',{method:'POST',headers,body:JSON.stringify(input)});

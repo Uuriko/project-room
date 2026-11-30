@@ -227,7 +227,7 @@ function validRoomArgs(name, args) {
   const selected = ROOM_TOOLS.find(entry => entry.name === name);
   if (!selected || !allowed(args, Object.keys(selected.inputSchema.properties), selected.inputSchema.required)) return false;
   if (args.roomId !== undefined && !validId(args.roomId)) return false;
-  if (name === "room_list_needs_you") return true;
+  if (name === "room_list_needs_you") return args.focus === undefined || ["work","needs_you"].includes(args.focus);
   if (name === "room_read_decision_gate") return validId(args.askId);
   if (name === "room_record_decision") return validId(args.askId) && validId(args.requestId)
     && ["both_hold","accept_first","accept_second"].includes(args.choice)
@@ -949,7 +949,7 @@ function dispatchRoomToolCall(store, secret, identity, name, args, agentRooms, s
     return { ...compact, resultDraft };
   }
   if (["room_list_needs_you", "room_read_decision_gate", "room_record_decision"].includes(name))
-    return accessDecisionGate(store, secret, roomId, { askId: args.askId, record: name === "room_record_decision" ? args : undefined });
+    return accessDecisionGate(store, secret, roomId, { askId: args.askId, focus:args.focus, record: name === "room_record_decision" ? args : undefined });
   if (name === "room_list_work") return listRoomWork(store, secret, args);
   if (name === "add_land_item" || name === "list_land_queue" || name === "remove_land_item" || name === "report_tip") {
     return callLandTool(store, secret, name, args);

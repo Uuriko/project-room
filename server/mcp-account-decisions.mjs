@@ -28,7 +28,7 @@ export function accountDecisionRpc(message, {store, token, sessionBinding, prote
   try {
     const record = tool.name === "room_record_decision" ? args : undefined;
     if (record) protectMutation();
-    const value = accessDecisionGate(store,token,args.roomId,{askId:args.askId,record,sessionBinding,humanSession:true});
+    const value = accessDecisionGate(store,token,args.roomId,{askId:args.askId,focus:args.focus,record,sessionBinding,humanSession:true});
     return {jsonrpc:"2.0", id, result:{content:[{type:"text",text:JSON.stringify(value)}],structuredContent:value}};
   } catch (err) {
     if (!Number.isInteger(err.status) || err.status < 400 || err.status >= 500 || typeof err.code !== "string") throw err;

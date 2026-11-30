@@ -115,9 +115,10 @@ function view(s, ctx) {
 export function readDecision(db, ctx) { schema(db); return view(get(db, ctx),ctx); }
 export function listDecisions(db, ctx) {
   schema(db);
-  const rows = db.prepare(`SELECT state FROM ask_decision_gates WHERE room_id=?
-    AND json_extract(state,'$.status') IN ('awaitingInput','stale')
-    AND coalesce(json_extract(state,'$.authority'),'requester') <> 'assigned_agent'
+  const needsYou = ctx.focus !== "work";
+  const predicate = needsYou ? `AND json_extract(state,'$.status') IN ('awaitingInput','stale')
+      AND coalesce(json_extract(state,'$.authority'),'requester') <> 'assigned_agent'` : "";
+  const rows = db.prepare(`SELECT state FROM ask_decision_gates WHERE room_id=? ${predicate}
     AND ? IN (json_extract(state,'$.decisionOwnerId'),json_extract(state,'$.requesterId'),json_extract(state,'$.recipientId'))
     ORDER BY ask_id`).all(label(ctx.roomId), label(ctx.actorMemberId));
   return {items:rows.map(row => view(JSON.parse(row.state),ctx))};

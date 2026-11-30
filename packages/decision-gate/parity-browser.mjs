@@ -124,6 +124,17 @@ try {
         const explicitAgent=await rpc("room_read_decision_gate",{roomId,askId},{Authorization:"Bearer "+identity.secret});
         assert.equal(explicitAgent.body.result.structuredContent.viewerId,"primary");
         assert.equal(explicitAgent.body.result.structuredContent.canDecide,false);
+        if (process.env.ROOM_MCP_REFERENCE_CLIENT) {
+          const { Client, StreamableHTTPClientTransport } = await import(process.env.ROOM_MCP_REFERENCE_CLIENT);
+          const sdk = new Client({name:"decision-parity",version:"1"},{versionNegotiation:{mode:{pin:"2026-07-28"}}});
+          const cookie=(await page.context().cookies(origin)).map(c=>c.name+"="+c.value).join("; ");
+          try {
+            await sdk.connect(new StreamableHTTPClientTransport(new URL(origin+"/mcp"),{requestInit:{headers:{...headers,Origin:origin,cookie}}}));
+            assert.equal((await sdk.listTools()).tools.length,3);
+            const item=await sdk.callTool({name:"room_read_decision_gate",arguments:{roomId,askId}});
+            assert.deepEqual(item.structuredContent,mcp.body.result.structuredContent);
+          } finally { await sdk.close(); }
+        }
         const catalog=await client.post(origin+"/mcp",{headers:{...headers,Origin:origin},data:{jsonrpc:"2.0",id:2,method:"tools/list"}});
         const names=(await catalog.json()).result.tools.map(t=>t.name).sort();
         assert.deepEqual(names,["room_list_needs_you","room_read_decision_gate","room_record_decision"]);

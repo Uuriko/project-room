@@ -137,11 +137,11 @@ async function decisionRoute(ctx) {
   const {askId} = ctx.params;
   const params = url.searchParams;
   if ([...params.keys()].some(key => !["auth", ...(askId ? [] : ["focus"])].includes(key) || params.getAll(key).length !== 1)
-    || (!askId && params.get("focus") !== "needs_you")) reject(422, "invalid_selection", "Select Needs you or an exact Ask");
+    || (!askId && !["needs_you","work"].includes(params.get("focus")))) reject(422, "invalid_selection", "Select Work, Needs you or an exact Ask");
   if (req.method !== "GET" && !(req.method === "POST" && askId)) reject(405, "method_not_allowed", "Unsupported decision action");
   if (req.method === "POST") { ctx.protectWrite(req,auth,selected.bearer); ctx.rate("write:" + auth.credentialHash, 120); }
   const record = req.method === "POST" ? await body(req, { fields: ["action","choice","expectedRevision","rationale","defect","requestId"] }) : undefined;
-  return json(res, 200, accessDecisionGate(store, selected.token, roomId, { askId, record,
+  return json(res, 200, accessDecisionGate(store, selected.token, roomId, { askId, record, focus:params.get("focus") ?? undefined,
     sessionBinding: fence, humanSession: selected.mode === "account" && !selected.bearer }));
 }
 

@@ -148,7 +148,7 @@ export const hostedRoomTools = [
     workItemId: { ...idField, description: "Optional existing work item in this room to attach the message to." }
   }, ["roomId", "body"]), false),
   ...(globalThis.process?.env?.ROOM_DECISION_GATE === "1" ? [
-    tool("room_list_needs_you", "Read visible Ask decisions awaiting human input.", schema({ roomId: roomIdField }, ["roomId"])),
+    tool("room_list_needs_you", "Read visible Ask decisions awaiting human input. Select focus work for all decision states.", schema({ roomId: roomIdField, focus:{enum:["needs_you","work"]} }, ["roomId"])),
     tool("room_read_decision_gate", "Read a selected Ask decision and its revision-bound evidence.", schema({ roomId: roomIdField, askId: idField }, ["roomId","askId"])),
     tool("room_record_decision", "Record a revision-bound resolution. An assigned agent uses action reconcile for delegated engineering work. Only the named human can approve a reserved decision.", schema({ roomId: roomIdField, askId: idField,
       action:{enum:["reconcile"]}, choice: {enum:["both_hold","accept_first","accept_second"]}, expectedRevision: idField, requestId: idField,
