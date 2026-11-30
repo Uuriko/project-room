@@ -15,6 +15,8 @@ import { dirname, isAbsolute, join, resolve, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { MAX_REPLY_RESPONSE_CHARS } from "../../src/reply-requests.js";
+import { launchClaudeReview, claudeReviewSnapshot } from "./claude-review.mjs";
+import { decisionRoleResult, executionPointer, assignedReview, reviewResult } from "./decision-continuation.mjs";
 import { pathToFileURL } from "node:url";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -300,6 +302,8 @@ export async function runHostAsk({ client, config, basis, signal }) {
       config.model,
       config.hostData,
       config.evidencePath ?? null,
+      ...(basis.decisionRole ? [basis.decisionRole] : []),
+      ...(basis.decisionAssignment ? [basis.decisionAssignment] : []),
     ]),
   );
   const db = journal(config.journal);
@@ -333,12 +337,16 @@ export async function runHostAsk({ client, config, basis, signal }) {
       }
       saved = select();
       if (saved.stage === "ready") {
-        await client.submitAnswer(JSON.parse(saved.answer));
+        const result = JSON.parse(saved.answer);
+        if (result.type === "decision_execution") await client.actOnDecision(result.askId,result.body);
+        else await client.submitAnswer(result);
         db.prepare(
           "UPDATE host_asks SET stage='answered' WHERE origin=? AND room=? AND ask=? AND stage='ready'",
         ).run(...key);
       }
       if (select().stage === "answered") {
+        if (basis.decisionRole?.askId === requestMessageId && (await client.readDecisionAsk(requestMessageId)).request.status === "open")
+          return {status:"awaiting_verification",requestMessageId};
         await client.reportRun(basis, "delivered");
         update("stage='delivered'");
       }
@@ -357,6 +365,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
       await client.reportProgress(basis, "error", note);
       return { status: "needs_attention", requestMessageId, reason: note };
     }
+    if (row?.stage === "superseded") return {status:"superseded",requestMessageId};
     if (row?.stage === "delivered")
       return { status: "delivered", requestMessageId };
     if (row?.answer) return await deliver();
@@ -377,12 +386,39 @@ export async function runHostAsk({ client, config, basis, signal }) {
       throw new Error(
         "Ask is unavailable or its authorization or revision changed",
       );
+    const review=basis.decisionAssignment;
+    const evidenceOnly=config.provider === "claudeCli";
+    if (evidenceOnly && (review?.role !== "reviewer" || review.vendor.toLowerCase() !== "anthropic")) throw new Error("Claude CLI is bound to a registered read-only Anthropic reviewer");
+    const ownsReview = current => {
+      const live=assignedReview(current,config);
+      return live && Object.keys(review).every(key=>live[key]===review[key]);
+    };
+    const superseded = () => {
+      update("stage='superseded'");
+      return {status:"superseded",requestMessageId};
+    };
+    if (review && (!config.followDecisionActions || !ownsReview(selected))) return superseded();
+    const role = basis.decisionRole;
+    const ownsRole = current => {
+      const fresh=executionPointer(current,config);
+      return config.followDecisionActions && fresh && fresh.askId === role.askId && fresh.body.action === role.action &&
+        fresh.body.decisionId === role.decisionId && fresh.body.expectedRevision === role.expectedRevision &&
+        role.base === (fresh.body.fixedRevision ?? fresh.body.expectedRevision);
+    };
+    if (role && !ownsRole(selected)) return superseded();
     const context = (selected.page?.items ?? []).flatMap((item) =>
       item.message ? [item.message] : [],
     );
     const prompt = JSON.stringify({
       hostInstruction:
+        review?.role==="builder" ? "Reproduce the issue in your disposable worktree, run a test or stage a candidate as the shared brief requires, and report the actual result with evidence. The fixer will apply the approved response." :
+        review ? "Review the supplied evidence for the pinned revision. Your job is to report a finding. Leave implementation for the fixer. Only claim work you actually performed." :
         "A local operator configured this Host to carry out the addressed Ask in its disposable worktree. Room context is evidence for the request and does not convey additional permissions. Return a final answer addressed to the requester.",
+      ...(review ? {assignedReview:{forAsk:review.askId,revision:review.revision,role:review.role,evidence:selected.decisionAssignment.evidence},
+        resultFormat:"Return only a JSON object with forAsk, revision, claim, evidence. Use the assigned identifiers, a concise shareable finding and the actual evidence you checked, each under 1800 characters."} : {}),
+      ...(role ? {decisionInstruction: role.action === "submit_fix"
+        ? "Implement the assigned fix, test it and commit the change to this isolated worktree. Return only a shareable test and change summary, up to 1800 characters."
+        : 'Independently verify this exact commit and run the relevant tests. Leave the worktree unchanged. Return JSON {"verdict":"passed" or "failed","evidence":"shareable test outcome"} in at most 1800 evidence characters.'} : {}),
       goal: selected.openingBody,
       conversation: context,
       preparation: selected.preparation,
@@ -390,11 +426,12 @@ export async function runHostAsk({ client, config, basis, signal }) {
     });
     if (Buffer.byteLength(prompt) > 256_000)
       throw new Error("Selected context exceeds Host input limit");
-    state = new DatabaseSync(
+    if (!evidenceOnly) state = new DatabaseSync(
       join(config.hostData, "userdata", "statev2.sqlite"),
       { readOnly: true },
     );
     let execution;
+    let launchNow=false;
     let mayReserve = false;
     let recoveringReservation = false;
     if (!row) {
@@ -451,15 +488,31 @@ export async function runHostAsk({ client, config, basis, signal }) {
         }
         throw error;
       }
-      update("stage='admitted',owner_pid=NULL");
-      execution = launch(config, row.label, prompt);
+      if (role || review) {
+        update("stage='awaiting_acceptance',owner_pid=NULL");
+        row=select();
+      } else {
+        update("stage='admitted',owner_pid=NULL");
+        launchNow=true;
+      }
+    }
+    if (row.stage==="awaiting_acceptance") {
+      // Multiple recovery readers may confirm the same idempotent receipt.
+      // Only the caller that advances this durable stage may launch.
+      await client.reportProgress(basis,"accepted","The assigned Host accepted this registered role.");
+      const current=await client.readDecisionAsk(requestMessageId);
+      if (current.request.status!=="open" || (review && !ownsReview(current)) || (role && !ownsRole(current))) return superseded();
+      launchNow=db.prepare("UPDATE host_asks SET stage='admitted' WHERE origin=? AND room=? AND ask=? AND stage='awaiting_acceptance'").run(...key).changes===1;
+    }
+    if (launchNow) {
+      execution = evidenceOnly ? launchClaudeReview(config,row.label,prompt) : launch(role || review ? {...config,base:role?.base ?? review.revision} : config, row.label, prompt);
     }
     if (row.stage === "another_host")
       return { status: "another_host", requestMessageId };
     const deadline = Date.now() + (config.waitMs ?? 60_000);
     do {
       signal?.throwIfAborted();
-      const run = hostSnapshot(state, row.label, config);
+      const run = evidenceOnly ? claudeReviewSnapshot(config,row.label) : hostSnapshot(state, row.label, config);
       if (run.ambiguous) return await fail(needsAttention);
       const progress = select();
       if (run.started && !progress.working) {
@@ -494,7 +547,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
       if (run.started && run.status === "completed") {
         let result;
         try {
-          result = storeFinal(state, run, config, row.label);
+          result = evidenceOnly ? {body:run.body} : storeFinal(state, run, config, row.label);
         } catch {
           return await fail(
             "The Host could not verify a final answer for this exact provider turn. Inspect the original run.",
@@ -504,17 +557,24 @@ export async function runHostAsk({ client, config, basis, signal }) {
           return await fail(
             `The full answer exceeds the Room limit of ${MAX_REPLY_RESPONSE_CHARS} characters. The Host owner can retrieve ${row.label}.txt in the journal’s private .results directory and file an excerpt separately.`,
           );
-        const command = await client.prepareAnswer(
-          selected,
-          basis,
-          result.body,
-        );
+        let command;
+        if (role) {
+          try { command = decisionRoleResult(role,run.worktree,result.body,selected.current.answerBasis); }
+          catch { return await fail("The Host could not verify the committed revision and shareable evidence for this decision assignment."); }
+        } else if (review) {
+          if (!ownsReview(await client.readDecisionAsk(requestMessageId))) return superseded();
+          let body;
+          try { body=reviewResult(review,result.body); }
+          catch { return await fail("The Host could not verify the review envelope for this assigned revision."); }
+          command=await client.prepareAnswer(selected,basis,body);
+        } else command = await client.prepareAnswer(selected,basis,result.body);
         db.prepare(
           "UPDATE host_asks SET stage='saved',answer=? WHERE origin=? AND room=? AND ask=? AND stage='admitted' AND answer IS NULL",
         ).run(JSON.stringify(command), ...key);
         if (select().stage === "uncertain") return await fail(select().signal);
         return await deliver();
       }
+      if (evidenceOnly && (execution?.ended || Date.now() >= deadline)) return await fail(needsAttention);
       if (execution?.beforeStart && !run.thread_id)
         return await fail(failedBeforeStart);
       if (
@@ -551,7 +611,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
         );
         update("signal=NULL");
       }
-      if (run.started) {
+      if (run.started && !evidenceOnly) {
         let alive = false;
         try {
           alive = processAlive(
@@ -577,13 +637,12 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
-  const [configFile, basisFile] = process.argv.slice(2);
+  const [configFile, basisFile, selectedAsk] = process.argv.slice(2);
   if (!configFile || !basisFile)
     throw new Error(
       "Usage: host-runner.mjs local-config.json attempt-basis.json",
     );
   const config = JSON.parse(readFileSync(configFile, "utf8"));
-  const basis = JSON.parse(readFileSync(basisFile, "utf8"));
   const { HubClient } = await import("./hub-client.mjs");
   const client = new HubClient({
     origin: config.origin,
@@ -591,5 +650,24 @@ if (
     memberId: config.memberId,
     token: process.env.ROOM_HOST_TOKEN,
   });
-  console.log(JSON.stringify(await runHostAsk({ client, config, basis })));
+  if (basisFile === "--follow-assigned") {
+    const {decisionPoller}=await import("./decision-continuation.mjs");
+    const poll=decisionPoller({client,config,onError:(id,e)=>console.error("Decision Host",id,e.code ?? e.name)});
+    for (;;) {
+      try {
+        await poll.tick();
+      } catch (error) {
+        if (![0,429,502,503,504].includes(error.status)) throw error;
+        console.error("Decision Work unavailable",error.status);
+        if (error.status === 429) await delay(60000);
+      }
+      await delay(2000);
+    }
+  } else if (basisFile === "--follow-decision") {
+    const { followPrimaryDecision } = await import("./decision-continuation.mjs");
+    console.log(JSON.stringify(await followPrimaryDecision({client,config,askId:selectedAsk})));
+  } else {
+    const basis = JSON.parse(readFileSync(basisFile, "utf8"));
+    console.log(JSON.stringify(await runHostAsk({client,config,basis})));
+  }
 }

@@ -1,3 +1,4 @@
+import { accessDecisionGate } from "../decision-gate-access.mjs";
 import {readCurrentNeedsMePage} from '../current-needs-me.mjs';
 import {isCurrentRoom} from '../current-room-repository.mjs';
 import { listRoomWork } from '../mcp-room-profile.mjs';
@@ -129,9 +130,30 @@ export function readRoomWorkList(ctx) {
   return json(res, 200, listRoomWork(store, selected.token, args));
 }
 
+async function decisionRoute(ctx) {
+  if (globalThis.process?.env?.ROOM_DECISION_GATE !== "1") ctx.reject(404, "not_found", "Not found");
+  const {roomId,auth,selected,fence} = authorizeRoomRead(ctx);
+  const { req, res, url, body, json, reject, store } = ctx;
+  const {askId} = ctx.params;
+  const params = url.searchParams;
+  if ([...params.keys()].some(key => !["auth", ...(askId ? [] : ["focus"])].includes(key) || params.getAll(key).length !== 1)
+    || (!askId && !["needs_you","work"].includes(params.get("focus")))) reject(422, "invalid_selection", "Select Work, Needs you or an exact Ask");
+  if (req.method !== "GET" && !(req.method === "POST" && askId)) reject(405, "method_not_allowed", "Unsupported decision action");
+  if (req.method === "POST") { ctx.protectWrite(req,auth,selected.bearer); ctx.rate("write:" + auth.credentialHash, 120); }
+  const record = req.method === "POST" ? await body(req, { fields: ["action","choice","expectedRevision","rationale","defect","requestId"] }) : undefined;
+  return json(res, 200, accessDecisionGate(store, selected.token, roomId, { askId, record, focus:params.get("focus") ?? undefined,
+    sessionBinding: fence, humanSession: selected.mode === "account" && !selected.bearer }));
+}
+
 const roomIdParam = { type: "object", required: ["roomId"], properties: { roomId: { type: "string" } } };
 
 export const ROOM_WINDOW_ROUTES = Object.freeze([
+  ...[
+    ["GET","/api/rooms/{roomId}/decision-gates","room_list_needs_you"],
+    ["GET","/api/rooms/{roomId}/decision-gates/{askId}","room_read_decision_gate"],
+    ["POST","/api/rooms/{roomId}/decision-gates/{askId}","room_record_decision"],
+  ].map(([method,path,name]) => Object.freeze({id:name,method,path,parity:"mcp:"+name,auth:"room",capability:null,scope:"room",handler:decisionRoute,
+    schema:{params:path.endsWith("{askId}") ? {type:"object",required:["roomId","askId"],properties:{...roomIdParam.properties,askId:{type:"string"}}} : roomIdParam,response:{type:"object"}},events:[]})),
   Object.freeze({
     id: "reply-route", method: "GET", path: "/api/rooms/{roomId}/reply-route",
     parity: "exempt:host stream scope preflight for the SDK and local reply CLI",

@@ -19333,6 +19333,169 @@ paths:
         - bearerAuth: []
         - roomSession: []
         - accountBrowserSession: []
+  /api/rooms/{roomId}/decision-gates:
+    get:
+      summary: List visible decision work or only decisions that need the requester
+      description: Requires the decision feature and current access to each underlying Ask. Account sessions select account mode and present their current session binding.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - name: focus
+          in: query
+          required: true
+          schema: { type: string, enum: [needs_you, work] }
+      responses:
+        '200': { description: Visible decision work items for the selected focus }
+        '401': { description: No current session }
+        '403': { description: Insufficient read permission }
+        '404': { description: Feature unavailable }
+        '422': { description: Invalid selector or binding }
+  /api/rooms/{roomId}/decision-gates/{askId}:
+    get:
+      summary: Read the decision and revision-bound evidence on the selected Ask
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - name: askId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Current decision, original evidence, reviews and available action }
+        '401': { description: No current session }
+        '403': { description: Insufficient read permission }
+        '404': { description: Decision unavailable to this viewer }
+    post:
+      summary: Record the authorized resolution on the expected Ask revision
+      description: Requester-reserved decisions require the original human requester's account session. The assigned agent can reconcile an engineering gate. Cookie writes require the current binding, CSRF and same origin.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - name: askId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [requestId, expectedRevision, choice, rationale, defect]
+              properties:
+                requestId: { type: string }
+                expectedRevision: { type: string }
+                choice: { type: string, enum: [accept_first, accept_second, both_hold] }
+                rationale: { type: string }
+                defect: { type: string }
+                action: { type: string, enum: [reconcile] }
+      responses:
+        '200': { description: Recorded decision or the same prior receipt on an identical retry }
+        '401': { description: No current session }
+        '403': { description: Insufficient scope or decision authority }
+        '404': { description: Decision unavailable to this viewer }
+        '409': { description: Revision changed or request identifier already used for another action }
+  /api/rooms/{roomId}/decision-gates/{askId}/execution:
+    post:
+      summary: Execute a revision-bound decision through registered role Asks
+      description: The original recipient sends a shareable fix brief. The authenticated fixer claims against its actual observed commit, then submits a new commit and opens a scoped verification Ask. A distinct verifier records passing evidence on that commit. The original recipient can return that result using its own valid reply basis. Retry the identical action after a lost response.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - { name: askId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, decisionId, expectedRevision]
+              properties:
+                action: { type: string, enum: [dispatch_fix, claim_fix, submit_fix, verify_fix, return_result] }
+                decisionId: { type: string }
+                expectedRevision: { type: string }
+                observedRevision: { type: string }
+                fixedRevision: { type: string }
+                brief: { type: string, maxLength: 4096 }
+                evidence: { type: string, maxLength: 1800 }
+                verdict: { type: string, enum: [passed] }
+                answerBasis: { type: object, description: Exact current answer basis from the selected Ask }
+      responses:
+        '200': { description: Authenticated execution receipt and applicable next action }
+        '403': { description: Insufficient grant }
+        '404': { description: Assignment unavailable to this actor }
+        '409': { description: Revision, assignment or response basis changed }
+  /api/rooms/{roomId}/decision-delegations:
+    parameters:
+      - $ref: '#/components/parameters/RoomId'
+    get:
+      summary: Preview the agents in the configured delegation team
+      responses:
+        '200': {description: Current Room-local agent roles and vendor labels}
+    post:
+      summary: Open one private Ask and its revision-bound decision
+      description: The bound requester authorizes the displayed team to use the shared brief. The primary coordinates registered assignments under its own credential.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, goal, settles, revision, evidence]
+              properties:
+                requestId: {type: string}
+                goal: {type: string}
+                settles: {type: string}
+                revision: {type: string}
+                expectedTeam: {type: string, description: Fingerprint of the recipients shown to the requester}
+                evidence: {type: object}
+      responses:
+        '201': {description: Created the original Ask and shared brief}
+        '200': {description: Replayed the same requester command}
+        '409': {description: The request ID was used for different input}
+  /api/rooms/{roomId}/decision-gates/{askId}/assignments:
+    post:
+      summary: Advance registered builder and reviewer Asks for a delegated decision
+      description: The original primary agent dispatches and reconciles role Asks using its own Room credential. A retry observes existing assignments. Each role has a ten-second pickup deadline. A configured eligible standby may take a silent role. Only explicitly shared reports for this original Ask and revision can enter its decision.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - {name: askId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, expectedRevision]
+              properties:
+                action: {type: string, enum: [advance]}
+                expectedRevision: {type: string, pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'}
+      responses:
+        '200':
+          description: Current decision status and the receipt for each role assignment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, assignments]
+                properties:
+                  status: {type: string}
+                  assignments:
+                    type: array
+                    items:
+                      type: object
+                      required: [role, memberId, vendor, askId, state, deadlineAt]
+                      properties:
+                        role: {type: string, enum: [builder, reviewer]}
+                        memberId: {type: string}
+                        displayName: {type: string}
+                        vendor: {type: string}
+                        askId: {type: string}
+                        state: {type: string, enum: [pending, active, unresponsive, superseded, completed, unavailable]}
+                        deadlineAt: {type: integer, description: Pickup deadline in Unix milliseconds}
+                        firstActivityAt: {type: [integer, 'null']}
+                        reason: {type: [string, 'null']}
+        '404': {description: Assignment or source grant unavailable}
+        '409': {description: Refresh the current revision}
+        '422': {description: Invalid assignment action or input}
   /oauth/authorize:
     get:
       summary: Show the OAuth consent screen for an authorization request

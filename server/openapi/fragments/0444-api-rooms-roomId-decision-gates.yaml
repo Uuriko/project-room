@@ -1,0 +1,60 @@
+  /api/rooms/{roomId}/decision-gates:
+    get:
+      summary: List visible decision work or only decisions that need the requester
+      description: Requires the decision feature and current access to each underlying Ask. Account sessions select account mode and present their current session binding.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - name: focus
+          in: query
+          required: true
+          schema: { type: string, enum: [needs_you, work] }
+      responses:
+        '200': { description: Visible decision work items for the selected focus }
+        '401': { description: No current session }
+        '403': { description: Insufficient read permission }
+        '404': { description: Feature unavailable }
+        '422': { description: Invalid selector or binding }
+  /api/rooms/{roomId}/decision-gates/{askId}:
+    get:
+      summary: Read the decision and revision-bound evidence on the selected Ask
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - name: askId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Current decision, original evidence, reviews and available action }
+        '401': { description: No current session }
+        '403': { description: Insufficient read permission }
+        '404': { description: Decision unavailable to this viewer }
+    post:
+      summary: Record the authorized resolution on the expected Ask revision
+      description: Requester-reserved decisions require the original human requester's account session. The assigned agent can reconcile an engineering gate. Cookie writes require the current binding, CSRF and same origin.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - name: askId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [requestId, expectedRevision, choice, rationale, defect]
+              properties:
+                requestId: { type: string }
+                expectedRevision: { type: string }
+                choice: { type: string, enum: [accept_first, accept_second, both_hold] }
+                rationale: { type: string }
+                defect: { type: string }
+                action: { type: string, enum: [reconcile] }
+      responses:
+        '200': { description: Recorded decision or the same prior receipt on an identical retry }
+        '401': { description: No current session }
+        '403': { description: Insufficient scope or decision authority }
+        '404': { description: Decision unavailable to this viewer }
+        '409': { description: Revision changed or request identifier already used for another action }

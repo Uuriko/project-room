@@ -4,9 +4,11 @@ import {
   isRequestEligible,
   openRequestJournal,
 } from "../../client/request-runner.mjs";
-import { RoomAgentClient } from "../../client/room-agent.mjs";
 import { HubClient } from "./hub-client.mjs";
+import { admitDecisionRole, executionPointer, continuePrimaryDecision, assignedReview } from "./decision-continuation.mjs";
 import { runHostAsk } from "./host-runner.mjs";
+
+const ignored = reason => ({status:"not_selected",reason,acknowledge:false});
 
 // Callback for an already configured receiver. A pointer carries no execution
 // authority. The receiver owns its lease and acknowledgement after this returns.
@@ -21,11 +23,6 @@ export async function dispatchScopedWake({ connection, config, wake, signal }) {
     !Object.hasOwn(config, "workItemId")
   )
     throw new Error("Incomplete scoped Host binding");
-  const ignored = (reason) => ({
-    status: "not_selected",
-    reason,
-    acknowledge: false,
-  });
   if (
     !["dm", "mention"].includes(wake?.kind) ||
     wake.roomId !== config.roomId ||
@@ -54,6 +51,31 @@ export async function dispatchScopedWake({ connection, config, wake, signal }) {
     !validId(selected.roomCreatedEventId)
   )
     return ignored("outside_work_scope");
+  let role, review;
+  if (config.followDecisionActions === true) {
+    const pointer = executionPointer(selected,config);
+    if (pointer?.askId === request.id && ["dispatch_fix","return_result"].includes(pointer.body.action)) {
+      const result = await continuePrimaryDecision({client,config,askId:request.id});
+      return {...result,acknowledge:result.status === "answered"};
+    }
+    if (pointer) role = await admitDecisionRole({client,config,selected});
+    review=assignedReview(selected,config);
+    // A decision-only receiver never launches a general agent on a pending,
+    // impersonated, superseded or withdrawn role assignment.
+    if (!role && !review && request.status === "open") {
+      try {
+        const gate = await client.readDecisionGate(request.id);
+        if (gate?.askId === request.id && gate.assignedWorkflow === true && gate.viewerId === config.memberId)
+          return {status:"enrolled",acknowledge:true};
+      } catch (error) { if (error.status !== 404) throw error; }
+      return ignored("decision_not_actionable");
+    }
+  }
+  return dispatchSelectedHost({client,config,selected,role,review,signal});
+}
+
+export async function dispatchSelectedHost({client,config,selected,role,review,signal}) {
+  const request=selected.request;
   const opening = createHash("sha256")
     .update(
       JSON.stringify([
@@ -86,7 +108,7 @@ export async function dispatchScopedWake({ connection, config, wake, signal }) {
       (request.status === "open" && !selected.current?.hostAttempt)
     ) {
       if (!selected.current?.answerBasis) return ignored("ask_unavailable");
-      const work = await new RoomAgentClient(connection).agentWork({ signal });
+      const work = await client.agentWork();
       const queued = work.requests.find((item) => item.id === request.id);
       if (
         !queued ||
@@ -101,12 +123,15 @@ export async function dispatchScopedWake({ connection, config, wake, signal }) {
       )
         return ignored("not_available_for_dispatch");
     }
+    if (!previous && request.status !== "open") return ignored("already_settled");
     if (!previous) {
       const initial = {
         requestMessageId: request.id,
         attemptId: "wake-" + opening,
         expectedRequestRevision: request.revision,
         contextEventId: request.contextEventId,
+        ...(role ? {decisionRole:role} : {}),
+        ...(review ? {decisionAssignment:review} : {}),
       };
       journal
         .prepare(
@@ -119,6 +144,7 @@ export async function dispatchScopedWake({ connection, config, wake, signal }) {
     journal.close();
   }
   signal?.throwIfAborted();
+  if (config.followDecisionActions === true && !basis.decisionRole && !basis.decisionAssignment) return ignored("no_decision_admission");
   const result = await runHostAsk({ client, config, basis, signal });
-  return { ...result, acknowledge: result.status === "delivered" };
+  return { ...result, acknowledge: ["delivered","superseded"].includes(result.status) };
 }

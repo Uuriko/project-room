@@ -81,6 +81,7 @@ import { SKILLS_CATALOG_PATH } from "./agent-discovery.mjs";
 // identity comparison injects the members array on every alias.
 const SKILLS_CATALOG_DOC = discoveryDoc(SKILLS_CATALOG_PATH);
 const MCP_SERVER_CARD_DOC = discoveryDoc(MCP_SERVER_CARD_PATH);
+import { accountDecisionRpc } from "./mcp-account-decisions.mjs";
 import { isRoomMcpPath, writeRoomMcpNode } from "./mcp-http.mjs";
 import { isA2aPath, writeA2aNode } from "./a2a-jsonrpc.mjs";
 import { mcpAttachmentBodyBytes } from "./room-attachment-bytes.mjs";
@@ -310,6 +311,7 @@ const accountView = auth => ({
   authenticatedUntil: auth.authenticatedUntil ?? null
 });
 const sessionView = auth => ({
+  ...(globalThis.process?.env?.ROOM_DECISION_GATE === "1" ? { decisionGateEnabled: true } : {}),
   authMode: auth.credentialScope === "account-session" ? "account" : "room",
   account: auth.account ? { id: auth.account.id, revision: auth.account.revision, authEpoch: auth.account.authEpoch } : null,
   member: auth.member,
@@ -1467,7 +1469,18 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
             // accepted), matching bearer()/carriesBearer() above.
             && /^bearer (?:pri_|rak_|oat_|iat_)/i.test(req.headers.authorization);
           const text = await readText(req, fileBody ? mcpAttachmentBodyBytes : JSON_BODY_BYTES, () => new ServiceError(413, "too_large", "Request is too large"));
-          return writeRoomMcpNode(req, res, url, { bodyText: text, roomMcp: hostedRoomMcp, remoteAddress, oauthMetadataUrl, signal: resolveRequestSignal(), connectFunnel });
+          let accountRpc;
+          if (process.env.ROOM_DECISION_GATE === "1" && req.headers["x-project-room-auth"] === "account" && !req.headers.authorization) {
+            checkOrigin(req, true);
+            const token = cookie(req, accountCookieName), sessionBinding = accountBinding(req);
+            const account = store.authenticateAccountSession(token, null, sessionBinding);
+            if (!account.account) reject(401, "account_session_required", "Sign in to read Room decisions");
+            accountRpc = message => accountDecisionRpc(message, {store, token, sessionBinding, protectMutation() {
+              protectWrite(req, account, false);
+              rate("write:" + account.credentialHash, 120);
+            }});
+          }
+          return writeRoomMcpNode(req, res, url, { bodyText: text, accountRpc, roomMcp: hostedRoomMcp, remoteAddress, oauthMetadataUrl, signal: resolveRequestSignal(), connectFunnel });
         }
         return writeRoomMcpNode(req, res, url);
       }

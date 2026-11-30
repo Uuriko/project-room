@@ -1,3 +1,6 @@
+import { selectedDelegationAssignment } from "./decision-delegation.mjs";
+import { selectedDecisionVerification } from "./decision-gate-access.mjs";
+import { selectedExecutionAction } from "./decision-execution.mjs";
 import {readCurrentReplies,selectedRequestWakeDelivery,selectedHostAttempt} from './current-reply-reader.mjs';
 import {isCurrentRoom} from './current-room-repository.mjs';
 import { messageRepository } from "./message-repository.mjs";
@@ -163,8 +166,12 @@ export class ReplyRequests {
     if (options.view !== undefined && !["compact", "full"].includes(options.view))
       fail("invalid_reply_selection", "Choose a compact or full request read");
     const selected = this.page(token, roomId, { ...options, requestMessageId, direction: null });
-    if (options.view !== "compact") return selected;
-    return compactReplySelection(selected);
+    const view = options.view === "compact" ? compactReplySelection(selected) : selected;
+    const verification = selectedDecisionVerification(this.store, token, roomId, requestMessageId, options.expectedSessionBinding ?? null);
+    const execution = selectedExecutionAction(this.store,token,roomId,selected,options.expectedSessionBinding ?? null);
+    const assignment = selectedDelegationAssignment(this.store,token,roomId,selected,options.expectedSessionBinding ?? null);
+    if (!verification && !execution && !assignment) return view;
+    return { ...view, ...(assignment ? {decisionAssignment:assignment} : {}), ...(verification ? {decisionVerification:verification} : {}), ...(execution ? {decisionExecution:execution} : {}) };
   }
   history(token, roomId, options = {}) {
     return this.page(token, roomId, { ...options, direction: options.direction ?? "incoming", requestMessageId: null });

@@ -1,0 +1,132 @@
+{
+  "source": "Disposable Commons fault rehearsal. Provider servers were warm. Requester actions were scripted.",
+  "askId": "46f34089-cc66-4154-8410-4a8bd8c0b4fe",
+  "revision": "d93499d7c3f10c6ad3bf0d12b1866e043bf278de",
+  "providers": [
+    {
+      "role": "auth",
+      "provider": "claudeAgent",
+      "route": "claudeCli",
+      "mode": "cold",
+      "coldWorkerMs": 24,
+      "firstActivityMs": 24,
+      "providerOutputMs": 13947,
+      "nativeActivityMs": 13947
+    },
+    {
+      "role": "builder",
+      "provider": "codex",
+      "route": "t3",
+      "mode": "cold",
+      "coldWorkerMs": 23,
+      "firstActivityMs": 23,
+      "providerOutputMs": 21000,
+      "nativeActivityMs": 4828
+    },
+    {
+      "role": "launcher",
+      "provider": "codex",
+      "route": "t3",
+      "mode": "warm",
+      "coldWorkerMs": 0,
+      "firstActivityMs": 8,
+      "providerOutputMs": 45521,
+      "nativeActivityMs": 4134
+    }
+  ],
+  "faults": [
+    {
+      "event": "unresponsive_reassigned",
+      "initialHostSignal": "SIGKILL",
+      "firstActivity": null,
+      "elapsedMs": 10007
+    },
+    {
+      "event": "fault_injected_delayed_delivery",
+      "duplicateCount": 1
+    }
+  ],
+  "continuation": {
+    "completed": "0361f1a0764e8cc571620003d0cf6a71fd835eaf",
+    "fixerHostMsAfterDecision": 162,
+    "verifierHostMsAfterAssignment": 0,
+    "decisions": [
+      {
+        "revision": "d93499d7c3f10c6ad3bf0d12b1866e043bf278de",
+        "status": "stale"
+      },
+      {
+        "revision": "a9214ca9e62c9c62e65cb17da2831200bea42b28",
+        "status": "approved"
+      }
+    ],
+    "gate": "complete",
+    "verifiedRevision": "0361f1a0764e8cc571620003d0cf6a71fd835eaf"
+  },
+  "browser": {
+    "fixture": true,
+    "browserDecisions": 2,
+    "manualRelays": 0,
+    "workCleared": true
+  },
+  "parity": {
+    "matrix": [
+      {
+        "role": "owner",
+        "http": 404,
+        "view": 404,
+        "mcp": 404,
+        "mcpTransport": 200,
+        "principal": "human"
+      },
+      {
+        "role": "requester",
+        "http": 200,
+        "view": 200,
+        "mcp": 200,
+        "mcpTransport": 200,
+        "principal": "human"
+      },
+      {
+        "role": "outsider",
+        "http": 404,
+        "view": 404,
+        "mcp": 404,
+        "mcpTransport": 200,
+        "principal": "human"
+      },
+      {
+        "role": "primary",
+        "http": 200,
+        "view": 200,
+        "mcp": 200,
+        "mcpTransport": 200,
+        "principal": "saved agent linked by human"
+      }
+    ],
+    "simulatedHumanAccountDecisions": 2,
+    "agentDecisionRefused": true,
+    "nativeMcpSupportsHumanAccountSession": true,
+    "staleClaimStarted": false,
+    "duplicateDecisionCount": 0,
+    "complete": true,
+    "decisionClearsWorkList": true
+  },
+  "workIntake": {
+    "browserDelegated": true,
+    "lostConfirmation": true,
+    "oneOriginalAsk": true,
+    "changedAudienceRefused": true
+  },
+  "pierre": {
+    "widths": [
+      1000,
+      390
+    ],
+    "lazy": true,
+    "keyboard": true,
+    "nativePierreRows": true,
+    "withdrawalCleared": true,
+    "inFlightImportCleared": true
+  }
+}

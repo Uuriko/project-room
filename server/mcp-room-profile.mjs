@@ -23,6 +23,7 @@ import { mcpResultText, mcpRedaction } from "./mcp-result-text.mjs";
 // Shareable login links (#628) are not part of this surface.
 
 import { MCP_DISCOVERY_BLOCK } from "./discoverability.mjs";
+import { accessDecisionGate } from "./decision-gate-access.mjs";
 import { ServiceError } from "./store.mjs";
 import { isIdentitySecret } from "./agent-identities.mjs";
 import { API_KEY_PREFIX } from "./agent-api-keys.mjs";
@@ -226,6 +227,12 @@ function validRoomArgs(name, args) {
   const selected = ROOM_TOOLS.find(entry => entry.name === name);
   if (!selected || !allowed(args, Object.keys(selected.inputSchema.properties), selected.inputSchema.required)) return false;
   if (args.roomId !== undefined && !validId(args.roomId)) return false;
+  if (name === "room_list_needs_you") return args.focus === undefined || ["work","needs_you"].includes(args.focus);
+  if (name === "room_read_decision_gate") return validId(args.askId);
+  if (name === "room_record_decision") return validId(args.askId) && validId(args.requestId)
+    && ["both_hold","accept_first","accept_second"].includes(args.choice)
+    && typeof args.expectedRevision === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(args.expectedRevision)
+    && typeof args.defect === "string" && typeof args.rationale === "string";
   if (name === 'room_wait_for_attention') return Number.isSafeInteger(args.after) && args.after >= 0 && (args.timeoutSec === undefined || Number.isInteger(args.timeoutSec) && args.timeoutSec >= 0 && args.timeoutSec <= 120) && (args.includeWork === undefined || typeof args.includeWork === 'boolean');
   if (name === "room_digest") return (args.since === undefined || Number.isSafeInteger(args.since) && args.since >= 0)
     && (args.cursor === undefined || typeof args.cursor === "string" && args.cursor.length >= 1 && args.cursor.length <= 12288);
@@ -941,6 +948,8 @@ function dispatchRoomToolCall(store, secret, identity, name, args, agentRooms, s
     }
     return { ...compact, resultDraft };
   }
+  if (["room_list_needs_you", "room_read_decision_gate", "room_record_decision"].includes(name))
+    return accessDecisionGate(store, secret, roomId, { askId: args.askId, focus:args.focus, record: name === "room_record_decision" ? args : undefined });
   if (name === "room_list_work") return listRoomWork(store, secret, args);
   if (name === "add_land_item" || name === "list_land_queue" || name === "remove_land_item" || name === "report_tip") {
     return callLandTool(store, secret, name, args);
@@ -1497,6 +1506,7 @@ function mcpKeyGrantsScope(store, secret, requiredScope) {
 // Heartbeat, wake and webhook tools never reach callRoomTool; they run through
 // callWakeTool under the mcp:wake gate and are unchanged here.
 const MCP_ROOM_WRITE_TOOLS = new Set([
+  "room_record_decision",
   ...BOARD_CLAIM_TOOLS,
   "room_create", "room_join", "room_merge_members",
   "squads_create", "squads_update_members", "squads_disband",
