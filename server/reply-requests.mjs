@@ -1,4 +1,4 @@
-import {readCurrentReplies,selectedRequestWakeDelivery} from './current-reply-reader.mjs';
+import {readCurrentReplies,selectedRequestWakeDelivery,selectedHostAttempt} from './current-reply-reader.mjs';
 import {isCurrentRoom} from './current-room-repository.mjs';
 import { messageRepository } from "./message-repository.mjs";
 import { randomUUID } from "node:crypto";
@@ -335,6 +335,7 @@ export class ReplyRequests {
           actions: { reply: true, answer: Boolean(answerBasis), decline: Boolean(answerBasis),
             cancel: open && (auth.member.id === request.requesterId || auth.member.kind === "human" && auth.member.id === state.room.ownerId) },
           workItemId: request.workItemId, instructionsRevision: state.room.charter?.revision ?? 0,
+          ...selectedHostAttempt(this.store, roomId, request),
           wakeDelivery: selectedRequestWakeDelivery(this.store, { roomId, request, viewerId: auth.member.id }) } });
       }
       return stampReplyRead(result, auth.member.id);
