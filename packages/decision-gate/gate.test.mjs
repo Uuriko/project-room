@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { openGate, readDecision, listDecisions, recordReview, decide, advanceRevision, claimFix, verifyFix } from "./gate.mjs";
+
+const a = "a".repeat(40), b = "b".repeat(40), c = "c".repeat(40);
+const ask = {roomId:"private", askId:"ask-1"};
+const reviewers = [{actorId:"review-a",vendor:"openai"},{actorId:"review-b",vendor:"anthropic"}];
+const config = {...ask,requesterId:"owner",recipientId:"primary-agent",decisionOwnerId:"owner",reviewers,
+  fixerId:"fixer",verifierId:"verifier",goal:"Resolve the 401",revision:a,
+  originalEvidence:"API returned 200 and the view returned 401",unblocks:"Fix selected Ask access"};
+const owner = {...ask,actorMemberId:"owner",authenticatedHuman:true};
+const input = {...owner,choice:"both_hold",expectedRevision:a,rationale:"The launcher and the view exercise separate paths.",
+  defect:"The view omits the authenticated account session",requestId:"decision-1"};
+const report = (role,claim) => ({...ask,...role,revision:a,claim,evidence:"source and test output"});
+
+function fixture(t) {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  openGate(db,config);
+  recordReview(db,report(reviewers[1],"Launcher passes its isolation test"));
+  recordReview(db,report(reviewers[0],"Requester gets 401 in the view"));
+  return db;
+}
+
+test("A retry cannot start twice, and a new head needs a new human decision", t => {
+  const db = fixture(t);
+  const first = decide(db,input);
+  assert.equal(first.decision.acceptedClaims[0].actorId,"review-a");
+  assert.equal(first.decision.acceptedClaims[1].actorId,"review-b");
+  assert.equal(decide(db,input).duplicate,true);
+  assert.throws(()=>decide(db,{...input,rationale:"changed"}),{status:409});
+  assert.deepEqual(claimFix(db,{...ask,actorId:"fixer",observedRevision:b}),{status:"stale",started:false});
+  assert.equal(listDecisions(db,owner).items.length,1);
+  assert.equal(decide(db,input).status,"stale");
+  assert.throws(()=>decide(db,{...input,requestId:"different"}),{status:409});
+  const second = decide(db,{...input,requestId:"decision-2",expectedRevision:b});
+  assert.equal(second.decisions[0].status,"stale");
+  assert.equal(second.decision.revision,b);
+  assert.ok(second.decision.acceptedClaims.every(r=>r.revision===a));
+  const start = {...ask,actorId:"fixer",observedRevision:b};
+  assert.ok(claimFix(db,start).started);
+  assert.equal(claimFix(db,start).started,false);
+  const verification = {...ask,actorId:"verifier",revision:c,evidence:"4 identities passed"};
+  assert.throws(()=>verifyFix(db,{...verification,actorId:"fixer"}),{status:403});
+  assert.equal(verifyFix(db,verification).status,"complete");
+  assert.equal(verifyFix(db,verification).duplicate,true);
+  assert.deepEqual(listDecisions(db,owner).items,[]);
+});
+
+test("Bound party, role, vendor and revision before recording any action", t => {
+  const db = fixture(t);
+  const agent = {...owner,actorMemberId:"primary-agent",authenticatedHuman:false};
+  assert.equal(readDecision(db,agent).canDecide,false);
+  assert.equal(listDecisions(db,agent).items.length,1);
+  assert.deepEqual(listDecisions(db,{...owner,actorMemberId:"outsider"}).items,[]);
+  assert.throws(()=>readDecision(db,{...owner,actorMemberId:"outsider"}),{status:404});
+  assert.throws(()=>decide(db,{...input,...agent}),{status:403});
+  assert.throws(()=>decide(db,{...input,authenticatedHuman:false}),{status:403});
+  assert.throws(()=>recordReview(db,report({...reviewers[0],vendor:"other"},"x")),{status:403});
+  assert.equal(recordReview(db,{...report(reviewers[0],"x"),revision:b}).status,"superseded");
+  assert.throws(()=>advanceRevision(db,{...ask,expectedRevision:b,revision:c,originalEvidence:"x"}),{status:409});
+  assert.equal(readDecision(db,owner).revision,a);
+});
