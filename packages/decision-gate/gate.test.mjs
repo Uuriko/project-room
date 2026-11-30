@@ -30,7 +30,7 @@ test("A retry cannot start twice, and a new head needs a new human decision", t 
   assert.equal(first.decision.acceptedClaims[1].actorId,"review-b");
   assert.equal(decide(db,input).duplicate,true);
   assert.throws(()=>decide(db,{...input,rationale:"changed"}),{status:409});
-  assert.deepEqual(claimFix(db,{...ask,actorId:"fixer",observedRevision:b}),{status:"stale",started:false});
+  assert.deepEqual(claimFix(db,{...ask,actorId:"fixer",observedRevision:b,decisionId:"decision-1",expectedRevision:a}),{status:"stale",started:false});
   assert.equal(listDecisions(db,owner).items.length,1);
   assert.equal(decide(db,input).status,"stale");
   assert.throws(()=>decide(db,{...input,requestId:"different"}),{status:409});
@@ -38,9 +38,13 @@ test("A retry cannot start twice, and a new head needs a new human decision", t 
   assert.equal(second.decisions[0].status,"stale");
   assert.equal(second.decision.revision,b);
   assert.ok(second.decision.acceptedClaims.every(r=>r.revision===a));
-  const start = {...ask,actorId:"fixer",observedRevision:b};
+  assert.equal(second.originalEvidence,config.originalEvidence);
+  assert.equal(second.originalRevision,a);
+  assert.deepEqual(claimFix(db,{...ask,actorId:"fixer",observedRevision:a,expectedRevision:a,decisionId:"decision-1"}),{status:"superseded",started:false});
+  assert.equal(readDecision(db,owner).decision.requestId,"decision-2");
+  const start = {...ask,actorId:"fixer",observedRevision:b,expectedRevision:b,decisionId:"decision-2"};
   assert.ok(claimFix(db,start).started);
-  assert.equal(claimFix(db,start).started,false);
+  assert.deepEqual(claimFix(db,start),{status:"active",started:false,duplicate:true,actorId:"fixer",revision:b,decisionId:"decision-2"});
   const verification = {...ask,actorId:"verifier",revision:c,evidence:"4 identities passed"};
   assert.throws(()=>verifyFix(db,{...verification,actorId:"fixer"}),{status:403});
   assert.equal(verifyFix(db,verification).status,"complete");

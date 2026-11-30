@@ -65,7 +65,8 @@ export function openGate(db, ctx) {
   const roles = reviewers.map(r => ({actorId: label(r.actorId), vendor: label(r.vendor).trim().toLowerCase()}));
   if (roles[0].actorId === roles[1].actorId || roles[0].vendor === roles[1].vendor)
     fail(400, "distinct_reviewers_required", "Assign reviewers from two vendors");
-  const state = {roomId, askId, goal: label(ctx.goal, 8192), revision: commit(ctx.revision),
+  if (ctx.fixerId === ctx.verifierId) fail(400, "independent_verifier_required", "Assign a separate verifier");
+  const state = {roomId, askId, originalRevision:commit(ctx.revision), goal: label(ctx.goal, 8192), revision: commit(ctx.revision),
     requesterId: label(ctx.requesterId), recipientId: label(ctx.recipientId), decisionOwnerId: label(ctx.decisionOwnerId),
     unblocks: label(ctx.unblocks), fixerId: label(ctx.fixerId), verifierId: label(ctx.verifierId),
     originalEvidence: evidence(ctx.originalEvidence), reviewers: roles, reviews: [], decisions: [],
@@ -101,7 +102,7 @@ function view(s, ctx) {
   if (![s.decisionOwnerId,s.requesterId,s.recipientId].includes(ctx.actorMemberId)) missing();
   const reason = s.status === "stale" ? "The revision changed before the fix started. Review the prior findings against the new revision."
     : s.reviews.map(r => r.vendor + ": " + r.claim).join(" / ");
-  return {roomId:s.roomId, askId:s.askId, goal:s.goal, revision:s.revision, status:s.status, originalEvidence:s.originalEvidence,
+  return {roomId:s.roomId, viewerId:ctx.actorMemberId, askId:s.askId, originalRevision:s.originalRevision ?? s.reviews[0]?.revision ?? s.revision, currentEvidence:s.currentEvidence, goal:s.goal, revision:s.revision, status:s.status, originalEvidence:s.originalEvidence,
     reviews:s.reviews, decision:s.decision, decisions:s.decisions, unblocks:s.unblocks, reason, verified:s.verified,
     canDecide:!!ctx.authenticatedHuman && ctx.actorMemberId === s.decisionOwnerId && needsDecision(s)};
 }
@@ -143,8 +144,9 @@ function stale(s, revision, newEvidence) {
     s.decisions.find(d => d.requestId === s.decision.requestId).status = "stale";
     s.decision = null;
   }
+  s.originalRevision ??= s.revision;
   s.revision = commit(revision);
-  s.originalEvidence = evidence(newEvidence);
+  s.currentEvidence = evidence(newEvidence);
   s.status = s.reviews.length === 2 ? "stale" : "pending";
   if (s.status === "pending") s.reviews = [];
   return {status:s.status, started:false};
@@ -161,7 +163,11 @@ export function advanceRevision(db, ctx) {
 export function claimFix(db, ctx) {
   return change(db,ctx,s => {
     if (s.fixerId !== ctx.actorId) denied();
+    if (s.fix && s.fix.decisionId === ctx.decisionId && s.fix.revision === ctx.expectedRevision)
+      return {status:s.status, started:false, duplicate:true, ...s.fix};
     if (s.fix || s.status !== "approved") return {status:s.status, started:false};
+    if (s.decision.requestId !== ctx.decisionId || s.revision !== ctx.expectedRevision)
+      return {status:"superseded", started:false};
     if (commit(ctx.observedRevision) !== s.revision)
       return stale(s,ctx.observedRevision,ctx.originalEvidence ?? "Head changed. Review the new revision before starting.");
     s.fix = {actorId:ctx.actorId, revision:s.revision, decisionId:s.decision.requestId};
