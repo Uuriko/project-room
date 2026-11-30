@@ -442,3 +442,17 @@ for (const representation of [null, 'normalized-current-v1']) test(`selected del
   assert.ok(Date.parse(show().recipientProgressAt));
   assert.equal(show().nextAction,undefined);
 });
+
+test('catch-up follows a normalized Ask continuation and rechecks the viewer on each read', t => {
+ const {store,keys} = fixture(t, (_events,add) => {
+   add('message.posted',{messageId:'clarification',replyToId:'question',body:'Use the revised input',toMemberId:'reader'});
+ });
+ const read = (key,id,opts) => store.replyRequests.selected(key,'commons',id,{view:'catch_up',limit:1,...opts});
+ const first=read(keys.reader,'question');
+ assert.match(first.text,/Please save useful work/);
+ const last=read(keys.reader,'question',first.nextRead.arguments);
+ assert.match(last.text,/Use the revised input/);
+ assert.equal(last.nextRead,null);
+ assert.equal(read(keys.reader,'question',{afterSequence:last.throughSequence}).text,'');
+ assert.throws(()=>read(keys.other,'question',first.nextRead.arguments),error=>error.status===404);
+});

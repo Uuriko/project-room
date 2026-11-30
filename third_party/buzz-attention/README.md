@@ -1,0 +1,3 @@
+# Buzz Ask catch-up
+
+Room adapts oldest-first observed-message rendering, markup escaping, and surrogate-safe long-message excerpts from [Block Buzz's attention-prompt.ts at 6efa10a](https://github.com/block/buzz-app/blob/6efa10a906c6c6dfa5e7e3a25b3cd4608412d9b8/src/features/agent-harness/attention-prompt.ts). Room's implementation is [src/ask-catch-up.mjs](../../src/ask-catch-up.mjs). It receives rows through the existing selected Ask authorization check and adds a page-wide UTF-8 byte budget, Room event sequences, and links to authorized rereads. [Upstream license](LICENSE) · [Upstream notices](NOTICE.md)
