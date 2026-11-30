@@ -360,7 +360,7 @@ test("the T3 control client gets an isolated working directory and a minimal env
   config.binary = join(config.hostData, "test-control-cli");
   writeFileSync(
     config.binary,
-    '#!/bin/sh\nif [ -n "$ROOM_TRIAL_SENTINEL" ] || [ "$PWD" != "$T3CODE_HOME" ] || [ "$HOME" != "$T3CODE_HOME" ]; then echo wrong > control-env-check; else echo isolated > control-env-check; fi\necho "No T3 Code project matches" >&2\nexit 1\n',
+    '#!/bin/sh\nif [ -n "$ROOM_TRIAL_SENTINEL" ] || [ ! "$PWD" -ef "$T3CODE_HOME" ] || [ "$HOME" != "$T3CODE_HOME" ]; then echo wrong > control-env-check; else echo isolated > control-env-check; fi\necho "No T3 Code project matches" >&2\nexit 1\n',
     { mode: 0o700 },
   );
   await runHostAsk({ config, client, basis });
