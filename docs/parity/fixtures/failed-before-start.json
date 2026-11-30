@@ -1,0 +1,14 @@
+{
+  "evidenceOrigin": "Host interruption receipt",
+  "copyIntegrity": "ok",
+  "askCommitted": true,
+  "workItemId": "phase0-7e229bc7-04cb-44f9-a1dd-57c7f71941c1",
+  "requestEventId": "68d43343-7881-488d-bdf5-cf8c90ee8a69",
+  "providerAttempts": 0,
+  "durableFinalAnswers": 0,
+  "interruptionVisibleOnOriginalAsk": "failed_before_start",
+  "requesterReadError": true,
+  "finalCopyIntegrity": "ok",
+  "existingIdentityRowsAndLinksPreserved": true,
+  "disposableCopyRemoved": true
+}

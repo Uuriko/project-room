@@ -1,0 +1,14 @@
+{
+  "workItemId": "phase0-7e229bc7-04cb-44f9-a1dd-57c7f71941c1",
+  "requestEventId": "68d43343-7881-488d-bdf5-cf8c90ee8a69",
+  "classification": "failed_before_start",
+  "providerStarted": false,
+  "providerAttempts": 0,
+  "threadId": null,
+  "runId": null,
+  "turnId": null,
+  "durableFinalAnswers": 0,
+  "hostStatusAfterKill": null,
+  "failureReason": "unregistered project",
+  "observedAt": "2026-11-30T00:15:08.632+00:00"
+}

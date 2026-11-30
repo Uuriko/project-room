@@ -1,0 +1,16 @@
+{
+  "evidenceOrigin": "Host worktree handoff",
+  "copyIntegrity": "ok",
+  "askCommitted": true,
+  "workItemId": "phase0-78916283-7fa7-4756-ae40-e9e9cfbfb706",
+  "requestEventId": "3531ebcc-608a-4ea6-8da6-a25a3e7048ee",
+  "hostActivityMs": 3433,
+  "clientConnectionLostAfterCommit": true,
+  "filingReceipts": 1,
+  "sameEventOnRetry": true,
+  "staleDecisionHTTP": 409,
+  "exactDecisionRecorded": true,
+  "requesterExactResultHTTP": 200,
+  "finalCopyIntegrity": "ok",
+  "disposableCopyRemoved": true
+}

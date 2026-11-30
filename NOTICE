@@ -46,3 +46,8 @@ gitdiff-parser sources and packaging modifications.
 Block Buzz worktree-port helper
 Copyright 2026 Block, Inc. Licensed under the Apache License, Version 2.0.
 See third_party/buzz-worktree/NOTICE and LICENSE for the pinned source.
+
+The vendor/t3code gitlink references the unofficial Uuriko/t3code fork of
+pingdotgg/t3code, revision 58a4e599629d8cb5eaf8e61145ce8c790e4b1236.
+T3 Code is distributed under the MIT License. Copyright (c) 2026 T3 Tools Inc.
+The full upstream license accompanies the source at vendor/t3code/LICENSE.

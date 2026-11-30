@@ -1,0 +1,13 @@
+{
+  "workItemId": "phase0-07ac6844-8c29-43ff-8c3f-411686973c96",
+  "classification": "outcome_unknown",
+  "requestEventId": "584aca8b-30f1-4ea3-82d9-95b921cd6d6a",
+  "providerAttempts": 1,
+  "threadId": "mcp:2938d2e9-a211-402d-bf5f-c90ad747c4f4",
+  "runId": "run:thread:mcp%3A2938d2e9-a211-402d-bf5f-c90ad747c4f4:ordinal:1",
+  "turnId": "01a229cd-ee9d-7d20-88c1-30b3c87d9275",
+  "providerStarted": true,
+  "hostStatusAfterKill": "failed",
+  "durableFinalAnswers": 0,
+  "wakeToNativeTurnMs": 3955
+}

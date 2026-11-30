@@ -47,3 +47,5 @@ through a repository issue without republishing confidential material.
   `src/features/developer/client-metrics.ts` (Apache-2.0, Block, Inc.).
   See `third_party/buzz-metrics/NOTICE` and `LICENSE`. Room records only fixed
   operation labels and numbers; monitoring is disabled by default.
+
+- T3 Code, Copyright (c) 2026 T3 Tools Inc., MIT. The vendor/t3code gitlink uses the Uuriko/t3code fork of pingdotgg/t3code at 58a4e599629d8cb5eaf8e61145ce8c790e4b1236. See [adoption history](ADOPTED.md) and the upstream LICENSE within the pinned tree.
