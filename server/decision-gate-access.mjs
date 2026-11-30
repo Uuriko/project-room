@@ -1,11 +1,13 @@
 import { readDecision, listDecisions, decide, reconcileReviews } from "../packages/decision-gate/gate.mjs";
+import { mcpOAuthToolAllowed } from "./mcp-oauth.mjs";
 import { ServiceError } from "./service-error.mjs";
 
 export function accessDecisionGate(store, token, roomId, { askId, record, sessionBinding = null, humanSession = false } = {}) {
   if (globalThis.process?.env?.ROOM_DECISION_GATE !== "1") throw new ServiceError(404, "not_found", "Not found");
   const auth = store.authenticate(token, roomId, sessionBinding);
-  if (auth.kind === "oauth-agent" && !["rooms:read","chat:read","work:read"].every(scope => auth.oauthScopes.includes(scope)))
-    throw new ServiceError(403, "insufficient_scope", "This grant cannot read the selected Ask and work evidence");
+  const tool = record ? "room_record_decision" : askId === undefined ? "room_list_needs_you" : "room_read_decision_gate";
+  if (auth.kind === "oauth-agent" && !mcpOAuthToolAllowed(tool, auth.oauthScopes))
+    throw new ServiceError(403, "insufficient_scope", "This grant does not cover the selected decision action");
   const ctx = { roomId, actorMemberId: auth.member.id, authenticatedHuman: humanSession && auth.member.kind === "human"
     && auth.kind === "session" && auth.credentialScope === "account-session" && !!auth.account && !auth.delegate };
   function requireAsk(id) {

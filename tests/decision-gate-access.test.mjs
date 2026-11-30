@@ -82,3 +82,10 @@ for (const representation of [undefined, 'normalized-current-v1']) {
     assert.deepEqual((await queue.json()).items,[]);
   });
 }
+
+test("read-only OAuth grant cannot write through the common decision handler", async () => {
+  const {accessDecisionGate} = await import("../server/decision-gate-access.mjs");
+  const store = {authenticate: () => ({kind:"oauth-agent",oauthScopes:["rooms:read","chat:read","work:read"]})};
+  assert.throws(() => accessDecisionGate(store,"fixture","commons",{askId:"chosen",record:{action:"reconcile"}}),
+    {status:403,code:"insufficient_scope"});
+});
