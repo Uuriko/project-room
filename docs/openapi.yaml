@@ -16474,7 +16474,7 @@ paths:
   /api/rooms/{roomId}/request-runs:
     get:
       summary: Read host status for requests you sent or received
-      description: Returns request-ID keyed status and last heartbeat; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer.
+      description: Returns request-ID keyed status and last heartbeat; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer. Only servers with ROOM_HOST_STATUS=1 include the optional hostStatus flag for the browser.
       parameters:
         - $ref: '#/components/parameters/RoomId'
       responses:
@@ -16530,7 +16530,7 @@ paths:
                     properties:
                       hostAttempt:
                         type: object
-                        description: Optional observation for this exact request opening, visible to its authorized parties. A working reservation alone does not establish provider activity. An unknown state indicates an expired working observation. Reading this field cannot authorize a retry.
+                        description: When ROOM_HOST_STATUS=1, an optional observation for this exact request opening, visible to its authorized parties. A working reservation alone does not establish provider activity. An unknown state indicates an expired working observation. Reading this field cannot authorize a retry.
                         required: [state, updatedAt]
                         properties:
                           state:

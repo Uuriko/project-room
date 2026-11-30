@@ -1,7 +1,7 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 import {isCurrentRoom,readCurrentHead,readCurrentRecord,readCurrentMessage,readCurrentHistoryFloor,readCurrentReplyRequestWindow,readCurrentWorkItem,withCurrentReadContext,chargeCurrentReadBudget,remainingCurrentReadBytes} from './current-room-repository.mjs';
 import {validId} from '../src/events.js';
-import { observeSelectedRuns } from './request-runs.mjs';
+import { hostStatusEnabled, observeSelectedRuns } from './request-runs.mjs';
 import {nativeOutboxEventId} from './mcp-outbox-event-id.mjs';
 import {identityIdForWakeMember} from './wake-identity-resolution.mjs';
 import {messageInHistory} from './history-visibility.mjs';
@@ -90,6 +90,7 @@ export function selectedRequestWakeDelivery(store, { roomId, request, viewerId }
 // the viewer, history floor and original opening. A run reservation carries no
 // proof of provider activity and grants no permission to resume an attempt.
 export function selectedHostAttempt(store, roomId, request) {
+  if (!hostStatusEnabled()) return {};
   const runs = observeSelectedRuns(store, roomId, [request]);
   return Object.hasOwn(runs, request.id) ? { hostAttempt: runs[request.id] } : {};
 }

@@ -32,7 +32,7 @@
                     properties:
                       hostAttempt:
                         type: object
-                        description: Optional observation for this exact request opening, visible to its authorized parties. A working reservation alone does not establish provider activity. An unknown state indicates an expired working observation. Reading this field cannot authorize a retry.
+                        description: When ROOM_HOST_STATUS=1, an optional observation for this exact request opening, visible to its authorized parties. A working reservation alone does not establish provider activity. An unknown state indicates an expired working observation. Reading this field cannot authorize a retry.
                         required: [state, updatedAt]
                         properties:
                           state:
