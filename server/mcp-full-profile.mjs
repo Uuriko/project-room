@@ -351,6 +351,10 @@ async function dispatchHostedStdioTool(store, secret, name, args, origin) {
       if (value.responseActions) value.responseActions = value.responseActions.map(action => ({
         ...action, arguments: { roomId, ...action.arguments }
       }));
+      if (value.view === "catch_up") {
+        value.fullRead.arguments.roomId = roomId;
+        if (value.nextRead) value.nextRead.arguments.roomId = roomId;
+      }
       if(value.contractVersion===2&&value.nextRead){
         value.nextRead={...value.nextRead,arguments:{roomId,...value.nextRead.arguments}};
         if(value.page)value.page={...value.page,nextRead:value.nextRead};

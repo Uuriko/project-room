@@ -21,6 +21,7 @@
   "src/agent-signin-page.js",
   "src/agent-signin-ui.js",
   "src/app.js",
+  "src/ask-catch-up.mjs",
   "src/audit-receipts.mjs",
   "src/auth-signin-ui.js",
   "src/board-deeplink.js",

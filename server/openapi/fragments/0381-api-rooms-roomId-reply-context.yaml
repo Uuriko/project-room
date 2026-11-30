@@ -16,8 +16,12 @@
           schema: { type: integer, minimum: 1 }
         - name: view
           in: query
-          schema: { type: string, enum: [compact, full] }
-          description: Compact keeps the latest earlier exchange and gives a full read pointer when older ones are deferred. Conversation pages and answer basis stay the same.
+          schema: { type: string, enum: [compact, full, catch_up] }
+          description: Compact keeps the latest earlier exchange. Catch_up returns a bounded page of observed messages on this Ask, a nextRead when more exist, and a fullRead for exact context and actions.
+        - name: afterSequence
+          in: query
+          schema: { type: integer, minimum: 0 }
+          description: In catch_up view, omit events through this previously seen sequence. Read all continuation pages before keeping the newest throughSequence.
       responses:
         '401': { description: unauthenticated }
         '200':

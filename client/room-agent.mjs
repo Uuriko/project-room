@@ -1,3 +1,4 @@
+import { askCatchUp } from "../src/ask-catch-up.mjs";
 import { digestMessagePage } from "../src/message-digest.js";
 import { filterMessagePage, validMessageQuery } from "../src/message-query.js";
 import { validWorkPage } from "../server/work-list-page.mjs";
@@ -728,6 +729,13 @@ export class RoomAgentClient {
     let result;
     try { result = await this.#request(url(states ? { states: "1" } : {}), undefined, signal); }
     catch (error) {
+      if (name === "room_read_request" && args.view === "catch_up"
+        && error?.status === 422 && error.code === "invalid_reply_selection") {
+        // Older servers can still supply an authenticated, fully validated compact page.
+        const { afterSequence, ...selection } = args;
+        const selected = await this.replyRead(name, { ...selection, view: "compact" }, { signal });
+        return askCatchUp(selected, afterSequence);
+      }
       if (!states || error?.status !== 422 || error?.code !== "invalid_reply_selection") throw error;
       this.#statesUnsupported = true;
       result = await this.#request(url({}), undefined, signal);

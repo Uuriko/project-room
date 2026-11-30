@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { buildReplyCommand } from "../client/reply-actions.mjs";
 import { charterContext } from "../src/room-charter.js";
 import { currentWorkRecord } from "./work-context.mjs";
+import { askCatchUp } from "../src/ask-catch-up.mjs";
 import { Buffer } from "node:buffer";
 import { validId } from "../src/events.js";
 import { replyContextOwners, REPLY_CANCELLED } from "../src/reply-requests.js";
@@ -163,11 +164,14 @@ export class ReplyRequests {
   }
   selected(token, roomId, requestMessageId, options = {}) {
     if (!validId(requestMessageId)) fail("invalid_reply_selection", "Choose one request");
-    if (options.view !== undefined && !["compact", "full"].includes(options.view))
-      fail("invalid_reply_selection", "Choose a compact or full request read");
+    if (options.view !== undefined && !["compact", "full", "catch_up"].includes(options.view))
+      fail("invalid_reply_selection", "Choose a compact, full or catch_up request read");
+    if (options.afterSequence !== undefined && (options.view !== "catch_up" || !integer(options.afterSequence)))
+      fail("invalid_reply_selection", "afterSequence requires catch_up and a nonnegative safe integer");
     const selected = this.page(token, roomId, { ...options, requestMessageId, direction: null });
-    const view = options.view === "compact" ? compactReplySelection(selected) : selected;
     const verification = selectedDecisionVerification(this.store, token, roomId, requestMessageId, options.expectedSessionBinding ?? null);
+    if (options.view === "catch_up") return askCatchUp(selected, options.afterSequence, verification);
+    const view = options.view === "compact" ? compactReplySelection(selected) : selected;
     const execution = selectedExecutionAction(this.store,token,roomId,selected,options.expectedSessionBinding ?? null);
     const assignment = selectedDelegationAssignment(this.store,token,roomId,selected,options.expectedSessionBinding ?? null);
     if (!verification && !execution && !assignment) return view;

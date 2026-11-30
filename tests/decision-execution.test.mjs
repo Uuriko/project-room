@@ -31,8 +31,8 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
     t.after(()=>{server.closeStreams();server.closeAllConnections();server.close();});
     const origin="http://127.0.0.1:"+server.address().port,roomPath=origin+"/api/rooms/commons";
-    const read=async(a,id)=>{
-      const r=await fetch(roomPath+"/reply-context?requestMessageId="+encodeURIComponent(id),{headers:{authorization:"Bearer "+a.secret}});
+    const read=async(a,id,view="compact")=>{
+      const r=await fetch(roomPath+"/reply-context?requestMessageId="+encodeURIComponent(id)+"&view="+view,{headers:{authorization:"Bearer "+a.secret}});
       return {code:r.status,value:await r.json()};
     };
     const call=async(a,posted,originalId=askId)=>{
@@ -52,6 +52,12 @@ for (const representation of [undefined,"normalized-current-v1"]) {
       assert.ok([200,404].includes(selected.code));
       assert.equal(selected.value.decisionVerification,undefined);
       assert.equal(selected.value.decisionExecution,undefined);
+      const catchUp=await read(primary,id,"catch_up");
+      assert.ok([200,404].includes(catchUp.code));
+      if (catchUp.code===200) {
+        assert.equal(catchUp.value.verifiedRevision,null);
+        assert.equal(catchUp.value.decisionExecution,undefined);
+      }
     }
     const command=(action,extra)=>({action,decisionId:"decision",expectedRevision:revision,...extra});
     const opening=store.command(owner,roomId,{id:"original-ask",type:"message.posted",data:{
@@ -114,6 +120,10 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     assert.equal(answers[0].message.replyToId,askId);
     assert.match(answers[0].message.body,/Independent tests passed/);
     assert.equal((await decision("/"+askId)).value.verified.revision,fixedRevision);
+    const catchUp=await read(primary,askId,"catch_up");
+    assert.equal(catchUp.value.verifiedRevision,fixedRevision);
+    assert.equal(catchUp.value.decisionExecution,undefined);
+    assert.match(catchUp.value.text,/Independent tests passed/);
     store.dmConsents.block(roomId,primary.identityId,"owner");
     await assertHidden(askId);
     store.dmConsents.unblock(roomId,primary.identityId,"owner");

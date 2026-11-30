@@ -27,3 +27,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Buzz Ask catch-up
+
+Room's scoped Ask excerpts adapt observed-message rendering from Block Buzz. The implementation carries the pinned source, changes and Apache 2.0 redistribution notices. [Attribution and license](third_party/buzz-attention/README.md)
