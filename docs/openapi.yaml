@@ -16518,7 +16518,28 @@ paths:
           description: Compact keeps the latest earlier exchange and gives a full read pointer when older ones are deferred. Conversation pages and answer basis stay the same.
       responses:
         '401': { description: unauthenticated }
-        '200': { description: Selected request and context }
+        '200':
+          description: Selected request and context
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current:
+                    type: object
+                    properties:
+                      hostAttempt:
+                        type: object
+                        description: Optional observation for this exact request opening, visible to its authorized parties. A working reservation alone does not establish provider activity. An unknown state indicates an expired working observation. Reading this field cannot authorize a retry.
+                        required: [state, updatedAt]
+                        properties:
+                          state:
+                            type: string
+                            enum: [working, result_ready, needs_attention, delivered, unknown]
+                          updatedAt:
+                            type: integer
+                            format: int64
+                            description: Unix epoch milliseconds when the attempt last reported its state.
         '404': { description: reply_request_not_found }
         '422': { description: invalid_reply_selection }
   /api/rooms/{roomId}/reply-history:
