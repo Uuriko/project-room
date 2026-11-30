@@ -273,18 +273,29 @@ export function cancelReplyRequest(state, incoming) {
     terminalEventId: incoming.id, terminalActorId: incoming.actorId, closedAt: incoming.at, reason: data.reason });
 }
 
-// For a selected request party. A run reservation alone cannot establish provider activity.
-export function askRunStatus(request, run, now = Date.now()) {
-  if (!request || request.status !== "open") return "";
-  if (run?.state === "result_ready") return "Result saved · delivery pending";
+// A transport receipt and a reservation cannot establish agent activity. The UI
+// uses the next local deadline to update an unchanged visible Ask without a read.
+export function askRunNotice(request, run, now = Date.now(), agentRecipient = true) {
+  const notice = (label, nextAt = null) => ({ label, nextAt });
+  if (!request || request.status !== "open" || !agentRecipient) return notice("");
+  if (run?.state === "result_ready") return notice("Result saved · delivery pending");
   if (request.progressState === "error" || request.progressState === "needs_input") {
     const label = request.progressState === "error" ? "Host needs attention" : "Awaiting input";
-    return request.progressNote ? label + " · " + request.progressNote : label;
+    return notice(request.progressNote ? label + " · " + request.progressNote : label);
   }
-  if (run?.state === "needs_attention") return "Host needs attention · original attempt retained";
-  if (run?.state === "unknown" || (run?.state === "working" && now - run.updatedAt > 120000))
-    return "Host connection lost · original attempt retained";
-  if (request.progressState === "working") return "Agent reported working";
-  if (run?.state === "working") return "Attempt reserved · awaiting activity";
-  return "";
+  if (run?.state === "needs_attention") return notice("Host needs attention · original attempt retained");
+  const staleAt = run?.state === "working" && Number.isFinite(run.updatedAt) ? run.updatedAt + 120_001 : null;
+  if (run?.state === "unknown" || (staleAt !== null && now >= staleAt)) return notice("Host connection lost · original attempt retained");
+  if (request.progressState === "working") return notice("Agent reported working", staleAt);
+  if (request.progressState === "accepted") return notice("Agent accepted the Ask", staleAt);
+  if (request.progressState === "acknowledged" || request.acknowledgedAt) return notice("Agent acknowledged the Ask", staleAt);
+  const awaiting = run?.state === "working" ? "Attempt reserved · awaiting activity" : "Awaiting agent activity";
+  const silentAt = Date.parse(request.createdAt) + 10_000;
+  if (!Number.isFinite(silentAt)) return notice(run ? awaiting : "", staleAt);
+  if (now >= silentAt) return notice("Unresponsive · no activity on this Ask", staleAt);
+  return notice(awaiting, Math.min(silentAt, staleAt ?? Infinity));
+}
+
+export function askRunStatus(request, run, now = Date.now(), agentRecipient = true) {
+  return askRunNotice(request, run, now, agentRecipient).label;
 }

@@ -189,6 +189,8 @@ test("unconfirmed receipt locks the exact request; ordinary drafts remain separa
 test("original conversation shows host progress and recovery without changing the request", { timeout: 60000 }, async t => {
   const f = await setup(t), requestMessageId = "host-visible";
   f.request(requestMessageId, "producer");
+  f.request("other-host-ask", "producer");
+  f.send("producer", "reply_request.progressed", {requestMessageId:"other-host-ask",expectedRequestRevision:0,progress:"working",note:"Different Ask"});
   const request = f.state().replyRequests[requestMessageId];
   const input = { requestMessageId, attemptId: "visible-host", action: "claim",
     expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
@@ -196,10 +198,25 @@ test("original conversation shows host progress and recovery without changing th
   const owner = await f.login("owner"), row = (await record(owner, requestMessageId));
   await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent === "Attempt reserved · awaiting activity", requestMessageId);
   assert.equal(f.state().replyRequests[requestMessageId].revision, request.revision);
+  // Hold subsequent status reads. The visible Ask must age locally even if the
+  // scheduled operational poll hangs and no new event comes from the server.
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const matcher = "**/request-runs";
+  const hold = async route => { await gate; await route.continue(); };
+  await owner.route(matcher, hold);
+  try {
+    await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent.includes("Unresponsive"), requestMessageId, {timeout: 14000});
+  } finally { release(); await owner.unroute(matcher, hold); }
+  f.send("producer", "reply_request.progressed", {requestMessageId, expectedRequestRevision:request.revision, progress:"working",note:"Started the exact Ask"});
+  await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent === "Agent reported working", requestMessageId);
   f.store.requestRuns.apply(f.keys.producer, "commons", { ...input, action: "needs_attention" });
   // The operational poll does not require a new room event or a page reload.
   await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent.includes("Host needs attention"), requestMessageId, { timeout: 15000 });
   assert.equal(await row.locator('[data-message-action="request-cancelled"]').count(), 1);
+  f.send("owner", "reply_request.cancelled", {requestMessageId,expectedRequestRevision:request.revision,reason:"Fixture complete"});
+  await row.locator(".request-state").filter({hasText:"Cancelled"}).waitFor();
+  assert.equal(await row.locator("[data-request-run]").count(),0);
   assert.deepEqual(f.errors, []);
 });
 
