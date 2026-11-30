@@ -1,0 +1,20 @@
+{
+  "workItemId": "phase0-e95e7dce-f900-4c4d-a71b-a19477402b9d",
+  "forcedDropAfterDurableSave": true,
+  "originalDeliveryPublished": false,
+  "replayDelivered": true,
+  "beforeReplay": {
+    "threads": 1,
+    "runs": 1,
+    "attempts": 1
+  },
+  "afterReplay": {
+    "threads": 1,
+    "runs": 1,
+    "attempts": 1
+  },
+  "replay": {
+    "redelivered": "phase0-e95e7dce-f900-4c4d-a71b-a19477402b9d",
+    "newLaunch": false
+  }
+}

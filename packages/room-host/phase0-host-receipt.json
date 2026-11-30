@@ -1,0 +1,12 @@
+{
+  "askId": "phase0-e95e7dce-f900-4c4d-a71b-a19477402b9d",
+  "requestEventId": "b06c7942-e5fc-4765-829d-f6885227662a",
+  "threadId": "mcp:c27303b9-8c17-451c-bc5a-e5ead4370a96",
+  "runId": "run:thread:mcp%3Ac27303b9-8c17-451c-bc5a-e5ead4370a96:ordinal:1",
+  "providerAttempts": 1,
+  "providerStatus": "completed",
+  "wakeAt": "2026-11-30T00:13:34.196Z",
+  "nativeTurnStartedAt": "2026-11-30T00:13:37.723Z",
+  "wakeToNativeTurnMs": 3527,
+  "diffSha256": "2c566e8253e0c8305647676a3adc584d918ecc954e6b10cf7327ad66df6fbb70"
+}

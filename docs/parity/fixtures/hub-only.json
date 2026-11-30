@@ -1,0 +1,15 @@
+{
+  "evidenceOrigin": "fixture diff",
+  "copyIntegrity": "ok",
+  "askCommitted": true,
+  "clientConnectionLostAfterCommit": true,
+  "filingReceipts": 1,
+  "sameEventOnRetry": true,
+  "staleDecisionHTTP": 409,
+  "exactDecisionRecorded": true,
+  "requesterExactResultHTTP": 200,
+  "originalAskAnswered": true,
+  "finalCopyIntegrity": "ok",
+  "existingIdentityRowsAndLinksPreserved": true,
+  "disposableCopyRemoved": true
+}
