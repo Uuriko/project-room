@@ -34,6 +34,7 @@
                       properties:
                         role: {type: string, enum: [builder, reviewer]}
                         memberId: {type: string}
+                        displayName: {type: string}
                         vendor: {type: string}
                         askId: {type: string}
                         state: {type: string, enum: [pending, active, unresponsive, superseded, completed, unavailable]}

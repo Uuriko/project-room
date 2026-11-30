@@ -38,7 +38,8 @@ export function decisionAssignmentReceipts(store,roomId,askId,revision) {
       const child=isCurrentRoom(db,roomId) ? readCurrentRecord(db,roomId,"replyRequests",row.child_id) : store.room(roomId).state.replyRequests[row.child_id];
       if (child?.status==="answered") {state="superseded";reason="Late result after pickup deadline";}
     }
-    return {role:role(row.slot),memberId:row.member_id,vendor:row.vendor,askId:row.child_id,state,
+    const member=isCurrentRoom(db,roomId) ? readCurrentRecord(db,roomId,"members",row.member_id) : store.room(roomId).state.members[row.member_id];
+    return {role:role(row.slot),memberId:row.member_id,displayName:member?.displayName ?? row.member_id,vendor:row.vendor,askId:row.child_id,state,
       deadlineAt:row.deadline,firstActivityAt:row.first_activity,reason};
   });
 }
