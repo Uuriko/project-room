@@ -39,6 +39,20 @@ for (const representation of [undefined,"normalized-current-v1"]) {
       const r=await fetch(roomPath+"/decision-gates/"+originalId+"/execution",{method:"POST",headers:{authorization:"Bearer "+a.secret,"content-type":"application/json"},body:JSON.stringify(posted)});
       return {code:r.status,value:await r.json()};
     };
+    async function decision(path) {
+      const response=await fetch(roomPath+"/decision-gates"+path,{headers:{authorization:"Bearer "+primary.secret}});
+      return {code:response.status,value:await response.json()};
+    }
+    async function assertHidden(id) {
+      assert.equal((await decision("/"+id)).code,404);
+      const work=await decision("?focus=work");
+      assert.equal(work.code,200);
+      assert.equal(work.value.items.some(item=>item.askId===id),false);
+      const selected=await read(primary,id);
+      assert.ok([200,404].includes(selected.code));
+      assert.equal(selected.value.decisionVerification,undefined);
+      assert.equal(selected.value.decisionExecution,undefined);
+    }
     const command=(action,extra)=>({action,decisionId:"decision",expectedRevision:revision,...extra});
     const opening=store.command(owner,roomId,{id:"original-ask",type:"message.posted",data:{
       messageId:askId,body:"Private original marker",requestKind:"reply",toMemberId:primary.identityId}});
@@ -99,6 +113,14 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     assert.equal(answers[0].actorId,primary.identityId);
     assert.equal(answers[0].message.replyToId,askId);
     assert.match(answers[0].message.body,/Independent tests passed/);
+    assert.equal((await decision("/"+askId)).value.verified.revision,fixedRevision);
+    store.dmConsents.block(roomId,primary.identityId,"owner");
+    await assertHidden(askId);
+    store.dmConsents.unblock(roomId,primary.identityId,"owner");
+    allow("owner",primary.identityId);
+    assert.equal((await decision("/"+askId)).code,200);
+    store.command(owner,roomId,{id:"withdraw-completed",type:"message.deleted",data:{messageId:askId,expectedMessageRevision:0}});
+    await assertHidden(askId);
     // The primary may fix its own Ask. Keep that Ask open and avoid a self-DM.
     const second="primary-fixes";
     store.command(owner,roomId,{id:"secondary-opening",type:"message.posted",data:{messageId:second,toMemberId:primary.identityId,requestKind:"reply",body:"Second private assignment"}});
@@ -115,7 +137,9 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     assert.equal((await read(primary,second)).value.request.status,"open");
     const secondVerification=(await read(verifier,selfSubmit.value.assignmentAskId)).value;
     assert.equal(secondVerification.decisionExecution.body.action,"verify_fix");
+    assert.equal((await decision("/"+second)).code,200);
     store.command(owner,roomId,{id:"withdraw-second",type:"message.deleted",data:{messageId:second,expectedMessageRevision:0}});
+    await assertHidden(second);
     assert.equal((await read(verifier,selfSubmit.value.assignmentAskId)).value.decisionExecution,undefined);
     assert.equal((await call(verifier,{...verify,answerBasis:secondVerification.current.answerBasis},second)).code,404);
   });
