@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS public_work_receipts (
   artifact_sha256 TEXT NOT NULL, artifact_bytes INTEGER NOT NULL,
   receipt_json TEXT NOT NULL, created_at INTEGER NOT NULL
 );`;
+export const PUBLIC_WORK_NAMESPACE_INDEX = `CREATE INDEX IF NOT EXISTS public_work_tasks_namespace ON public_work_tasks(namespace_key)`;
 const fail = (status, code, message) => { throw new ServiceError(status, code, message); };
 const check = (condition, message) => { if (!condition) fail(422, 'invalid_public_work', message); };
 const identifier = value => validId(value);

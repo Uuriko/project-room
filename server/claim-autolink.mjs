@@ -25,7 +25,8 @@
 // The webhook secret is never read here as a value for storage and never
 // leaves the process; only its env var NAME is documented (ops__STATE.md).
 import { parsePullRequestUrl, pullLinks, rateLimitUntil } from "./claim-coordination.mjs";
-import { applyPullRequestWebhook, publicNamespaceSqlExclusion, isPublicClaimNamespace, readClaimPullBudget, writeClaimPullBudget } from "./claim-pr-sync.mjs";
+import { applyPullRequestWebhook, isPublicClaimNamespace, readClaimPullBudget, selectClaimShapes, writeClaimPullBudget } from "./claim-pr-sync.mjs";
+import { DATA_DONE, DATA_DONE_REVISION, DATA_UNLINKED_CLAIM, LEGACY_DONE, LEGACY_DONE_REVISION, LEGACY_UNLINKED_CLAIM } from "./work-claim-sqlite.mjs";
 import { emitWorkClaimEvent } from "./work-claim-events.mjs";
 import { MAX_CLAIM_HISTORY } from "./work-claims.mjs";
 import { parseEvent, verifyWebhook, WEBHOOK_BODY_LIMIT } from "./github-app/verify.mjs";
@@ -243,20 +244,54 @@ function discoveryDue(store, repo, nowMs) {
   return !Number.isFinite(nextAt) || nextAt <= nowMs;
 }
 
-function liveClaims(store) {
+function claimView(roomId, item) {
+  return { id: item.id, roomId, state: item.state, owner: item.owner, repo: item.repo ?? null, item };
+}
+
+// Webhook matching knows the claim id already. The lookup is the claim_id
+// index, not a pass over every room's history.
+function claimsForIds(store, ids) {
   const out = [];
-  let roomIds = [];
+  for (const id of new Set(ids)) {
+    let rows = [];
+    try { rows = store.db.prepare("SELECT room_id AS roomId, claim_id AS claimId FROM work_claims WHERE claim_id=?").all(id); }
+    catch (error) { if (/no such table/i.test(error?.message ?? "")) return out; throw error; }
+    for (const row of rows) {
+      if (isPublicClaimNamespace(store, row.roomId)) continue;
+      const item = store.workClaims.get(row.roomId, row.claimId);
+      if (item) out.push(claimView(row.roomId, item));
+    }
+  }
+  return out;
+}
+
+// One page of live claims that still have no pull link. The partial index
+// holds only those rows; the cursor walks the rest on later ticks.
+const unlinkedCursor = new WeakMap();
+function unlinkedClaimPage(store, limit = 200) {
+  const after = unlinkedCursor.get(store) ?? { roomId: "", claimId: "" };
+  const page = where => `${where} AND (room_id > ? OR (room_id = ? AND claim_id > ?))`;
+  let rows = [];
   try {
-    roomIds = store.db.prepare(`SELECT DISTINCT room_id AS roomId FROM work_claims WHERE 1=1${publicNamespaceSqlExclusion(store)}`).all()
-      .filter(row => !isPublicClaimNamespace(store, row.roomId)).map(row => row.roomId);
+    rows = selectClaimShapes(store, {
+      columns: "room_id AS roomId, claim_id AS claimId",
+      dataWhere: page(DATA_UNLINKED_CLAIM),
+      legacyWhere: page(LEGACY_UNLINKED_CLAIM),
+      order: "room_id, claim_id",
+      limit,
+      params: [after.roomId, after.roomId, after.claimId],
+    }).sort((a, b) => String(a.roomId).localeCompare(String(b.roomId)) || String(a.claimId).localeCompare(String(b.claimId))).slice(0, limit);
   } catch (error) {
-    if (/no such table/i.test(error?.message ?? "")) return out;
+    if (/no such table/i.test(error?.message ?? "")) return [];
     throw error;
   }
-  for (const roomId of roomIds) {
-    for (const item of store.workClaims.list(roomId)) {
-      out.push({ id: item.id, roomId, state: item.state, owner: item.owner, repo: item.repo ?? null, item });
-    }
+  if (rows.length < limit) unlinkedCursor.delete(store);
+  else unlinkedCursor.set(store, rows.at(-1));
+  const out = [];
+  for (const row of rows) {
+    if (isPublicClaimNamespace(store, row.roomId)) continue;
+    const item = store.workClaims.get(row.roomId, row.claimId);
+    if (item) out.push(claimView(row.roomId, item));
   }
   return out;
 }
@@ -276,12 +311,13 @@ export async function handlePrWebhookPayload(store, payload, { nowMs = Date.now(
   const repo = typeof payloadRepo === "string" && REPO_PATTERN.test(payloadRepo) ? payloadRepo : parsed.repo;
   if (!REPO_PATTERN.test(repo)) return { ok: false, reason: "bad_repo" };
   recordWebhookDelivery(store, repo, nowMs);
-  const found = findClaimForPull({
+  const hint = {
     branch: typeof pr?.head?.ref === "string" ? pr.head.ref : "",
     title: typeof pr?.title === "string" ? pr.title : "",
     body: typeof pr?.body === "string" ? pr.body : "",
     repo,
-  }, liveClaims(store));
+  };
+  const found = findClaimForPull(hint, claimsForIds(store, parseClaimId(hint).map(candidate => candidate.id)));
   let linked = null;
   let ambiguous = null;
   let settled = [];
@@ -366,7 +402,7 @@ export async function discoverUnlinkedPulls(store, { env = null, fetchImpl = fet
   if (readClaimPullBudget(store) > nowMs) return { ...out, rateLimited: true };
   const access = token === undefined ? githubToken(env ?? liveEnv()) : token;
   const candidates = new Map();
-  for (const entry of liveClaims(store)) {
+  for (const entry of unlinkedClaimPage(store)) {
     if (!LIVE_CLAIM_STATES.has(entry.state) || !entry.owner) continue;
     if (!entry.repo || !REPO_PATTERN.test(entry.repo)) continue;
     if (pullLinks(entry.item).length > 0) continue;
@@ -420,37 +456,38 @@ export function linkDeployToSettledClaims(store, { revision, nowMs = Date.now() 
   const out = { linked: 0 };
   if (typeof revision !== "string" || !SHA40.test(revision)) return { ...out, skipped: "unstamped" };
   if (!store?.db || !store.workClaims) return out;
-  let roomIds = [];
+  let rows = [];
   try {
-    roomIds = store.db.prepare(`SELECT DISTINCT room_id AS roomId FROM work_claims WHERE 1=1${publicNamespaceSqlExclusion(store)}`).all().map(row => row.roomId);
+    rows = selectClaimShapes(store, {
+      columns: "room_id AS roomId, claim_id AS claimId",
+      dataWhere: `${DATA_DONE} AND ${DATA_DONE_REVISION} = ? AND json_extract(item_json, '$.data.deploy.revision') IS NULL`,
+      legacyWhere: `${LEGACY_DONE} AND ${LEGACY_DONE_REVISION} = ? AND json_extract(item_json, '$.deploy.revision') IS NULL`,
+      params: [revision],
+    });
   } catch (error) {
     if (/no such table/i.test(error?.message ?? "")) return out;
     throw error;
   }
   store.workClaims.transaction(() => {
-    for (const roomId of roomIds) {
-      // Deploy revisions are room-board facts; the door's items never
-      // carry one and are never stamped with one.
+    for (const row of rows) {
+      const roomId = row.roomId;
       if (isPublicClaimNamespace(store, roomId)) continue;
-      for (const item of store.workClaims.list(roomId)) {
-        if (item.state !== "done") continue;
-        if (item.revision !== revision) continue;
-        if (item.deploy && item.deploy.revision) continue;
-        const stamped = stampHistory(item, nowMs, "deploy_linked",
-          `Linked deploy revision ${revision}`);
-        const next = Object.freeze({
-          ...item,
-          deploy: Object.freeze({ revision, at: isoOf(nowMs) }),
-          ...stamped,
-          updatedAt: isoOf(nowMs),
-        });
-        store.workClaims.set(roomId, next);
-        emitWorkClaimEvent(store, roomId, {
-          actorId: item.owner ?? "system", item: next, action: "state_changed",
-          atMs: nowMs,
-        });
-        out.linked += 1;
-      }
+      const item = store.workClaims.get(roomId, row.claimId);
+      if (!item || item.state !== "done" || item.revision !== revision || item.deploy?.revision) continue;
+      const stamped = stampHistory(item, nowMs, "deploy_linked",
+        `Linked deploy revision ${revision}`);
+      const next = Object.freeze({
+        ...item,
+        deploy: Object.freeze({ revision, at: isoOf(nowMs) }),
+        ...stamped,
+        updatedAt: isoOf(nowMs),
+      });
+      store.workClaims.set(roomId, next);
+      emitWorkClaimEvent(store, roomId, {
+        actorId: item.owner ?? "system", item: next, action: "state_changed",
+        atMs: nowMs,
+      });
+      out.linked += 1;
     }
   });
   return out;

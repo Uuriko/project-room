@@ -238,10 +238,10 @@ test('static assets and discovery documents do not enter the Durable Object', as
     assert.equal(health.status, 200, await health.clone().text());
     assert.equal(health.headers.get('x-test-do-fetches'), '0');
     assert.equal(health.headers.get('x-test-do-probes'), '0');
-    assert.equal(health.headers.get('x-test-do-job-reads'), '1');
+    assert.equal(health.headers.get('x-test-do-job-reads'), '0');
     assert.match(health.headers.get('server-timing'), /total;dur=/);
     const healthBody = await health.json();
-    assert.deepEqual(healthBody, { status: 'degraded', liveness: 'ok', jobs: { status: 'stale' }, mode: 'cloudflare-staging', deployment: 'staging', emailVerification: 'relaxed-no-mailer', emailVerificationScope: 'worker' });
+    assert.deepEqual(healthBody, { status: 'ok', liveness: 'ok', jobs: { status: 'unknown' }, mode: 'cloudflare-staging', deployment: 'staging', emailVerification: 'relaxed-no-mailer', emailVerificationScope: 'worker' });
 
     const ready = await call('/api/ready', { ip: '192.0.2.9' });
     assert.equal(ready.status, 200, await ready.clone().text());

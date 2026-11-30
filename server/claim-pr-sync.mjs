@@ -1,6 +1,6 @@
 // Poll linked pull requests and settle the claims that carry them.
 //
-// No inbound GitHub webhook is mounted (server/land-queue.mjs). The per-minute
+// No inbound GitHub webhook is mounted (server/land-queue.mjs). The five-minute
 // cron and POST /work-claims/sweep poll instead. applyPullRequestWebhook is
 // the same settlement a verified pull_request webhook calls; it verifies
 // the delivery's HMAC itself before settling (RES-0140).
@@ -36,6 +36,10 @@ import {
   stampVerifiedPullOutcome, usableEtag
 } from "./claim-coordination.mjs";
 import { verifyWebhook } from "./github-app/verify.mjs";
+import {
+  DATA_ACTIVE_CLAIM, DATA_OPEN_LAND, DATA_OPEN_PULL, DATA_PULL_DUE, DATA_UNLINKED_CLAIM, DATA_VERIFY_PULL,
+  LEGACY_ACTIVE_CLAIM, LEGACY_OPEN_LAND, LEGACY_OPEN_PULL, LEGACY_PULL_DUE, LEGACY_UNLINKED_CLAIM, LEGACY_VERIFY_PULL,
+} from "./work-claim-sqlite.mjs";
 
 // #3464: the durable registry decodes stored rows WITHOUT validation while
 // every state-machine touch re-validates, so one stored row with a malformed
@@ -609,43 +613,59 @@ export function publicNamespaceSqlExclusion(store) {
   return " AND NOT EXISTS(SELECT 1 FROM public_work_tasks WHERE namespace_key = work_claims.room_id)" + archivedRoomSqlExclusion(store);
 }
 
-// Live claims with an unsettled pull. SQL keeps the tick off the rest of the
-// registry. The cap is the CPU bound: at most 32 rows are decoded.
-function loadDueClaims(store, nowMs) {
+// One stored shape per statement so the matching partial index is used.
+// A compound OR across both shapes scans every historical claim.
+function selectClaimBranch(store, { columns, where, order = "", limit = null, params = [] }) {
   const exclusion = publicNamespaceSqlExclusion(store);
-  let rows = [];
+  const sql = `SELECT ${columns} FROM work_claims WHERE ${where}${exclusion}${order ? ` ORDER BY ${order}` : ""}${limit == null ? "" : " LIMIT ?"}`;
   try {
-    rows = store.db.prepare(`
-      SELECT room_id AS roomId, claim_id AS claimId
-      FROM work_claims
-      WHERE (
-        json_extract(item_json, '$.data.state') IN ('claimed', 'in_progress', 'blocked')
-        AND typeof(json_extract(item_json, '$.data.pullRequest.url')) = 'text'
-        AND json_extract(item_json, '$.data.pullRequest.outcome') IS NULL
-        AND (json_extract(item_json, '$.data.pullRequest.nextPollAt') IS NULL
-             OR json_extract(item_json, '$.data.pullRequest.nextPollAt') <= ?)
-        AND (json_extract(item_json, '$.data.pullRequest.rateLimitedUntil') IS NULL
-             OR json_extract(item_json, '$.data.pullRequest.rateLimitedUntil') <= ?)${exclusion}
-      ) OR (
-        json_extract(item_json, '$.state') IN ('claimed', 'in_progress', 'blocked')
-        AND typeof(json_extract(item_json, '$.pullRequest.url')) = 'text'
-        AND json_extract(item_json, '$.pullRequest.outcome') IS NULL
-        AND (json_extract(item_json, '$.pullRequest.nextPollAt') IS NULL
-             OR json_extract(item_json, '$.pullRequest.nextPollAt') <= ?)
-        AND (json_extract(item_json, '$.pullRequest.rateLimitedUntil') IS NULL
-             OR json_extract(item_json, '$.pullRequest.rateLimitedUntil') <= ?)${exclusion}
-      )
-      ORDER BY COALESCE(
-        json_extract(item_json, '$.data.pullRequest.nextPollAt'),
-        json_extract(item_json, '$.pullRequest.nextPollAt'),
-        0
-      ) ASC
-      LIMIT ?
-    `).all(nowMs, nowMs, nowMs, nowMs, PULL_CANDIDATE_CAP);
+    return store.db.prepare(sql).all(...params, ...(limit == null ? [] : [limit]));
   } catch (error) {
     if (/no such table/i.test(error?.message ?? "")) return [];
     throw error;
   }
+}
+
+export function selectClaimShapes(store, { columns, dataWhere, legacyWhere, order = "", limit = null, params = [] }) {
+  return [
+    ...selectClaimBranch(store, { columns, where: dataWhere, order, limit, params }),
+    ...selectClaimBranch(store, { columns, where: legacyWhere, order, limit, params }),
+  ];
+}
+
+// The soonest unsettled linked pull, or null when none is waiting. Each
+// shape reads one index row (ORDER BY the indexed due expression LIMIT 1).
+export function openPullNextDue(store) {
+  const read = (due, where) => {
+    const row = selectClaimBranch(store, { columns: `${due} AS due`, where, order: due, limit: 1 });
+    return row.length ? Number(row[0].due) : null;
+  };
+  const dues = [read(DATA_PULL_DUE, DATA_OPEN_PULL), read(LEGACY_PULL_DUE, LEGACY_OPEN_PULL)].filter(value => value != null && Number.isFinite(value));
+  return dues.length ? Math.min(...dues) : null;
+}
+
+// True when a live claim names a repo and still has no pull link.
+export function unlinkedClaimWaiting(store) {
+  const hit = (where) => selectClaimBranch(store, { columns: "1 AS hit", where, limit: 1 }).length > 0;
+  return hit(DATA_UNLINKED_CLAIM) || hit(LEGACY_UNLINKED_CLAIM);
+}
+
+// Live claims with an unsettled pull. SQL keeps the tick off the rest of the
+// registry. The cap is the CPU bound: at most 32 rows are decoded. Each
+// stored shape is limited on its own index, then the two short lists merge:
+// the global soonest 32 are within the soonest 32 of each shape.
+function loadDueClaims(store, nowMs) {
+  const branch = (due, where, poll, rate) => selectClaimBranch(store, {
+    columns: `room_id AS roomId, claim_id AS claimId, ${due} AS due`,
+    where: `${where} AND (${poll} IS NULL OR ${poll} <= ?) AND (${rate} IS NULL OR ${rate} <= ?)`,
+    order: due,
+    limit: PULL_CANDIDATE_CAP,
+    params: [nowMs, nowMs],
+  });
+  const rows = [
+    ...branch(DATA_PULL_DUE, DATA_OPEN_PULL, "json_extract(item_json, '$.data.pullRequest.nextPollAt')", "json_extract(item_json, '$.data.pullRequest.rateLimitedUntil')"),
+    ...branch(LEGACY_PULL_DUE, LEGACY_OPEN_PULL, "json_extract(item_json, '$.pullRequest.nextPollAt')", "json_extract(item_json, '$.pullRequest.rateLimitedUntil')"),
+  ].sort((a, b) => a.due - b.due || String(a.roomId).localeCompare(String(b.roomId)) || String(a.claimId).localeCompare(String(b.claimId))).slice(0, PULL_CANDIDATE_CAP);
   const due = [];
   for (const row of rows) {
     if (isPublicClaimNamespace(store, row.roomId)) continue;
@@ -664,42 +684,17 @@ function loadDueClaims(store, nowMs) {
 // pullVerificationDue both require an unstamped outcome).
 function loadVerificationClaims(store, nowMs, limit) {
   if (!(limit > 0)) return [];
-  const exclusion = publicNamespaceSqlExclusion(store);
-  let rows = [];
-  try {
-    rows = store.db.prepare(`
-      SELECT room_id AS roomId, claim_id AS claimId
-      FROM work_claims
-      WHERE (
-        json_extract(item_json, '$.data.state') = 'done'
-        AND json_extract(item_json, '$.data.deliveryMode') = 'merged'
-        AND typeof(json_extract(item_json, '$.data.pullRequest.url')) = 'text'
-        AND json_extract(item_json, '$.data.pullRequest.outcome') IS NULL
-        AND (json_extract(item_json, '$.data.pullRequest.nextPollAt') IS NULL
-             OR json_extract(item_json, '$.data.pullRequest.nextPollAt') <= ?)
-        AND (json_extract(item_json, '$.data.pullRequest.rateLimitedUntil') IS NULL
-             OR json_extract(item_json, '$.data.pullRequest.rateLimitedUntil') <= ?)${exclusion}
-      ) OR (
-        json_extract(item_json, '$.state') = 'done'
-        AND json_extract(item_json, '$.deliveryMode') = 'merged'
-        AND typeof(json_extract(item_json, '$.pullRequest.url')) = 'text'
-        AND json_extract(item_json, '$.pullRequest.outcome') IS NULL
-        AND (json_extract(item_json, '$.pullRequest.nextPollAt') IS NULL
-             OR json_extract(item_json, '$.pullRequest.nextPollAt') <= ?)
-        AND (json_extract(item_json, '$.pullRequest.rateLimitedUntil') IS NULL
-             OR json_extract(item_json, '$.pullRequest.rateLimitedUntil') <= ?)${exclusion}
-      )
-      ORDER BY COALESCE(
-        json_extract(item_json, '$.data.pullRequest.nextPollAt'),
-        json_extract(item_json, '$.pullRequest.nextPollAt'),
-        0
-      ) ASC
-      LIMIT ?
-    `).all(nowMs, nowMs, nowMs, nowMs, limit);
-  } catch (error) {
-    if (/no such table/i.test(error?.message ?? "")) return [];
-    throw error;
-  }
+  const branch = (due, where, poll, rate) => selectClaimBranch(store, {
+    columns: `room_id AS roomId, claim_id AS claimId, ${due} AS due`,
+    where: `${where} AND (${poll} IS NULL OR ${poll} <= ?) AND (${rate} IS NULL OR ${rate} <= ?)`,
+    order: due,
+    limit,
+    params: [nowMs, nowMs],
+  });
+  const rows = [
+    ...branch(DATA_PULL_DUE, DATA_VERIFY_PULL, "json_extract(item_json, '$.data.pullRequest.nextPollAt')", "json_extract(item_json, '$.data.pullRequest.rateLimitedUntil')"),
+    ...branch(LEGACY_PULL_DUE, LEGACY_VERIFY_PULL, "json_extract(item_json, '$.pullRequest.nextPollAt')", "json_extract(item_json, '$.pullRequest.rateLimitedUntil')"),
+  ].sort((a, b) => a.due - b.due || String(a.roomId).localeCompare(String(b.roomId)) || String(a.claimId).localeCompare(String(b.claimId))).slice(0, limit);
   const due = [];
   for (const row of rows) {
     if (isPublicClaimNamespace(store, row.roomId)) continue;
@@ -750,14 +745,14 @@ function writeSearchState(store, state, nowMs) {
 function heldPullIndex(store) {
   let rows = [];
   try {
-    rows = store.db.prepare(`
-      SELECT room_id AS roomId, claim_id AS claimId,
+    rows = selectClaimShapes(store, {
+      columns: `room_id AS roomId, claim_id AS claimId,
         COALESCE(json_extract(item_json, '$.data.state'), json_extract(item_json, '$.state')) AS state,
         COALESCE(json_extract(item_json, '$.data.pullRequests'), json_extract(item_json, '$.pullRequests'), '[]') AS links,
-        COALESCE(json_extract(item_json, '$.data.pullRequest.url'), json_extract(item_json, '$.pullRequest.url')) AS url
-      FROM work_claims
-      WHERE COALESCE(json_extract(item_json, '$.data.state'), json_extract(item_json, '$.state')) IN ('claimed', 'in_progress', 'blocked')${publicNamespaceSqlExclusion(store)}
-    `).all();
+        COALESCE(json_extract(item_json, '$.data.pullRequest.url'), json_extract(item_json, '$.pullRequest.url')) AS url`,
+      dataWhere: DATA_ACTIVE_CLAIM,
+      legacyWhere: LEGACY_ACTIVE_CLAIM,
+    });
   } catch (error) {
     if (/no such table/i.test(error?.message ?? "")) return new Map();
     throw error;
@@ -1056,12 +1051,13 @@ function closeDeployedClaims(store, nowMs, skipped = null, deadline = Infinity) 
   // is the live revision. That set is small and self-draining — a closed
   // claim is terminal and leaves the candidate set — so it is selected in
   // full each tick and processed in deadline-checked chunks.
-  const pairs = claimCandidatePairs(store, `
-    SELECT room_id AS roomId, claim_id AS claimId FROM work_claims
-    WHERE COALESCE(${fieldText("kind")}, 'work') IN ('land', 'deploy')${publicNamespaceSqlExclusion(store)}
-      AND COALESCE(${fieldText("state")}, 'unclaimed') NOT IN ('done', 'closed')
-      AND (${fieldText("revision")} = ? OR ${fieldText("ci.headSha")} = ?)
-    ORDER BY room_id, rowid`, [SOURCE_REVISION, SOURCE_REVISION]);
+  const pairs = selectClaimShapes(store, {
+    columns: "room_id AS roomId, claim_id AS claimId",
+    dataWhere: `${DATA_OPEN_LAND} AND (json_extract(item_json, '$.data.revision') = ? OR json_extract(item_json, '$.data.ci.headSha') = ?)`,
+    legacyWhere: `${LEGACY_OPEN_LAND} AND (json_extract(item_json, '$.revision') = ? OR json_extract(item_json, '$.ci.headSha') = ?)`,
+    order: "room_id, rowid",
+    params: [SOURCE_REVISION, SOURCE_REVISION],
+  });
   for (let start = 0; start < pairs.length; start += HOUSEKEEPING_CHUNK) {
     if (Date.now() > deadline) return false;
     for (const { roomId, claimId } of pairs.slice(start, start + HOUSEKEEPING_CHUNK)) {
@@ -1122,13 +1118,15 @@ function sweepExpiredClaimLeases(store, nowMs, skipped = null, deadline = Infini
   // exact shape lexicographic order IS chronological order, so the SQL
   // `<=` is precise; any other shape (offsets, date-only, hand-written
   // fixtures) falls through to the JS Date.parse predicate untouched.
-  const leaseText = fieldText("leaseExpiresAt");
-  const pairs = claimCandidatePairs(store, `
-    SELECT room_id AS roomId, claim_id AS claimId FROM work_claims
-    WHERE COALESCE(${fieldText("state")}, 'unclaimed') IN ('claimed', 'in_progress', 'blocked')${publicNamespaceSqlExclusion(store)}
-      AND typeof(${leaseText}) = 'text'
-      AND (${leaseText} NOT GLOB '????-??-??T??:??:??.???Z' OR ${leaseText} <= ?)
-    ORDER BY room_id, rowid`, [new Date(nowMs).toISOString()]);
+  const leaseBound = new Date(nowMs).toISOString();
+  const leaseBranch = (stateWhere, lease) => `${stateWhere} AND typeof(${lease}) = 'text' AND (${lease} NOT GLOB '????-??-??T??:??:??.???Z' OR ${lease} <= ?)`;
+  const pairs = selectClaimShapes(store, {
+    columns: "room_id AS roomId, claim_id AS claimId",
+    dataWhere: leaseBranch(DATA_ACTIVE_CLAIM, "json_extract(item_json, '$.data.leaseExpiresAt')"),
+    legacyWhere: leaseBranch(LEGACY_ACTIVE_CLAIM, "json_extract(item_json, '$.leaseExpiresAt')"),
+    order: "room_id, rowid",
+    params: [leaseBound],
+  });
   let released = 0;
   for (let start = 0; start < pairs.length; start += HOUSEKEEPING_CHUNK) {
     if (Date.now() > deadline) return { complete: false, released };
@@ -1242,9 +1240,10 @@ export function sweepStaleUnclaimedClaims(store, nowMs, { force = false, skipped
   lastStaleSweep.set(store, nowMs);
   let roomIds = [];
   try {
-    roomIds = store.db.prepare(`SELECT DISTINCT room_id AS roomId FROM work_claims
-      WHERE COALESCE(json_extract(item_json, '$.data.state'), json_extract(item_json, '$.state'), 'unclaimed') = 'unclaimed'${publicNamespaceSqlExclusion(store)}`)
-      .all().map(row => row.roomId);
+    // Opt-in rooms only. Scanning every historical claim to discover them
+    // read the whole registry on a tick whose rooms then all declined.
+    roomIds = store.db.prepare(`SELECT room_id AS roomId FROM work_claim_config
+      WHERE json_extract(config_json, '$.staleSweep') = 1`).all().map(row => row.roomId);
   } catch (error) {
     if (/no such table/i.test(error?.message ?? "")) return 0;
     throw error;
@@ -1309,36 +1308,52 @@ export function sweepStaleUnclaimedClaims(store, nowMs, { force = false, skipped
 // instead of re-waking every scheduler tick. Null when no opted-in room
 // holds a candidate. The sweep re-checks every item with isDormantClaim;
 // this probe only decides whether the job wakes.
+const staleDueCache = new WeakMap();
+
 export function staleSweepDueAt(store, _nowMs) {
   if (!store?.db || !store.workClaims) return null;
-  let row;
+  const generation = `${store.db.claimDueGeneration ?? 0}:${lastStaleSweep.get(store) ?? ""}`;
+  const cached = staleDueCache.get(store);
+  if (cached && cached.generation === generation) return cached.due;
+  let due = null;
   try {
-    row = store.db.prepare(`SELECT MIN(CAST(ROUND(unixepoch(activity, 'subsec') * 1000) AS INTEGER)) AS activityMs
-      FROM (
-        SELECT MAX(
-            COALESCE(json_extract(item_json, '$.data.updatedAt'), json_extract(item_json, '$.updatedAt'), ''),
-            COALESCE(json_extract(item_json, '$.data.history[#-1].at'), json_extract(item_json, '$.history[#-1].at'), '')
-          ) AS activity
-        FROM work_claims
-        JOIN work_claim_config ON work_claim_config.room_id = work_claims.room_id
-        WHERE json_extract(work_claim_config.config_json, '$.staleSweep') = 1${publicNamespaceSqlExclusion(store)}
-          AND COALESCE(json_extract(item_json, '$.data.state'), json_extract(item_json, '$.state')) = 'unclaimed'
-          AND NOT EXISTS (
-            SELECT 1 FROM json_each(COALESCE(json_extract(item_json, '$.data.tags'), json_extract(item_json, '$.tags'), '[]'))
-            WHERE LOWER(CAST(value AS TEXT)) = 'never-sweep'
-          )
-      )`).get();
+    const rooms = store.db.prepare(`SELECT room_id AS roomId FROM work_claim_config
+      WHERE json_extract(config_json, '$.staleSweep') = 1`).all();
+    let earliest = null;
+    for (const { roomId } of rooms) {
+      if (isPublicClaimNamespace(store, roomId)) continue;
+      const row = store.db.prepare(`SELECT MIN(CAST(ROUND(unixepoch(activity, 'subsec') * 1000) AS INTEGER)) AS activityMs
+        FROM (
+          SELECT MAX(
+              COALESCE(json_extract(item_json, '$.data.updatedAt'), json_extract(item_json, '$.updatedAt'), ''),
+              COALESCE(json_extract(item_json, '$.data.history[#-1].at'), json_extract(item_json, '$.history[#-1].at'), '')
+            ) AS activity
+          FROM work_claims
+          WHERE room_id = ?
+            AND COALESCE(json_extract(item_json, '$.data.state'), json_extract(item_json, '$.state')) = 'unclaimed'
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(COALESCE(json_extract(item_json, '$.data.tags'), json_extract(item_json, '$.tags'), '[]'))
+              WHERE LOWER(CAST(value AS TEXT)) = 'never-sweep'
+            )
+        )`).get(roomId);
+      if (row?.activityMs == null) continue;
+      const at = Number(row.activityMs);
+      if (!Number.isFinite(at)) continue;
+      earliest = earliest == null ? at : Math.min(earliest, at);
+    }
+    if (earliest != null) {
+      due = earliest + STALE_UNCLAIMED_DAYS * 24 * 3600 * 1000;
+      const last = lastStaleSweep.get(store);
+      if (typeof last === "number" && Number.isFinite(last)) due = Math.max(due, last + STALE_SWEEP_INTERVAL_MS);
+    }
   } catch {
     // Fail soft like the scheduler's other due probes (jobs.mjs read()):
     // a probe error must never disable the whole claim-prs job, pull
     // requests included. The probe's SQL is pinned by unit tests against
     // a real store, so a regression there fails loudly in tests instead.
-    return null;
+    due = null;
   }
-  if (!row || row.activityMs == null) return null;
-  let due = Number(row.activityMs) + STALE_UNCLAIMED_DAYS * 24 * 3600 * 1000;
-  const last = lastStaleSweep.get(store);
-  if (typeof last === "number" && Number.isFinite(last)) due = Math.max(due, last + STALE_SWEEP_INTERVAL_MS);
+  staleDueCache.set(store, { generation, due });
   return due;
 }
 

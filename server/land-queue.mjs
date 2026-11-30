@@ -94,6 +94,8 @@ export const landQueueSchema = `
     UNIQUE (room_id, repo, pr_number)
   );
   CREATE INDEX IF NOT EXISTS land_queue_due ON land_queue(updated_at);
+  CREATE INDEX IF NOT EXISTS land_queue_open_poll ON land_queue(COALESCE(next_poll_at, 0)) WHERE merged_sha IS NULL AND closed = 0;
+  CREATE INDEX IF NOT EXISTS land_queue_rate_limit ON land_queue(rate_limited_until) WHERE rate_limited_until IS NOT NULL;
   -- B6 idempotency audit: caller-supplied requestId ledger for the mutating
   -- land-queue calls. Keyed on (room_id, request_id); a replay returns the
   -- stored 2xx response byte-identical. status 0 = first call still running.

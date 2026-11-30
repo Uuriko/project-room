@@ -45,7 +45,7 @@ import { SOURCE_REVISION, BUILD_ID } from '../server/version.mjs';
 import { edgePublicResponse, workerErrorBody, workerErrorResponse } from './edge-public.mjs';
 import { edgeAnonymousMcpResponse, edgeMcpApplies } from './edge-mcp.mjs';
 import { runtimeTiming, appDurationMs, logRoomRequest, requestPath, withServerTiming } from './request-timing.mjs';
-import { HEALTH_PROBE_TIMEOUT_MS, createHealthProbe, healthCacheMs, healthLivenessResponse, readyProbeResponse, jobHealthSnapshotStatus, workerLivenessResponse } from './health-probe.mjs';
+import { HEALTH_PROBE_TIMEOUT_MS, createHealthProbe, healthLivenessResponse, readyProbeResponse, workerLivenessResponse } from './health-probe.mjs';
 import { exportNdjsonConsistentStream, operatorExportResponse } from '../server/room-export.mjs';
 import { operatorRestoreResponse, operatorRestoreFromBackupResponse } from '../server/restore-ndjson.mjs';
 import { flushRoomGuide, installGuideCommandHook } from '../server/room-guide.mjs';
@@ -54,7 +54,6 @@ import { createWakeAdapters } from '../server/wake-adapters.mjs';
 // One probe per isolate. Concurrent health checks during a cold start share
 // it; a finished probe does not cache, so the next check sees a fresh answer.
 const durableObjectHealth = createHealthProbe();
-const durableObjectJobsHealth = createHealthProbe();
 
 // Let a request that arrived while this cron RPC was queued run before the
 // job's synchronous work closes the input gate again.
@@ -776,7 +775,7 @@ export class ProjectRoom extends DurableObject {
   }
   // Fast safety-net RPC. Slow jobs each get their own invocation below.
   // Reading storage wakes the object, so the Worker cron cannot check "is
-  // anything due?" without this wake. The cron stays at 30 minutes.
+  // anything due?" without this wake. The cron stays at two hours.
   async ensureJobAlarm() {
     if(!this.paused && this.store)this.store.assertRestoreAdmitted();
     if (this.paused || !this.store) return { skipped: "paused", armed: false };
@@ -924,6 +923,15 @@ export default {
       });
       return finish(new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }), 'worker');
     }
+    // Public version is the same module stamp. It used to enter the Durable
+    // Object (and its SQLite) on every monitor poll. The worker door remains
+    // /api/version/worker and still names the object id.
+    if ((url.pathname === '/api/version' || url.pathname === '/api/version/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const deployment = env.ROOM_DEPLOYMENT === 'production' || env.ROOM_DEPLOYMENT === 'staging' ? { deployment: env.ROOM_DEPLOYMENT } : {};
+      const mode = env.ROOM_SERVICE_MODE ?? 'cloudflare-staging';
+      const body = JSON.stringify({ status: 'ok', mode, sourceRevision: SOURCE_REVISION, buildId: BUILD_ID, ...deployment });
+      return finish(new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }), 'worker');
+    }
     if (maintenanceEnabled(env.ROOM_MAINTENANCE)) return finish(maintenanceResponse(request), 'worker');
     // HTML, script, and discovery documents are static. Answering them here
     // keeps a cold or busy Durable Object from blanking the page.
@@ -972,23 +980,12 @@ export default {
     }
     // HTTP200 describes Worker liveness; bounded job health grades service health.
     if ((healthPath === '/api/health' || isHealthAliasPath(url.pathname)) && (request.method === 'GET' || request.method === 'HEAD')) {
-      // #3272: report the mailer state exactly as the DO's server does —
-      // magicLinkMailerFromEnv(env) non-null is the same derivation the
-      // Durable Object constructor uses to build its mailer (above), so the
-      // Worker liveness answer and the handler can never disagree about
-      // whether email gates are enforced or relaxed.
+      // Liveness is this Worker. Job health stays on /api/health/jobs, and
+      // storage readiness stays on /api/ready. Neither fact is required to
+      // answer "the process is up", and reading them woke the only Durable
+      // Object on every monitor poll.
       const emailVerification = magicLinkMailerFromEnv(env) ? 'enforced' : 'relaxed-no-mailer';
-      const response = await durableObjectJobsHealth({
-        start: async () => jobHealthResponse(await env.ROOM.getByName('invite-only-pilot').readJobHealth()),
-        timeoutMs: HEALTH_PROBE_TIMEOUT_MS,
-        // ROOM_HEALTH_JOBS_CACHE_MS (off by default): skip the Durable Object RPC
-        // for that long after a good job-health read in this isolate.
-        cacheMs: healthCacheMs(env.ROOM_HEALTH_JOBS_CACHE_MS),
-        waitUntil: ctx?.waitUntil?.bind(ctx),
-        onSnapshot: snapshot => workerLivenessResponse(request, { mode, deployment, emailVerification, jobsStatus: jobHealthSnapshotStatus(snapshot) }),
-        onUnready: jobsStatus => workerLivenessResponse(request, { mode, deployment, emailVerification, jobsStatus })
-      });
-      return finish(response, 'worker');
+      return finish(workerLivenessResponse(request, { mode, deployment, emailVerification, probed: false }), 'worker');
     }
     // Readiness is SELECT 1 on invite-only-pilot, bounded by the probe budget.
     // A cold constructor must not turn this check into room_unavailable.
@@ -1061,7 +1058,7 @@ export default {
     catch { message.setReject(emailRoutingRejections.unavailable); }
   },
 
-  // Safety-net cron (wrangler production trigger is every 30 minutes).
+  // Safety-net cron (wrangler production trigger is every two hours).
   // Reading Durable Object storage always wakes it, so this handler cannot
   // ask "is anything due?" from the Worker. Fast work re-arms its alarm;
   // each slow job then runs in a separate RPC, with due checks in the object.

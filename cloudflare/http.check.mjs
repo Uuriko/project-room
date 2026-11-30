@@ -91,12 +91,9 @@ test('shared HTTP service on Workers: secure cookie, invitation, guest message, 
     assert.equal((await json(webhook, 404)).error.code, 'not_found');
     assert.equal((await json(await call('/api/health'))).mode, 'cloudflare-staging');
     const version = await json(await call('/api/version'));
-    // r56: storage.valueLimitBytes is the Durable Object's SQLite value limit,
-    // read without a write; it follows the workerd build (2,200,000 on the
-    // repo pin, 8,388,642 on 1.20261018.1), so only its shape is fixed here.
-    const { storage, ...versionFields } = version;
-    assert.deepEqual(versionFields, { status: 'ok', mode: 'cloudflare-staging', sourceRevision: 'unstamped', buildId: 'unstamped' });
-    assert.ok(Number.isSafeInteger(storage?.valueLimitBytes) && storage.valueLimitBytes >= 2_000_000, JSON.stringify(storage));
+    // The Worker answers /api/version from the module stamp. The SQLite value
+    // limit stays on the Node handler, which is the process that opens the file.
+    assert.deepEqual(version, { status: 'ok', mode: 'cloudflare-staging', sourceRevision: 'unstamped', buildId: 'unstamped' });
     const versionHead = await call('/api/version', { method: 'HEAD' });
     assert.equal(versionHead.status, 200); assert.equal(await versionHead.text(), '');
     const healthHead = await call('/api/health', { method: 'HEAD' });
@@ -168,7 +165,7 @@ test('shared HTTP service on Workers: secure cookie, invitation, guest message, 
     }
     const healthShape = async path => json(await call(path));
     const leftoverHealth = await healthShape('/room/health');
-    assert.deepEqual(leftoverHealth, { status: 'degraded', liveness: 'ok', jobs: { status: 'stale' }, mode: 'cloudflare-staging', emailVerification: 'relaxed-no-mailer', emailVerificationScope: 'worker' });
+    assert.deepEqual(leftoverHealth, { status: 'ok', liveness: 'ok', jobs: { status: 'unknown' }, mode: 'cloudflare-staging', emailVerification: 'relaxed-no-mailer', emailVerificationScope: 'worker' });
     assert.deepEqual(leftoverHealth, await healthShape('/api/health'));
     assert.deepEqual(await healthShape('/api/healthz'), leftoverHealth);
     assert.deepEqual(await healthShape('/healthz'), leftoverHealth);
@@ -497,7 +494,7 @@ test('getdasha entry and canonical browser app share identities, rooms and invit
   assert.equal(productionVars.ROOM_ORIGIN, 'https://room.trydemigod.com');
   assert.equal(productionVars["ROOM_DEPLOYMENT"], 'production');
   assert.deepEqual(release.triggers.crons, []);
-  assert.deepEqual(release.env.production.triggers.crons, ['*/30 * * * *']);
+  assert.deepEqual(release.env.production.triggers.crons, ['17 */2 * * *']);
   // Isolated staging owns its Durable Object. It must not inherit the entry
   // binding that points at production, and it must not take the public routes.
   assert.equal(release.name, 'project-room-staging');

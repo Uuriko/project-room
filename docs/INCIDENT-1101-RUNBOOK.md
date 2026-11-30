@@ -21,7 +21,7 @@ The probe's `do-rpc-fail` verdict is a failure-domain clue, not a root-cause pro
 
 ## Blast radius
 
-The production safety-net cron (`*/30 * * * *` in wrangler) makes one RPC,
+The production safety-net cron (`17 */2 * * *` in wrangler) makes one RPC,
 `ensureJobAlarm`, into the single `invite-only-pilot` Durable Object. Due
 webhook, land, and claim work runs from that object's alarm. While the DO is
 down: no serving, no alarm or cron writes, and — because job heartbeats are

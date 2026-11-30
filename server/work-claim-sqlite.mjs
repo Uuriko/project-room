@@ -79,9 +79,67 @@ const inboxOwner = `json_extract(${inboxData}, '$.owner')`;
 const inboxState = `json_extract(${inboxData}, '$.state')`;
 const inboxReviewCandidate = `COALESCE(${inboxState}, 'unclaimed') NOT IN ('done','closed')
   AND json_array_length(json_extract(${inboxData}, '$.tags')) > 0`;
+// Hot schedulers used to OR these two stored shapes in one statement. SQLite
+// then scanned every historical claim, and every scanned row counts toward
+// the Durable Object rows_read budget. Each predicate matches one partial
+// index exactly; callers query the shapes separately.
+export const DATA_ACTIVE_CLAIM = `json_extract(item_json, '$.data.state') IN ('claimed', 'in_progress', 'blocked')`;
+export const LEGACY_ACTIVE_CLAIM = `json_type(item_json, '$.v') IS NULL AND json_extract(item_json, '$.state') IN ('claimed', 'in_progress', 'blocked')`;
+export const DATA_OPEN_PULL = `${DATA_ACTIVE_CLAIM}
+  AND typeof(json_extract(item_json, '$.data.pullRequest.url')) = 'text'
+  AND json_extract(item_json, '$.data.pullRequest.outcome') IS NULL`;
+export const LEGACY_OPEN_PULL = `${LEGACY_ACTIVE_CLAIM}
+  AND typeof(json_extract(item_json, '$.pullRequest.url')) = 'text'
+  AND json_extract(item_json, '$.pullRequest.outcome') IS NULL`;
+export const DATA_PULL_DUE = `COALESCE(json_extract(item_json, '$.data.pullRequest.nextPollAt'), 0)`;
+export const LEGACY_PULL_DUE = `COALESCE(json_extract(item_json, '$.pullRequest.nextPollAt'), 0)`;
+export const DATA_UNLINKED_CLAIM = `${DATA_ACTIVE_CLAIM}
+  AND typeof(json_extract(item_json, '$.data.repo')) = 'text'
+  AND (json_extract(item_json, '$.data.pullRequests') IS NULL OR json_array_length(json_extract(item_json, '$.data.pullRequests')) = 0)
+  AND json_extract(item_json, '$.data.pullRequest.url') IS NULL`;
+export const LEGACY_UNLINKED_CLAIM = `${LEGACY_ACTIVE_CLAIM}
+  AND typeof(json_extract(item_json, '$.repo')) = 'text'
+  AND (json_extract(item_json, '$.pullRequests') IS NULL OR json_array_length(json_extract(item_json, '$.pullRequests')) = 0)
+  AND json_extract(item_json, '$.pullRequest.url') IS NULL`;
+export const DATA_OPEN_LAND = `COALESCE(json_extract(item_json, '$.data.kind'), 'work') IN ('land', 'deploy')
+  AND COALESCE(json_extract(item_json, '$.data.state'), 'unclaimed') NOT IN ('done', 'closed')`;
+export const LEGACY_OPEN_LAND = `json_type(item_json, '$.v') IS NULL
+  AND COALESCE(json_extract(item_json, '$.kind'), 'work') IN ('land', 'deploy')
+  AND COALESCE(json_extract(item_json, '$.state'), 'unclaimed') NOT IN ('done', 'closed')`;
+export const DATA_DONE = `json_extract(item_json, '$.data.state') = 'done'`;
+export const LEGACY_DONE = `json_type(item_json, '$.v') IS NULL AND json_extract(item_json, '$.state') = 'done'`;
+export const DATA_DONE_REVISION = `json_extract(item_json, '$.data.revision')`;
+export const LEGACY_DONE_REVISION = `json_extract(item_json, '$.revision')`;
+export const DATA_VERIFY_PULL = `json_extract(item_json, '$.data.state') = 'done'
+  AND json_extract(item_json, '$.data.deliveryMode') = 'merged'
+  AND typeof(json_extract(item_json, '$.data.pullRequest.url')) = 'text'
+  AND json_extract(item_json, '$.data.pullRequest.outcome') IS NULL`;
+export const LEGACY_VERIFY_PULL = `json_type(item_json, '$.v') IS NULL
+  AND json_extract(item_json, '$.state') = 'done'
+  AND json_extract(item_json, '$.deliveryMode') = 'merged'
+  AND typeof(json_extract(item_json, '$.pullRequest.url')) = 'text'
+  AND json_extract(item_json, '$.pullRequest.outcome') IS NULL`;
+
+export function bumpClaimDueCache(db) {
+  if (db) db.claimDueGeneration = (db.claimDueGeneration ?? 0) + 1;
+}
+
 export const workClaimInboxIndexSchema = `
   CREATE INDEX IF NOT EXISTS work_claim_inbox_owner ON work_claims(room_id, ${inboxOwner});
   CREATE INDEX IF NOT EXISTS work_claim_inbox_review ON work_claims(room_id) WHERE ${inboxReviewCandidate};
+  CREATE INDEX IF NOT EXISTS work_claims_data_open_pr ON work_claims(${DATA_PULL_DUE}) WHERE ${DATA_OPEN_PULL};
+  CREATE INDEX IF NOT EXISTS work_claims_legacy_open_pr ON work_claims(${LEGACY_PULL_DUE}) WHERE ${LEGACY_OPEN_PULL};
+  CREATE INDEX IF NOT EXISTS work_claims_data_unlinked ON work_claims(room_id, claim_id) WHERE ${DATA_UNLINKED_CLAIM};
+  CREATE INDEX IF NOT EXISTS work_claims_legacy_unlinked ON work_claims(room_id, claim_id) WHERE ${LEGACY_UNLINKED_CLAIM};
+  CREATE INDEX IF NOT EXISTS work_claims_data_active ON work_claims(room_id, claim_id) WHERE ${DATA_ACTIVE_CLAIM};
+  CREATE INDEX IF NOT EXISTS work_claims_legacy_active ON work_claims(room_id, claim_id) WHERE ${LEGACY_ACTIVE_CLAIM};
+  CREATE INDEX IF NOT EXISTS work_claims_data_open_land ON work_claims(room_id, claim_id) WHERE ${DATA_OPEN_LAND};
+  CREATE INDEX IF NOT EXISTS work_claims_legacy_open_land ON work_claims(room_id, claim_id) WHERE ${LEGACY_OPEN_LAND};
+  CREATE INDEX IF NOT EXISTS work_claims_data_verify_pull ON work_claims(${DATA_PULL_DUE}) WHERE ${DATA_VERIFY_PULL};
+  CREATE INDEX IF NOT EXISTS work_claims_legacy_verify_pull ON work_claims(${LEGACY_PULL_DUE}) WHERE ${LEGACY_VERIFY_PULL};
+  CREATE INDEX IF NOT EXISTS work_claims_by_claim_id ON work_claims(claim_id);
+  CREATE INDEX IF NOT EXISTS work_claims_data_done_revision ON work_claims(${DATA_DONE_REVISION}) WHERE ${DATA_DONE};
+  CREATE INDEX IF NOT EXISTS work_claims_legacy_done_revision ON work_claims(${LEGACY_DONE_REVISION}) WHERE ${LEGACY_DONE};
 `;
 const inboxFields = ["id", "state", "owner", "supersededBy", "tags", "reviews",
   "claimedAt", "revision", "deliveryGeneration", "pullRequest", "pullRequests"];
@@ -237,6 +295,7 @@ export function createDurableWorkClaimRegistry(db, { now = () => Date.now(), tra
       if (!item || typeof item.id !== "string") throw new TypeError("work claim item needs an id");
       if(typeof beforeSet==='function')beforeSet(roomId,item);
       upsert.run(roomId, item.id, JSON.stringify(encodeRow(WORK_CLAIM_ROW_KIND, capForStorage(roomId, item))), now());
+      bumpClaimDueCache(db);
       if (typeof onChange === "function") onChange(roomId);
       return item;
     },
@@ -288,6 +347,7 @@ export function createDurableWorkClaimRegistry(db, { now = () => Date.now(), tra
       // a later claim reusing the id can never inherit a predecessor's
       // stamps through the reunion read.
       if (spillAvailable()) deleteSpill.run(roomId, id);
+      bumpClaimDueCache(db);
       if (typeof onChange === "function") onChange(roomId);
     },
     configure(roomId, config) {
@@ -295,6 +355,7 @@ export function createDurableWorkClaimRegistry(db, { now = () => Date.now(), tra
         if (typeof beforeWrite === "function") beforeWrite(roomId);
         if (typeof config !== "object" || Array.isArray(config)) throw new Error("room work-claim config must be an object");
         upsertConfig.run(roomId, JSON.stringify({ ...rawConfig(roomId), ...config }), now());
+        bumpClaimDueCache(db);
       }
       return roomWorkClaimConfig({ workClaims: rawConfig(roomId) });
     },

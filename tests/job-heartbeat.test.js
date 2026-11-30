@@ -73,7 +73,7 @@ test("every worker job has a heartbeat entry and its cadence", () => {
     "retention", "integrity", "public-read-model", "public-work-reseed", "escrow-epochs", "room-backup", "wake-stale-prune", "patrol",
     "project-map", "store-growth"
   ]);
-  assert.deepEqual(CRON_JOBS.map(job => job.periodSeconds), [60, 60, 60, 60, 60, 60, 3600, 3600, 60, 60, 60, 86400, 3600, 60, 60, 3600]);
+  assert.deepEqual(CRON_JOBS.map(job => job.periodSeconds), [60, 60, 60, 60, 300, 300, 7200, 7200, 60, 60, 60, 86400, 3600, 60, 60, 7200]);
 });
 
 test("runCronJobs runs one job at a time and yields between them", async () => {
@@ -546,11 +546,16 @@ test("Room request boundary contains DO failures without leaking or replaying", 
   assert.equal(shellAttempts, 0);
   assert.equal(shell.status, 404);
   assert.doesNotMatch(await shell.text(), /private|secret/);
+  for (const path of [origin + "/api/version", "https://www.getdasha.com/room/api/version"]) {
+    let attempts = 0;
+    const env = { ROOM_ORIGIN: origin, ROOM: { getByName() { attempts++; throw new Error("private constructor detail token=secret"); } } };
+    const res = await worker.fetch(new Request(path, { headers: { "CF-Connecting-IP": "192.0.2.1" } }), env);
+    assert.equal(res.status, 200, path);
+    assert.equal(attempts, 0, path);
+    assert.equal((await res.json()).status, "ok");
+  }
   for (const getStub of failures) for (const [method, url, json] of [
-    ["HEAD", origin + "/api/version", true],
-    ["GET", origin + "/api/version", true], ["POST", origin + "/api/rooms", true],
-    ["GET", origin + "/room/api/version", true],
-    ["GET", "https://www.getdasha.com/room/api/version", true],
+    ["POST", origin + "/api/rooms", true],
     ["POST", "https://www.getdasha.com/room/mcp", true]
   ]) {
     let attempts = 0, fetches = 0;
@@ -582,10 +587,13 @@ test("Room outage containment preserves guards and maintenance before DO access"
   const env = { ROOM_ORIGIN: origin, ROOM: { getByName() { assert.fail("must not access DO"); } } };
   for (const [url, ip, status] of [
     ["https://wrong.example/api/version", "192.0.2.1", 403],
-    [origin + "/api/version", "invalid", 403], [origin + "/api/version", "", 403],
+    [origin + "/api/version", "invalid", 200], [origin + "/api/version", "", 200],
     ["https://www.getdasha.com/roommates", "192.0.2.1", 404]
   ]) assert.equal((await worker.fetch(new Request(url, { headers: { "CF-Connecting-IP": ip } }), env)).status, status);
-  const paused = await worker.fetch(new Request(origin + "/api/version"), { ...env, ROOM_MAINTENANCE: "1" });
+  const versionDuringMaintenance = await worker.fetch(new Request(origin + "/api/version"), { ...env, ROOM_MAINTENANCE: "1" });
+  assert.equal(versionDuringMaintenance.status, 200);
+  assert.equal((await versionDuringMaintenance.json()).status, "ok");
+  const paused = await worker.fetch(new Request(origin + "/api/rooms/commons", { headers: { "CF-Connecting-IP": "192.0.2.1" } }), { ...env, ROOM_MAINTENANCE: "1" });
   assert.equal(paused.status, 503);
   assert.equal((await paused.json()).error.code, "maintenance");
 });
@@ -603,7 +611,7 @@ test("Room boundary passes responses through and retains trusted forwarding head
       assert.equal(request.headers.get("x-forwarded-for"), null);
       return expected;
     } }; } } };
-    const response = await worker.fetch(new Request(origin + "/api/version", { headers: {
+    const response = await worker.fetch(new Request(origin + "/api/rooms/commons", { headers: {
       "CF-Connecting-IP": "192.0.2.1", "X-Room-Visitor-IP": "203.0.113.1", "X-Real-IP": "203.0.113.1", "X-Forwarded-For": "203.0.113.1"
     } }), env);
     // Headers on a Response are immutable, so timing is a new response that

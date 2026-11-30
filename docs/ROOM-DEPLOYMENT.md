@@ -16,7 +16,7 @@ Three Workers run the same code. Only one of them owns production data.
 | Script | Role | How it is reached |
 | --- | --- | --- |
 | `project-room-stage` | Isolated staging. Its own Durable Object. No `script_name` on `ROOM`. | `https://project-room-stage.getdasha.workers.dev` only. No custom domain. |
-| `project-room` | Canonical production. Owns the live Durable Object, the every-30-minutes cron (`*/30 * * * *`), and `room.trydemigod.com`. | `wrangler deploy --env production` |
+| `project-room` | Canonical production. Owns the live Durable Object, the every-two-hours cron (`17 */2 * * *`), and `room.trydemigod.com`. | `wrangler deploy --env production` |
 | `project-room-staging` | Public entry for `getdasha.com/room`. Forwards to the production Durable Object with `script_name: project-room`. | `wrangler deploy` with no `--env` |
 
 The entry script is still named `project-room-staging`. That name is historical. Do not rename the deployed script: the getdasha route and email routing are bound to it. `wrangler.jsonc` cannot carry comments (`JSON.parse` reads it), so this page and `cloudflare/README.md` are where the role is named. The entry's role is entry, not a second room.

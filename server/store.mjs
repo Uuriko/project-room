@@ -30,7 +30,7 @@ import { selectedMessageRecord, messageRepository } from "./message-repository.m
 import { invalidateEditedAssistantInput, invokeFromPlainPost } from './room-assistant.mjs';
 import { dmEventVisibility, dmConsentEventVisible } from "./dm-event-visibility.mjs";
 import { publicWorkClaimFenceSchema, verifyPublicWorkClaimFence } from "./public-work-claim-fence.mjs";
-import { PublicWorkClaims, publicWorkClaimsSchema } from "./public-work-claims.mjs";
+import { PublicWorkClaims, publicWorkClaimsSchema, PUBLIC_WORK_NAMESPACE_INDEX } from "./public-work-claims.mjs";
 import { PublicWorkReviews, publicWorkReviewsSchema } from "./public-work-reviews.mjs";
 import { PublicWorkSuccessors, publicWorkSuccessorsSchema } from "./public-work-successors.mjs";
 import { PublicWorkSettlement, publicWorkSettlementSchema } from "./public-work-settlement.mjs";
@@ -1088,7 +1088,7 @@ function roomSchemaStamp() {
     humanPushSchema, humanPushPrefsSchema, quarantineThreadSplitSchema, slaBreachAlertSchema, inboxHandoffSchema,
     inboxHandoffRoomSchema, handoffEnvelopeSchema, agentPluginSchema, inboxCollabSchema,
     moderationSchema, accountTermsSchema, publicAbuseSchema, publicUnpublishSchema,
-    bountyEscrowSchema, projectOffersSchema, demigodOffersSchema, demigodContractsSchema, buyerSignoffSchema, trialTaskSchema, publicWorkClaimsSchema,
+    bountyEscrowSchema, projectOffersSchema, demigodOffersSchema, demigodContractsSchema, buyerSignoffSchema, trialTaskSchema, publicWorkClaimsSchema, PUBLIC_WORK_NAMESPACE_INDEX,
     publicWorkClaimFenceSchema, publicWorkReviewsSchema, publicWorkSuccessorsSchema, publicWorkSettlementSchema,
     accessRequestSchema, pairingSchema, membershipDelegationSchema, membershipDelegationJournalSchema,
     ownerDelegateSchema, agentRoomSchema, oauthPendingSchema, gmailSchema, requestRunSchema, reviewRuntimeSchema, roomAssistantSchema,
@@ -2004,6 +2004,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       this.publicWorkClaims.verifySchema({ allowAbsent: true });
       verifyPublicWorkClaimFence(this.db, { allowAbsent: true });
       this.db.exec(publicWorkClaimsSchema);
+      this.db.exec(PUBLIC_WORK_NAMESPACE_INDEX);
       this.db.exec(publicWorkClaimFenceSchema);
       this.publicWorkClaims.verifySchema();
       verifyPublicWorkClaimFence(this.db);

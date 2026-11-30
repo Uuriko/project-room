@@ -637,7 +637,10 @@ export class Pairing {
         try {
           const item = JSON.parse(row.item_json);
           const changed = rewriteMember(item, retired, kept);
-          if (changed) this.db.prepare("UPDATE work_claims SET item_json=? WHERE room_id=? AND claim_id=?").run(JSON.stringify(item), roomId, row.claim_id);
+          if (changed) {
+            this.db.prepare("UPDATE work_claims SET item_json=? WHERE room_id=? AND claim_id=?").run(JSON.stringify(item), roomId, row.claim_id);
+            this.db.claimDueGeneration = (this.db.claimDueGeneration ?? 0) + 1;
+          }
         } catch { /* skip a row that is not an object */ }
       }
     }

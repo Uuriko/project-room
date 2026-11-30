@@ -9888,10 +9888,11 @@ paths:
     get:
       summary: Liveness
       description: >-
-        Open (also HEAD). HTTP 200 reports liveness. Node returns `status: ok`;
-        Worker adds `liveness: ok` and `jobs.status`, with `status: degraded`
-        when its bounded job-health probe is unhealthy, unknown, or times out.
-        Use `/api/health/jobs` for job details and `/api/ready` for storage readiness.
+        Open (also HEAD). HTTP 200 reports liveness and does not read the
+        Durable Object. Node returns `status: ok`. The Worker adds
+        `liveness: ok` and `jobs.status: unknown` (job detail is not probed
+        here). Use `/api/health/jobs` for job details and `/api/ready` for
+        storage readiness.
         `emailVerification` is `enforced` when a
         magic-link mailer is configured, or `relaxed-no-mailer` when it is not
         and the email-verification gates follow the agent-invites escape hatch.
