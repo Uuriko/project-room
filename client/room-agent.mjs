@@ -487,6 +487,21 @@ export class RoomAgentClient {
     }
     return value;
   }
+  listDecisionWork({signal} = {}) {
+    return this.#request("/decision-gates?focus=work",undefined,signal);
+  }
+  advanceDecisionAssignments(askId,expectedRevision,{signal} = {}) {
+    if (!validId(askId)) throw new Error("Select one original Ask");
+    return this.#request("/decision-gates/" + encodeURIComponent(askId) + "/assignments", {action:"advance",expectedRevision},signal);
+  }
+  readDecisionGate(askId, { signal } = {}) {
+    if (!validId(askId)) throw new Error("Select one original Ask");
+    return this.#request("/decision-gates/" + encodeURIComponent(askId), undefined, signal);
+  }
+  actOnDecision(askId, body, { signal } = {}) {
+    if (!validId(askId)) throw new Error("Select one original Ask");
+    return this.#request("/decision-gates/" + encodeURIComponent(askId) + "/execution", body, signal);
+  }
   async reportMacCapability(report, { signal } = {}) {
     return await this.#request("/mac-capability", report, signal);
   }

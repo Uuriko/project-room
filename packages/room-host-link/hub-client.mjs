@@ -96,6 +96,20 @@ export class HubClient {
     }
   }
 
+  agentWork() { return this.#call(signal => this.#agent.agentWork({signal})); }
+  listDecisionWork() { return this.#call(signal => this.#agent.listDecisionWork({signal})); }
+  advanceDecisionAssignments(askId,revision) {
+    return this.#call(signal => this.#agent.advanceDecisionAssignments(askId,revision,{signal}));
+  }
+  readDecisionGate(askId) {
+    return this.#call(signal => this.#agent.readDecisionGate(askId,{signal}));
+  }
+  actOnDecision(askId, body) {
+    return this.#call(signal => this.#agent.actOnDecision(askId,body,{signal}));
+  }
+  readDecisionAsk(requestMessageId) {
+    return this.#call(signal => this.#agent.replyContext(requestMessageId,{view:"compact",limit:1,signal}));
+  }
   async readAsk(requestMessageId) {
     if (!validId(requestMessageId))
       throw new HubError(422, "invalid_request_message_id");
