@@ -55,6 +55,7 @@ export const HOSTED_ROOM_MCP_TOOLS = Object.freeze([
   "room_read_bootstrap",
   "room_list_events",
   "room_post_message",
+  ...(globalThis.process?.env?.ROOM_DECISION_GATE === "1" ? ["room_list_needs_you", "room_read_decision_gate", "room_record_decision"] : []),
   "room_list_work",
   "bond_propose",
   "bond_accept",

@@ -310,6 +310,7 @@ const accountView = auth => ({
   authenticatedUntil: auth.authenticatedUntil ?? null
 });
 const sessionView = auth => ({
+  ...(globalThis.process?.env?.ROOM_DECISION_GATE === "1" ? { decisionGateEnabled: true } : {}),
   authMode: auth.credentialScope === "account-session" ? "account" : "room",
   account: auth.account ? { id: auth.account.id, revision: auth.account.revision, authEpoch: auth.account.authEpoch } : null,
   member: auth.member,
