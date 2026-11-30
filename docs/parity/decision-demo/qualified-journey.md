@@ -2,6 +2,8 @@
 
 November 29, 2026. This rehearsal used an isolated copy of Commons, a local Git checkout and synthetic requester actions in Chromium. The service remained on its installed build.
 
+[Machine-recorded timings, decisions and browser assertions](fault-run.json). Provider replies and local credentials are excluded.
+
 The copied Ask was `46f34089-cc66-4154-8410-4a8bd8c0b4fe`. The launcher reviewer found that a distinct-host link sends the reader to the canonical origin. The account reviewer found that the account-only requester could reach that origin and still be denied by the reader's session selection. The requester could accept both findings and specify the account-selection defect.
 
 | Assignment | Host mode | First Host activity | First observed provider activity | Final output after assignment |
