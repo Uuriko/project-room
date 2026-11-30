@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 import { RoomStore } from "../../server/store.mjs";
 import { initialRoom } from "../../server/bootstrap.mjs";
 import { createRoomServer } from "../../server/http.mjs";
-import { openGate, recordReview } from "./gate.mjs";
+import { openGate, recordReview, claimFix, verifyFix } from "./gate.mjs";
 
 const dist = process.argv[2];
 if (!dist || process.env.ROOM_DECISION_GATE !== "1") throw new Error("Pass the T3 distribution and enable the fixture decision gate.");
@@ -55,17 +55,18 @@ try {
   const pageUrl = origin+"/room-ask.html?room="+roomId+"&needsYou=1&decision="+askId;
   browser = await chromium.launch();
   const matrix = [];
-  let decisionPage;
+  let decisionPage, requesterRpc;
   for(const role of ["owner","requester","outsider","primary"]) {
     const page = await browser.newPage();
     const client = page.context().request, key = keys.get(role);
-    let headers = {};
+    let headers = {}, csrf;
     if(key.account) {
       const slot = await (await client.get(origin+"/api/account-session")).json();
       const login = await client.post(origin+"/api/account-session",{headers:{Origin:origin,"X-CSRF-Token":slot.csrf,"X-Session-Binding":slot.sessionBinding},
         data:{accountAccessKey:key.account,expectedSessionRevision:slot.sessionRevision}});
       assert.equal(login.status(),201);
       const session = await login.json();
+      csrf = session.csrf;
       headers={"X-Project-Room-Auth":"account","X-Session-Binding":session.sessionBinding};
     } else {
       const login=await client.post(origin+"/api/auth/agent/session",{headers:{Origin:origin,Authorization:"Bearer "+key.mcp},data:{identityId:identity.identityId,roomId}});
@@ -89,12 +90,19 @@ try {
       await page.getByRole("alert").waitFor();
       assert.equal(await page.getByText(goal,{exact:true}).count(),0);
     }
-    const rpc=async(name,args) => {
-      const response=await fetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+(key.mcp??key.room)},
-        body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})});
-      return {status:response.status, body:await response.json()};
+    const rpc=async(name,args,override={}) => {
+      const response=await client.post(origin+"/mcp", {
+        headers:{...(key.account ? {...headers,Origin:origin,"X-CSRF-Token":csrf} : {Authorization:"Bearer "+key.mcp}), ...override},
+        data:{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}}});
+      const body=await response.json();
+      return {status:response.status(), outcome:body.result?.structuredContent?.error?.status ?? response.status(), body};
     };
     const mcp=await rpc("room_read_decision_gate",{roomId,askId});
+    assert.equal(mcp.outcome,http.status(),role+" MCP outcome "+JSON.stringify(mcp.body.error ?? mcp.body.result?.structuredContent?.error));
+    if(expectRead) {
+      const httpValue=await http.json();
+      assert.deepEqual(mcp.body.result.structuredContent,httpValue,role+" same Ask and principal");
+    }
     if(role==="primary") {
       assert.equal(mcp.status,200);
       assert.equal(mcp.body.result?.structuredContent?.askId,askId,JSON.stringify(mcp.body).slice(0,240));
@@ -102,9 +110,27 @@ try {
       assert.equal(needs.body.result?.structuredContent?.items?.[0]?.askId,askId);
       const denied=await rpc("room_record_decision",{roomId,askId,choice:"both_hold",expectedRevision:revision,rationale:"Agent cannot decide",defect:"Identity",requestId:"agent-action"});
       assert(denied.body.result?.isError||denied.body.error,"human-only decision refused");
-    } else assert.equal(mcp.status,401,"native hosted MCP declines human keys");
-    matrix.push({role,http:http.status(),view:renderStatus,mcp:mcp.status,principal:role==="primary"?"saved agent linked by human":"human"});
-    if(role==="requester") decisionPage=page;
+    } else {
+      const attempt={roomId,askId,choice:"both_hold",expectedRevision:revision,rationale:"Compare scopes",defect:"Identity selection",requestId:"invalid-mutation"};
+      const csrfDenied=await rpc("room_record_decision",attempt,{"X-CSRF-Token":""});
+      assert.equal(csrfDenied.outcome,403);
+      const foreign=await rpc("room_read_decision_gate",{roomId,askId},{Origin:"https://unrelated.invalid"});
+      assert.equal(foreign.status,403);
+      if(!expectRead) assert.equal((await rpc("room_record_decision",attempt)).outcome,404);
+      if(role==="requester") {
+        requesterRpc=rpc; decisionPage=page;
+        const staleBinding=await rpc("room_read_decision_gate",{roomId,askId},{"X-Session-Binding":"0".repeat(64)});
+        assert.equal(staleBinding.status,409);
+        const explicitAgent=await rpc("room_read_decision_gate",{roomId,askId},{Authorization:"Bearer "+identity.secret});
+        assert.equal(explicitAgent.body.result.structuredContent.viewerId,"primary");
+        assert.equal(explicitAgent.body.result.structuredContent.canDecide,false);
+        const catalog=await client.post(origin+"/mcp",{headers:{...headers,Origin:origin},data:{jsonrpc:"2.0",id:2,method:"tools/list"}});
+        const names=(await catalog.json()).result.tools.map(t=>t.name).sort();
+        assert.deepEqual(names,["room_list_needs_you","room_read_decision_gate","room_record_decision"]);
+        assert.equal((await rpc("room_post_message",{roomId})).body.error?.code,-32602);
+      }
+    }
+    matrix.push({role,http:http.status(),view:renderStatus,mcp:mcp.outcome,mcpTransport:mcp.status,principal:role==="primary"?"saved agent linked by human":"human"});
   }
   await decisionPage.getByLabel("Both hold in their stated scopes").check();
   await decisionPage.getByLabel("Reasoning").fill("The launcher and session-bound reader are different scopes.");
@@ -115,7 +141,32 @@ try {
   await decisionPage.getByText("The launcher and session-bound reader are different scopes.",{exact:true}).waitFor();
   await decisionPage.getByRole("link",{name:"Work / Needs you"}).click();
   await decisionPage.getByText("No decisions need your attention.").waitFor();
-  console.log(JSON.stringify({matrix, humanAccountDecision:true, agentDecisionRefused:true, nativeMcpSupportsHumanPrincipal:false, decisionClearsWorkList:true}));
+  const selected=async()=> (await requesterRpc("room_read_decision_gate",{roomId,askId})).body.result.structuredContent;
+  const initial=(await selected()).decision;
+  assert.equal(initial.actorId,"requester");
+  const secondRevision="b".repeat(40), fixedRevision="c".repeat(40);
+  const base={roomId,askId};
+  const firstClaim=claimFix(store.db,{...base,actorId:"fixer",decisionId:initial.requestId,expectedRevision:revision,observedRevision:secondRevision});
+  assert.equal(firstClaim.started,false);
+  assert.equal(firstClaim.status,"stale");
+  const reopened=(await requesterRpc("room_list_needs_you",{roomId})).body.result.structuredContent.items;
+  assert.equal(reopened[0].askId,askId);
+  assert.equal(reopened[0].revision,secondRevision);
+  const nextInput={roomId,askId,requestId:"simulated-requester-confirmation",choice:"both_hold",expectedRevision:secondRevision,
+    rationale:"Both scoped findings still hold after the unrelated commit.",defect:"Authorize the selected Ask through the same account session."};
+  const next=(await requesterRpc("room_record_decision",nextInput)).body.result.structuredContent;
+  assert.equal(next.decision.actorId,"requester");
+  const replay=(await requesterRpc("room_record_decision",nextInput)).body.result.structuredContent;
+  assert.equal(replay.duplicate,true);
+  assert.equal(next.decisions.length,2);
+  assert.equal(next.decisions[0].status,"stale");
+  assert(claimFix(store.db,{...base,actorId:"fixer",decisionId:nextInput.requestId,expectedRevision:secondRevision,observedRevision:secondRevision}).started);
+  verifyFix(store.db,{...base,actorId:"verifier",revision:fixedRevision,evidence:{testOutput:"Disposable matrix fixture verification"}});
+  assert.equal((await selected()).status,"complete");
+  assert.deepEqual((await requesterRpc("room_list_needs_you",{roomId})).body.result.structuredContent.items,[]);
+  console.log(JSON.stringify({matrix, simulatedHumanAccountDecisions:2, agentDecisionRefused:true, nativeMcpSupportsHumanAccountSession:true,
+    staleClaimStarted:false,duplicateDecisionCount:0,complete:true,decisionClearsWorkList:true}));
+
 } finally {
   await browser?.close(); server.closeStreams(); server.closeAllConnections();
   if(server.listening) await new Promise(resolve=>server.close(resolve)); store.close();

@@ -84,3 +84,12 @@ test("Engineering findings go back to the assigned agent; the human decision rem
   assert.throws(()=>reconcileReviews(reserved,principal),{status:403});
   assert.equal(readDecision(reserved,owner).status,"awaitingInput");
 });
+
+test("A requester-reserved decision must be reachable by its original requester", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const decisionOwnerId of ["unrelated-owner",config.recipientId]) {
+    assert.throws(() => openGate(db,{...config,decisionOwnerId}),{status:400,code:"invalid_decision_owner"});
+  }
+  assert.equal(openGate(db,config).status,"pending");
+});

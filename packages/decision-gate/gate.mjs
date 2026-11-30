@@ -68,6 +68,8 @@ export function openGate(db, ctx) {
   if (ctx.fixerId === ctx.verifierId) fail(400, "independent_verifier_required", "Assign a separate verifier");
   if (ctx.authority !== undefined && !["requester","assigned_agent"].includes(ctx.authority))
     fail(400, "invalid_authority", "Unknown decision authority");
+  if (ctx.authority === "requester" && ctx.decisionOwnerId !== ctx.requesterId)
+    fail(400, "invalid_decision_owner", "A requester-reserved decision must belong to the original requester");
   const state = {roomId, askId, authority:ctx.authority ?? "assigned_agent", originalRevision:commit(ctx.revision), goal: label(ctx.goal, 8192), revision: commit(ctx.revision),
     requesterId: label(ctx.requesterId), recipientId: label(ctx.recipientId), decisionOwnerId: label(ctx.decisionOwnerId),
     unblocks: label(ctx.unblocks), fixerId: label(ctx.fixerId), verifierId: label(ctx.verifierId),

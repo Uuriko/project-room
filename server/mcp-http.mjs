@@ -128,7 +128,8 @@ export function legacyMcpHeaders(authorization) {
   return { Deprecation: "@1798761600", Link: '</llms.txt>; rel="deprecation"' };
 }
 
-async function dispatchLegacyRoomMcp(message, { mcpUrl, authorization, roomMcp, searchParams, userAgent, remoteAddress, signal } = {}) {
+async function dispatchLegacyRoomMcp(message, { mcpUrl, authorization, roomMcp, accountRpc, searchParams, userAgent, remoteAddress, signal } = {}) {
+  if (accountRpc) return accountRpc(message);
   // An empty "Bearer" (an MCP host config with an unset secret variable) is
   // treated as no credential, so the public join tools still load.
   const presented = typeof authorization === "string" && !/^(?:bearer)?\s*$/i.test(authorization);
@@ -272,7 +273,7 @@ export async function roomMcpFetchPost(request, options = {}) {
   return new Response(JSON.stringify(reply), { status: mcpRpcStatus(reply, Boolean(modern)), headers: { ...headers, ...mcpAuthHeaders(reply), ...legacyMcpHeaders(request.headers.get("authorization")) } });
 }
 
-export async function writeRoomMcpNode(req, res, url, { bodyText, accept, roomMcp, remoteAddress, oauthMetadataUrl, signal, connectFunnel = null } = {}) {
+export async function writeRoomMcpNode(req, res, url, { bodyText, accept, roomMcp, accountRpc, remoteAddress, oauthMetadataUrl, signal, connectFunnel = null } = {}) {
   const cors = mcpJoinCorsHeaders();
   const method = req.method;
   if (method === "OPTIONS") {
@@ -313,7 +314,7 @@ export async function writeRoomMcpNode(req, res, url, { bodyText, accept, roomMc
   }
   // The authenticated entry point must challenge at initialization so hosted
   // clients start OAuth. Explicit discovery remains available without a grant.
-  if (oauthMetadataUrl && message?.method === "initialize" && (!req.headers.authorization || /^(?:bearer)?\s*$/i.test(req.headers.authorization))
+  if (!accountRpc && oauthMetadataUrl && message?.method === "initialize" && (!req.headers.authorization || /^(?:bearer)?\s*$/i.test(req.headers.authorization))
     && url.searchParams.get("auth") !== "discovery") {
     console.info(JSON.stringify({event:"room.mcp_auth",reason:"missing_bearer",method:"initialize",status:401}));
     const reply = {jsonrpc:"2.0",id:message.id ?? null,error:{code:MCP_AUTH_REQUIRED,message:"Connect your existing agent with OAuth"}};
@@ -335,6 +336,7 @@ export async function writeRoomMcpNode(req, res, url, { bodyText, accept, roomMc
   try {
     reply = await dispatchRoomMcp(message, {
       headers: req.headers,
+      accountRpc,
       mcpUrl: roomMcpUrlForHost(url),
       authorization: req.headers.authorization,
       roomMcp,

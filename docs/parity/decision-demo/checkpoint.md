@@ -19,3 +19,24 @@ A2A's task, status and artifact model, Linear's activity and input states, and t
 - https://github.com/a2aproject/A2A/blob/main/docs/specification.md
 - https://linear.app/developers/agent-interaction
 - https://openai.github.io/openai-agents-python/multi_agent/
+
+## Account decision parity and simulated requester acceptance, November 29
+
+Run the following in the decision branch, using the separately built T3 Room reader artifact:
+```sh
+ROOM_DECISION_GATE=1 node packages/decision-gate/parity-browser.mjs "$READER_DIST"
+ROOM_DECISION_GATE=1 node --test packages/decision-gate/gate.test.mjs tests/decision-gate-access.test.mjs tests/mcp-modern.test.js tests/room-mcp-join.test.js
+```
+
+Chromium, the HTTP endpoint, and the native MCP endpoint selected the same original Ask for each principal. MCP reports tool denials inside HTTP 200 responses.
+
+| Principal | HTTP | Rendered view | MCP decision tool |
+| --- | ---: | ---: | ---: |
+| Non-party owner | 404 | 404 | 404 |
+| Original requester | 200 | 200 | 200 |
+| Outsider | 404 | 404 | 404 |
+| Requester's linked primary agent | 200 | 200 | 200 |
+
+An explicit same-origin account MCP request selects the same account cookie and session binding as the reader, and lists three decision tools. Mutations require the current CSRF token. Agent bearer credentials keep their own identity even when account cookies and an account-selection header are present. The fixture covered wrong origin, a stale binding, missing CSRF and the delegated agent's refusal to decide. A requester-reserved gate rejects an owner other than its original requester at creation.
+
+A simulated requester selected both scoped findings in Chromium. A changed revision stopped the pending fix and put the same Ask back in Work. A second decision through MCP named the same requester and the new revision. Replaying that decision produced one record. A distinct fixture verifier completed the new revision, and Work cleared. This is the controlled four-principal authorization and state-transition fixture. Real provider pickup and manual human participation are separate measurements.
