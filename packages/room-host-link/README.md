@@ -18,3 +18,5 @@ node --test --test-name-pattern='original conversation shows host progress' scri
 ```
 
 The real-provider test accepts a disposable registered T3 project in `ROOM_TRIAL_T3_PROJECT`, the pinned binary in `ROOM_TRIAL_T3`, and its isolated Host data directory in `ROOM_TRIAL_T3_DATA`. Follow the Phase 0 Host instructions for their setup. It drives a native provider turn and checks the original Ask after a simulated lost delivery confirmation. Other tests exercise refusal, stale revisions, concurrent delivery, interruption, oversized answers, and private reads in isolated fixtures.
+
+An existing authorized wake consumer can call `dispatchScopedWake` from `scoped-wake.mjs` with its received pointer and configured scope. The adapter re-reads the original Ask under the recipient’s saved Room identity, checks requester and work scope, and uses the same durable admission as the explicit CLI. In a disposable Room a fresh DM pointer reached a native turn in 3870 ms. Replaying the pointer left one provider attempt and one original answer. This callback is available to the Host integration; existing Commons receivers still use their installed release.
