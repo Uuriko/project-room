@@ -316,3 +316,7 @@ For each promotion, append the exact Room revision, entry point, fixture, comman
 Inventory at this revision: 62 T3 rows, 104 Buzz rows, 101 Linear rows and 12 Room rows. Status totals: 1 matched, 0 better, 275 missing, 3 not planned.
 
 See the [donor and package attribution review](attribution-review.md) for the proposed UI port boundaries, historical adaptations and distribution notices.
+
+## Phase 0 qualification movement
+
+The isolated Host now proves a real provider worktree, sub-ten-second observed activity, exact-revision review, recovery of a saved result and truthful interruption reporting. These advance the Host, evidence and takeover rows from source inventory to end-to-end spike evidence. The baseline counts above still describe supported Room entry points on main. [Spike results and reproducible checks](phase0-spike.md)
