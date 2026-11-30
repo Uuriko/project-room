@@ -1,4 +1,4 @@
-import { readDecision, listDecisions, decide } from "../packages/decision-gate/gate.mjs";
+import { readDecision, listDecisions, decide, reconcileReviews } from "../packages/decision-gate/gate.mjs";
 import { ServiceError } from "./service-error.mjs";
 
 export function accessDecisionGate(store, token, roomId, { askId, record, sessionBinding = null, humanSession = false } = {}) {
@@ -21,5 +21,7 @@ export function accessDecisionGate(store, token, roomId, { askId, record, sessio
   requireAsk(askId);
   if (!record) return readDecision(store.db, { ...ctx, decisionId: askId });
   const { choice, expectedRevision, rationale, defect, requestId } = record;
-  return decide(store.db, { choice, expectedRevision, rationale, defect, requestId, ...ctx, decisionId: askId });
+  if (record.action === "reconcile" && auth.member.kind !== "agent") throw new ServiceError(403,"decision_forbidden","Assigned agent required");
+  const save = record.action === "reconcile" ? reconcileReviews : decide;
+  return save(store.db, { choice, expectedRevision, rationale, defect, requestId, ...ctx, decisionId: askId });
 }

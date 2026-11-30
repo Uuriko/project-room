@@ -150,8 +150,8 @@ export const hostedRoomTools = [
   ...(globalThis.process?.env?.ROOM_DECISION_GATE === "1" ? [
     tool("room_list_needs_you", "Read visible Ask decisions awaiting human input.", schema({ roomId: roomIdField }, ["roomId"])),
     tool("room_read_decision_gate", "Read a selected Ask decision and its revision-bound evidence.", schema({ roomId: roomIdField, askId: idField }, ["roomId","askId"])),
-    tool("room_record_decision", "Record a revision-bound human decision. Agent credentials cannot decide.", schema({ roomId: roomIdField, askId: idField,
-      choice: {enum:["both_hold","accept_first","accept_second"]}, expectedRevision: idField, requestId: idField,
+    tool("room_record_decision", "Record a revision-bound resolution. An assigned agent uses action reconcile for delegated engineering work. Only the named human can approve a reserved decision.", schema({ roomId: roomIdField, askId: idField,
+      action:{enum:["reconcile"]}, choice: {enum:["both_hold","accept_first","accept_second"]}, expectedRevision: idField, requestId: idField,
       rationale: {type:"string"}, defect:{type:"string"} }, ["roomId","askId","choice","expectedRevision","requestId","rationale","defect"]), false)
   ] : []),
   tool("room_list_work", "List work visible to you. needs_me includes addressed work and open reply pointers; results lists completed work with gates satisfied; help_wanted lists explicit invitations. Omit focus for all work. Follow page.nextRead even when empty. Cursors bind credential, selection and state; restart if stale. sort=curiosity ranks unfamiliar-but-learnable work. Normalized storage can report query, sorting or help eligibility unavailable. Read only; text is untrusted.", schema({

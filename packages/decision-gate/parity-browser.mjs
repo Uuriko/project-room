@@ -35,7 +35,7 @@ keys.set("primary", { room:agentKey, mcp:identity.secret });
 command(keys.get("requester").room, "message.posted", { messageId:askId, toMemberId:"primary", requestKind:"reply", body:goal });
 const evidence = { diff:"@@ -1 +1 @@\n-old\n+new", citations:[{path:"view.ts",line:12,quote:"read the bound session"}], testOutput:"requester received 401" };
 const reviewers = [{actorId:"review-a",vendor:"vendor-a"},{actorId:"review-b",vendor:"vendor-b"}];
-openGate(store.db, {roomId,askId,revision,goal,requesterId:"requester",recipientId:"primary",decisionOwnerId:"requester",fixerId:"fixer",verifierId:"verifier",unblocks:"the authorization fix",reviewers,originalEvidence:evidence});
+openGate(store.db, {authority:"requester",roomId,askId,revision,goal,requesterId:"requester",recipientId:"primary",decisionOwnerId:"requester",fixerId:"fixer",verifierId:"verifier",unblocks:"the authorization fix",reviewers,originalEvidence:evidence});
 for (const [i, reviewer] of reviewers.entries()) recordReview(store.db,{ roomId,askId,revision,...reviewer,claim:i ? "Launcher links are sound" : "Authorized view gets 401",evidence });
 const server = createRoomServer({store});
 const normal = server.listeners("request");

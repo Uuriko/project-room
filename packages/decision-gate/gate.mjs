@@ -66,7 +66,9 @@ export function openGate(db, ctx) {
   if (roles[0].actorId === roles[1].actorId || roles[0].vendor === roles[1].vendor)
     fail(400, "distinct_reviewers_required", "Assign reviewers from two vendors");
   if (ctx.fixerId === ctx.verifierId) fail(400, "independent_verifier_required", "Assign a separate verifier");
-  const state = {roomId, askId, originalRevision:commit(ctx.revision), goal: label(ctx.goal, 8192), revision: commit(ctx.revision),
+  if (ctx.authority !== undefined && !["requester","assigned_agent"].includes(ctx.authority))
+    fail(400, "invalid_authority", "Unknown decision authority");
+  const state = {roomId, askId, authority:ctx.authority ?? "assigned_agent", originalRevision:commit(ctx.revision), goal: label(ctx.goal, 8192), revision: commit(ctx.revision),
     requesterId: label(ctx.requesterId), recipientId: label(ctx.recipientId), decisionOwnerId: label(ctx.decisionOwnerId),
     unblocks: label(ctx.unblocks), fixerId: label(ctx.fixerId), verifierId: label(ctx.verifierId),
     originalEvidence: evidence(ctx.originalEvidence), reviewers: roles, reviews: [], decisions: [],
@@ -92,19 +94,20 @@ export function recordReview(db, ctx) {
     if (s.status !== "pending") conflict("Reviews are closed");
     s.reviews.push(review);
     s.reviews.sort((a,b) => s.reviewers.findIndex(r => r.actorId === a.actorId) - s.reviewers.findIndex(r => r.actorId === b.actorId));
-    if (s.reviews.length === 2) s.status = "awaitingInput";
+    if (s.reviews.length === 2) s.status = s.authority === "assigned_agent" ? "awaitingAgent" : "awaitingInput";
     return {status:s.status};
   });
 }
 
 const needsDecision = state => ["awaitingInput","stale"].includes(state.status);
+function needsHuman(s) { return s.authority !== "assigned_agent" && needsDecision(s); }
 function view(s, ctx) {
   if (![s.decisionOwnerId,s.requesterId,s.recipientId].includes(ctx.actorMemberId)) missing();
   const reason = s.status === "stale" ? "The revision changed before the fix started. Review the prior findings against the new revision."
     : s.reviews.map(r => r.vendor + ": " + r.claim).join(" / ");
-  return {roomId:s.roomId, viewerId:ctx.actorMemberId, askId:s.askId, originalRevision:s.originalRevision ?? s.reviews[0]?.revision ?? s.revision, currentEvidence:s.currentEvidence, goal:s.goal, revision:s.revision, status:s.status, originalEvidence:s.originalEvidence,
+  return {authority:s.authority ?? "requester",roomId:s.roomId, viewerId:ctx.actorMemberId, askId:s.askId, originalRevision:s.originalRevision ?? s.reviews[0]?.revision ?? s.revision, currentEvidence:s.currentEvidence, goal:s.goal, revision:s.revision, status:s.status, originalEvidence:s.originalEvidence,
     reviews:s.reviews, decision:s.decision, decisions:s.decisions, unblocks:s.unblocks, reason, verified:s.verified,
-    canDecide:!!ctx.authenticatedHuman && ctx.actorMemberId === s.decisionOwnerId && needsDecision(s)};
+    canDecide:!!ctx.authenticatedHuman && ctx.actorMemberId === s.decisionOwnerId && needsHuman(s)};
 }
 
 export function readDecision(db, ctx) { schema(db); return view(get(db, ctx),ctx); }
@@ -112,15 +115,20 @@ export function listDecisions(db, ctx) {
   schema(db);
   const rows = db.prepare(`SELECT state FROM ask_decision_gates WHERE room_id=?
     AND json_extract(state,'$.status') IN ('awaitingInput','stale')
+    AND coalesce(json_extract(state,'$.authority'),'requester') <> 'assigned_agent'
     AND ? IN (json_extract(state,'$.decisionOwnerId'),json_extract(state,'$.requesterId'),json_extract(state,'$.recipientId'))
     ORDER BY ask_id`).all(label(ctx.roomId), label(ctx.actorMemberId));
   return {items:rows.map(row => view(JSON.parse(row.state),ctx))};
 }
 
-export function decide(db, ctx) {
+export function decide(db, ctx) { return recordResolution(db,ctx,false); }
+export function reconcileReviews(db, ctx) { return recordResolution(db,ctx,true); }
+function recordResolution(db,ctx,asAgent) {
   return change(db, ctx, s => {
     view(s,ctx);
-    if (ctx.actorMemberId !== s.decisionOwnerId || ctx.authenticatedHuman !== true) denied();
+    if (asAgent) {
+      if (s.authority !== "assigned_agent" || ctx.actorMemberId !== s.recipientId || ctx.authenticatedHuman !== false) denied();
+    } else if (s.authority === "assigned_agent" || ctx.actorMemberId !== s.decisionOwnerId || ctx.authenticatedHuman !== true) denied();
     if (!["accept_first","accept_second","both_hold"].includes(ctx.choice)) fail(400,"invalid_choice","Select a review or both");
     const input = {requestId:label(ctx.requestId), actorId:ctx.actorMemberId, revision:commit(ctx.expectedRevision),
       choice:ctx.choice, rationale:label(ctx.rationale,8192), defect:label(ctx.defect,4096)};
@@ -129,9 +137,9 @@ export function decide(db, ctx) {
       if (!Object.keys(input).every(k => input[k] === prior[k])) conflict("Decision request ID reused");
       return {...view(s,ctx), duplicate:true};
     }
-    if (s.revision !== input.revision || !needsDecision(s)) conflict("Refresh the revision and decision");
+    if (s.revision !== input.revision || !(asAgent ? ["awaitingAgent","stale"].includes(s.status) : needsHuman(s))) conflict("Refresh the revision and decision");
     const accepted = ctx.choice === "both_hold" ? s.reviews : [s.reviews[ctx.choice === "accept_first" ? 0 : 1]];
-    s.decision = {...input, acceptedClaims:accepted.map(({actorId,revision,claim}) => ({actorId,revision,claim})),
+    s.decision = {...input, authority:asAgent ? "assigned_agent" : "requester", acceptedClaims:accepted.map(({actorId,revision,claim}) => ({actorId,revision,claim})),
       recordedAt:new Date().toISOString(), status:"approved"};
     s.decisions.push(s.decision);
     s.status = "approved";

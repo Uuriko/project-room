@@ -140,7 +140,7 @@ async function decisionRoute(ctx) {
     || (!askId && params.get("focus") !== "needs_you")) reject(422, "invalid_selection", "Select Needs you or an exact Ask");
   if (req.method !== "GET" && !(req.method === "POST" && askId)) reject(405, "method_not_allowed", "Unsupported decision action");
   if (req.method === "POST") { ctx.protectWrite(req,auth,selected.bearer); ctx.rate("write:" + auth.credentialHash, 120); }
-  const record = req.method === "POST" ? await body(req, { fields: ["choice","expectedRevision","rationale","defect","requestId"] }) : undefined;
+  const record = req.method === "POST" ? await body(req, { fields: ["action","choice","expectedRevision","rationale","defect","requestId"] }) : undefined;
   return json(res, 200, accessDecisionGate(store, selected.token, roomId, { askId, record,
     sessionBinding: fence, humanSession: selected.mode === "account" && !selected.bearer }));
 }

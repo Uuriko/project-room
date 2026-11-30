@@ -24,7 +24,7 @@ for (const representation of [undefined, 'normalized-current-v1']) {
     store.command(owner,roomId,{id:'create-ask',type:'message.posted',data:{messageId:askId,toMemberId:recipient.identityId,requestKind:'reply',body:'Decide the fix.'}});
     const roles = [{actorId:'first',vendor:'one'},{actorId:'second',vendor:'two'}];
     const ctx = {roomId,askId,revision};
-    openGate(store.db,{...ctx,reviewers:roles,goal:'Decide the fix.',requesterId:'owner',decisionOwnerId:'owner',recipientId:recipient.identityId,unblocks:'repair',fixerId:'fix',verifierId:'verify',originalEvidence:'private-review'});
+    openGate(store.db,{...ctx,authority:"requester",reviewers:roles,goal:'Decide the fix.',requesterId:'owner',decisionOwnerId:'owner',recipientId:recipient.identityId,unblocks:'repair',fixerId:'fix',verifierId:'verify',originalEvidence:'private-review'});
     for (const role of roles) recordReview(store.db,{...ctx,...role,claim:'Finding',evidence:'private-review'});
     const server = createRoomServer({store});
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -61,6 +61,14 @@ for (const representation of [undefined, 'normalized-current-v1']) {
     const humanDetail = await fetch(origin+path+'/chosen',{headers});
     assert.equal(humanDetail.status,200);
     assert.equal((await humanDetail.json()).canDecide,true);
+    const delegatedAsk = "engineering";
+    store.command(owner,roomId,{id:"open-engineering",type:"message.posted",data:{messageId:delegatedAsk,toMemberId:recipient.identityId,requestKind:"reply",body:"Verify this reader."}});
+    openGate(store.db,{...ctx,askId:delegatedAsk,reviewers:roles,goal:"Verify this reader",requesterId:"owner",decisionOwnerId:"owner",recipientId:recipient.identityId,unblocks:"check the revision",fixerId:"fix",verifierId:"verify",originalEvidence:"two sources"});
+    for (const r of roles) recordReview(store.db,{...ctx,askId:delegatedAsk,...r,claim:"Scoped finding",evidence:"source"});
+    const reply=await mcp(recipient.secret,"room_record_decision",{askId:delegatedAsk,...input,action:"reconcile"});
+    assert.equal(reply.structuredContent?.decision?.actorId,recipient.identityId,JSON.stringify(reply));
+    assert.equal(reply.structuredContent.decision.authority,"assigned_agent");
+    assert.ok((await mcp(recipient.secret,"room_record_decision",{askId,...input,action:"reconcile"})).isError);
     const rev = store.authenticate(recipient.secret,roomId).member.revision ?? 0;
     for(const [i,active] of [false,true].entries()) store.command(owner,roomId,{id:'access-'+i,type:'member.access_changed',data:{memberId:recipient.identityId,expectedMemberRevision:rev+i,active,permissions:[]}});
     const rejoined=store.issueAccessKey(roomId,recipient.identityId);

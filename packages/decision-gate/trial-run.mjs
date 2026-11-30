@@ -30,7 +30,7 @@ store.dmConsents.decide(roomId,roles.builder,requesterId,'approve');
 const goal='Review the original-Ask permalink launcher and account-authenticated reading. Resolve independently evidenced findings, repair the authorized path, and verify the exact revision.';
 store.command(owner,roomId,{id:randomUUID(),type:'message.posted',data:{messageId:askId,body:goal,toMemberId:roles.builder,requestKind:'reply'}});
 const reviews=[{actorId:roles.auth,vendor:'anthropic'},{actorId:roles.launcher,vendor:'openai'}];
-const basis={roomId,askId,requesterId,recipientId:roles.builder,decisionOwnerId:requesterId,goal,revision,reviewers:reviews,fixerId:roles.fixer,verifierId:roles.verifier,originalEvidence:{testOutput:readFileSync(join(repo,'evidence/observations.json'),'utf8')},unblocks:'Fix the precise access regression and independently verify the original view.'};
+const basis={authority:"requester",roomId,askId,requesterId,recipientId:roles.builder,decisionOwnerId:requesterId,goal,revision,reviewers:reviews,fixerId:roles.fixer,verifierId:roles.verifier,originalEvidence:{testOutput:readFileSync(join(repo,'evidence/observations.json'),'utf8')},unblocks:'Fix the precise access regression and independently verify the original view.'};
 openGate(db,basis);ensureAssignments(db);
 const trace={roomId,askId,revision,roles,createdAt:new Date().toISOString(),runs:[],notes:[]};
 const save=()=>writeFileSync(join(root,'trace.json'),JSON.stringify(trace,null,2),{mode:0o600});
