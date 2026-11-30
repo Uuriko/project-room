@@ -51,6 +51,7 @@ export const requestRunSchema = `
   BEGIN SELECT RAISE(ABORT,'Request execution ownership is permanent'); END;
 `;
 const fail = (code, message, status = 409) => { throw Object.assign(new Error(message), { code, status }); };
+export const hostStatusEnabled = () => globalThis.process?.env?.ROOM_HOST_STATUS === "1";
 export class RequestRuns {
   constructor(store) { this.store = store; }
   verifySchema({ allowAbsent = false } = {}) {
@@ -101,7 +102,7 @@ export class RequestRuns {
         runs[row.request_id] = { state: row.state === "working" && this.store.now() - row.updated_at > 120000 ? "unknown" : row.state,
           updatedAt: row.updated_at };
       }
-      return { contractVersion: 1, roomId, viewerId: auth.member.id, runs };
+      return { contractVersion: 1, roomId, viewerId: auth.member.id, runs, ...(hostStatusEnabled() ? { hostStatus: true } : {}) };
     });
   }
   apply(token, roomId, input, binding = null) {

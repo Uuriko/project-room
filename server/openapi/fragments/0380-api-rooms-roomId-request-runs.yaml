@@ -1,7 +1,7 @@
   /api/rooms/{roomId}/request-runs:
     get:
       summary: Read host status for requests you sent or received
-      description: Returns request-ID keyed status and last heartbeat; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer.
+      description: Returns request-ID keyed status and last heartbeat; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer. Only servers with ROOM_HOST_STATUS=1 include the optional hostStatus flag for the browser.
       parameters:
         - $ref: '#/components/parameters/RoomId'
       responses:

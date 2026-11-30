@@ -187,6 +187,9 @@ test("unconfirmed receipt locks the exact request; ordinary drafts remain separa
 
 
 test("original conversation shows host progress and recovery without changing the request", { timeout: 60000 }, async t => {
+  const prior=process.env.ROOM_HOST_STATUS;
+  t.after(()=>{if(prior===undefined) delete process.env.ROOM_HOST_STATUS; else process.env.ROOM_HOST_STATUS=prior;});
+  process.env.ROOM_HOST_STATUS="1";
   const f = await setup(t), requestMessageId = "host-visible";
   f.request(requestMessageId, "producer");
   f.request("other-host-ask", "producer");
@@ -220,6 +223,24 @@ test("original conversation shows host progress and recovery without changing th
   assert.deepEqual(f.errors, []);
 });
 
+
+test("without Host opt-in the existing browser keeps its legacy claim and quiet Ask labels",async t=>{
+  const prior=process.env.ROOM_HOST_STATUS;
+  delete process.env.ROOM_HOST_STATUS;
+  t.after(()=>{if(prior!==undefined) process.env.ROOM_HOST_STATUS=prior;});
+  const f=await setup(t);
+  f.request("legacy-claim","producer");
+  f.request("legacy-quiet","producer");
+  const r=f.state().replyRequests["legacy-claim"];
+  f.store.requestRuns.apply(f.keys.producer,"commons",{requestMessageId:r.id,attemptId:"legacy-host",action:"claim",expectedRequestRevision:r.revision,contextEventId:r.contextEventId});
+  const page=await f.login("owner");
+  const quiet=await record(page,"legacy-quiet");
+  await page.waitForFunction(()=>document.querySelector('[data-request-run="legacy-claim"]')?.textContent==="Agent working");
+  await page.clock.install();
+  await page.clock.fastForward(11000);
+  assert.equal(await quiet.locator("[data-request-run]").textContent(),"");
+  assert.deepEqual(f.errors,[]);
+});
 
 for (const width of [1280, 390]) test(`coding result stays readable and escaped at ${width}px`, { timeout: 60000 }, async t => {
   const f = await setup(t, { width, height: 900 });

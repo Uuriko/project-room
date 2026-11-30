@@ -391,7 +391,7 @@ let choosingComposerRecipient = false;
 // A deep link resolves its selected message and bounded reply ancestry.
 // Navigation and identity fences prevent a late response stealing the view.
 let pendingHashReveal = null;
-let requestRuns = {}, requestRunsReading = false, requestRunsReadKey = "", requestRunTimer;
+let requestRuns = {}, requestRunsReading = false, requestRunsReadKey = "", hostStatus = false, requestRunTimer;
 let assistantDraft = null;
 let requestMode = null, requestReading = false, requestEpoch = 0;
 const composerKey = () => requestMode ? replyDraftKey(requestMode, currentThreadId) : assistantDraft ? `assistant:${assistantDraft.runId}` : currentThreadId ?? (activeDirectMemberId ? directDraftKey(activeDirectMemberId) : channelDraftKey(activeChannelId));
@@ -700,6 +700,7 @@ const client = new RoomClient({
       $("#message-input").value = "";
     }
     clearTimeout(requestRunTimer);
+    hostStatus = false;
     requestRuns = {}; assistantDraft = null; requestMode = null; requestReading = false; requestEpoch++; syncRequestComposer();
     renderComposerError();
     viewPositions.clear(); timelineWindow.clear(); locallyOwnedMessageIds.clear(); newVisibleMessages = 0; briefView.reset();
@@ -2857,7 +2858,7 @@ function renderMessages() {
     if (now.top < 0 || now.bottom > innerHeight) settledFocus.scrollIntoView({ block: "nearest", behavior: "instant" });
   }
   if (announceCount) $("#conversation-announcement").textContent = `${announceCount} new ${announceCount === 1 ? "message" : "messages"} in ${currentThreadId ? "this thread" : "the room"}. Room event ${client.sequence}.`;
-  repaintRequestRuns();
+  if (hostStatus) repaintRequestRuns();
 }
 function draftFeedbackHTML(message) {
   if (!message.proposal) return "";
@@ -3207,8 +3208,14 @@ function restoreComposer(draft) {
 }
 function requestRunNotice(id, now) {
   const request = state?.replyRequests?.[id], viewer = session?.member?.id;
-  if (!viewer || !request || request.status !== "open" || ![request.requesterId, request.recipientId].includes(viewer)) return {label: "", nextAt: null};
+  if (hostStatus && (!viewer || !request || request.status !== "open" || ![request.requesterId, request.recipientId].includes(viewer))) return {label: "", nextAt: null};
   if (client.sectionAvailability("requestRuns")?.available === false) return {label: uiText("currentRoom.executionUnavailable"), nextAt: null};
+  if (!hostStatus) {
+    const run=requestRuns[id];
+    const state=run?.state === "working" && now-run.updatedAt>120000 ? "unknown" : run?.state;
+    const labels={working:"Agent working",result_ready:"Result saved · delivery pending",needs_attention:"Host needs attention · original attempt retained",unknown:"Host connection lost · original attempt retained"};
+    return {label:request?.status==="open" ? labels[state] ?? "" : "",nextAt:null};
+  }
   return askRunNotice(request, requestRuns[id], now, state.members[request.recipientId]?.kind === "agent");
 }
 function repaintRequestRuns() {
@@ -3223,9 +3230,9 @@ function repaintRequestRuns() {
   }
   if (next < Infinity) requestRunTimer = setTimeout(repaintRequestRuns, Math.min(2147483647, Math.max(1, next - Date.now())));
 }
-document.addEventListener("visibilitychange", repaintRequestRuns);
+document.addEventListener("visibilitychange", () => { if (hostStatus) repaintRequestRuns(); });
 window.addEventListener("pagehide", () => clearTimeout(requestRunTimer));
-window.addEventListener("pageshow", repaintRequestRuns);
+window.addEventListener("pageshow", () => { if (hostStatus) repaintRequestRuns(); });
 async function refreshRequestRuns({ force = false } = {}) {
   if(client.sectionAvailability('requestRuns')?.available===false)return;
   if (!state || !session || requestRunsReading || document.hidden) return;
@@ -3240,6 +3247,7 @@ async function refreshRequestRuns({ force = false } = {}) {
     const view = await client.request(client.path("/request-runs"));
     if (generation !== client.generation || view.roomId !== roomId || view.viewerId !== viewerId) return;
     requestRuns = view.runs;
+    hostStatus = view.hostStatus === true;
   } catch { /* Last heartbeat still ages into unknown; never claim a new run. */ }
   finally { requestRunsReading = false; }
   if (generation !== client.generation) return;
@@ -3263,7 +3271,7 @@ function requestControls(message) {
   if (open && own === request.recipientId) actions.push(["answered", "Answer request"], ["declined", "Decline"]);
   if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Cancel request"]);
   const participant = [request.requesterId, request.recipientId].includes(own);
-  const run = participant && open ? `<span class="request-state" data-request-run="${esc(message.id)}" role="status">${esc(requestRunNotice(message.id, Date.now()).label)}</span>` : "";
+  const run = !hostStatus || (participant && open) ? `<span class="request-state" data-request-run="${esc(message.id)}" role="status">${esc(requestRunNotice(message.id, Date.now()).label)}</span>` : "";
   return `<span class="request-state">${esc(status)}</span>${run}${actions.map(([kind, label]) =>
     `<button type="button" class="message-to-work" data-message-id="${esc(message.id)}" data-message-action="request-${kind}">${label}</button>`).join("")}`;
 }

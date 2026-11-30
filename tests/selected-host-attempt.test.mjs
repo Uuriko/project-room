@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { selectedHostAttempt } from '../server/current-reply-reader.mjs';
 import { RoomStore } from '../server/store.mjs';
 import { createRoomServer } from '../server/http.mjs';
 import { event } from '../src/events.js';
@@ -62,6 +63,20 @@ for (const representation of [undefined, 'normalized-current-v1']) {
     store.requestRuns.apply(receiver.secret, room, { ...run, action: 'claim',
       expectedRequestRevision: before.request.revision, contextEventId: before.request.contextEventId });
     const claimedAt = now;
+    const prior=process.env.ROOM_HOST_STATUS;
+    t.after(()=>{ if(prior===undefined) delete process.env.ROOM_HOST_STATUS; else process.env.ROOM_HOST_STATUS=prior; });
+    const list=async()=>await (await fetch(origin+"/api/rooms/commons/request-runs",{headers:{authorization:"Bearer "+sender.secret}})).json();
+    for (const disabled of [undefined,"0"]) {
+      if(disabled===undefined) delete process.env.ROOM_HOST_STATUS; else process.env.ROOM_HOST_STATUS=disabled;
+      assert.deepEqual(selectedHostAttempt({get db(){throw new Error("Unexpected Host database read");}},room,{}),{});
+      for(const view of ["full","compact"]) assert.equal(Object.hasOwn((await read(sender,"original",view)).current,"hostAttempt"),false);
+      assert.equal(Object.hasOwn((await mcp(receiver)).structuredContent.current,"hostAttempt"),false);
+      const old=await list();
+      assert.deepEqual(Object.keys(old).sort(),["contractVersion","roomId","runs","viewerId"]);
+      assert.deepEqual(old.runs.original,{state:"working",updatedAt:claimedAt});
+    }
+    process.env.ROOM_HOST_STATUS="1";
+    assert.equal((await list()).hostStatus,true);
     assert.deepEqual((await read(sender, 'original')).current.hostAttempt, { state: 'working', updatedAt: claimedAt });
     now += 120_001;
     assert.deepEqual((await read(sender, 'original')).current.hostAttempt, { state: 'unknown', updatedAt: claimedAt });
