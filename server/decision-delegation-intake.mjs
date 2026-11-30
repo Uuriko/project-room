@@ -30,7 +30,7 @@ export function decisionTeam(store, token, roomId, binding) {
     if (!validId(input?.memberId) || !text(input.vendor,80)) hidden();
     const member = current ? readCurrentRecord(store.db,roomId,"members",input.memberId) : store.room(roomId).state.members[input.memberId];
     if (!member?.active || member.kind !== "agent") hidden();
-    return {memberId:member.id,vendor:input.vendor.trim().toLowerCase()};
+    return {memberId:member.id,displayName:member.displayName || member.id,vendor:input.vendor.trim().toLowerCase()};
   }
   const roles = {primary:role(team.primary),builder:role(team.builder),reviewers:team.reviewers.map(role),standby:role(team.standby),
     fixer:role(team.fixer),verifier:role(team.verifier)};
