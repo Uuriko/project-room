@@ -1,0 +1,29 @@
+  /api/rooms/{roomId}/decision-gates/{askId}/execution:
+    post:
+      summary: Execute a revision-bound decision through registered role Asks
+      description: The original recipient sends a shareable fix brief. The authenticated fixer claims against its actual observed commit, then submits a new commit and opens a scoped verification Ask. A distinct verifier records passing evidence on that commit. The original recipient can return that result using its own valid reply basis. Retry the identical action after a lost response.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - { name: askId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, decisionId, expectedRevision]
+              properties:
+                action: { type: string, enum: [dispatch_fix, claim_fix, submit_fix, verify_fix, return_result] }
+                decisionId: { type: string }
+                expectedRevision: { type: string }
+                observedRevision: { type: string }
+                fixedRevision: { type: string }
+                brief: { type: string, maxLength: 4096 }
+                evidence: { type: string, maxLength: 1800 }
+                verdict: { type: string, enum: [passed] }
+                answerBasis: { type: object, description: Exact current answer basis from the selected Ask }
+      responses:
+        '200': { description: Authenticated execution receipt and applicable next action }
+        '403': { description: Insufficient grant }
+        '404': { description: Assignment unavailable to this actor }
+        '409': { description: Revision, assignment or response basis changed }

@@ -1,4 +1,5 @@
 import { selectedDecisionVerification } from "./decision-gate-access.mjs";
+import { selectedExecutionAction } from "./decision-execution.mjs";
 import {readCurrentReplies,selectedRequestWakeDelivery,selectedHostAttempt} from './current-reply-reader.mjs';
 import {isCurrentRoom} from './current-room-repository.mjs';
 import { messageRepository } from "./message-repository.mjs";
@@ -166,7 +167,9 @@ export class ReplyRequests {
     const selected = this.page(token, roomId, { ...options, requestMessageId, direction: null });
     const view = options.view === "compact" ? compactReplySelection(selected) : selected;
     const verification = selectedDecisionVerification(this.store, token, roomId, requestMessageId, options.expectedSessionBinding ?? null);
-    return verification ? { ...view, decisionVerification: verification } : view;
+    const execution = selectedExecutionAction(this.store,token,roomId,selected,options.expectedSessionBinding ?? null);
+    if (!verification && !execution) return view;
+    return { ...view, ...(verification ? {decisionVerification:verification} : {}), ...(execution ? {decisionExecution:execution} : {}) };
   }
   history(token, roomId, options = {}) {
     return this.page(token, roomId, { ...options, direction: options.direction ?? "incoming", requestMessageId: null });
