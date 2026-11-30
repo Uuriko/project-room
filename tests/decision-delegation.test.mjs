@@ -63,6 +63,14 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     assert.equal(marker.role,"builder");assert.equal(marker.askId,askId);
     assert.doesNotMatch(JSON.stringify(f.select(b,id(b))),/private source never approved/);
     assert.equal(f.projected(p,id(b)),null);
+    const selected=f.select(b,id(b));
+    const scoped=Object.create(f.store);
+    const scopes=["rooms:read","chat:read","work:read","chat:write"];
+    scoped.authenticate=()=>({kind:"oauth-agent",member:{kind:"agent",id:b.memberId},oauthScopes:scopes});
+    assert.ok(selectedDelegationAssignment(scoped,b.secret,roomId,selected),"review tasks do not require permission to decide");
+    assert.throws(()=>advanceDelegation(scoped,b.secret,roomId,askId,{action:"advance",expectedRevision:revision}),{status:404});
+    scopes.pop();
+    assert.equal(selectedDelegationAssignment(scoped,b.secret,roomId,selected),null,"read-only grant has no execution marker");
     f.tick(1000);
     f.progress(s,id(s),"accepted");f.progress(s,id(s),"working");f.progress(r,id(r),"accepted");
     f.answer(b,id(b));

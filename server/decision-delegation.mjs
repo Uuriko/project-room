@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { buildReplyCommand } from "../client/reply-actions.mjs";
 import { recordReview } from "../packages/decision-gate/gate.mjs";
 import { sourceCurrent } from "./decision-execution.mjs";
+import { isCurrentRoom, readCurrentRecord } from "./current-room-repository.mjs";
 import { mcpOAuthToolAllowed } from "./mcp-oauth.mjs";
 import { ServiceError } from "./service-error.mjs";
 
@@ -11,9 +12,9 @@ const hash=value=>createHash("sha256").update(JSON.stringify(value)).digest("hex
 const exists=(db,name)=>!!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
 const role=slot=>slot==="builder" ? "builder" : "reviewer";
 const text=(v,max)=>typeof v==="string" && v.trim() && v.length<=max;
-function canCoordinate(auth) {
+function canWork(auth,tools) {
   if (auth.member.kind!=="agent") return false;
-  if (auth.kind==="oauth-agent") return ["room_request_reply","room_record_decision"].every(tool=>mcpOAuthToolAllowed(tool,auth.oauthScopes));
+  if (auth.kind==="oauth-agent") return tools.every(tool=>mcpOAuthToolAllowed(tool,auth.oauthScopes));
   if (auth.kind==="api-key") return (auth.apiKeyScopes??[]).some(scope=>["rooms:*","rooms:write"].includes(scope));
   return true;
 }
@@ -24,6 +25,22 @@ function assignmentTable(db) {
     original_context TEXT NOT NULL, deadline INTEGER NOT NULL, state TEXT NOT NULL,
     first_activity INTEGER, reason TEXT,
     PRIMARY KEY(room_id,child_id), UNIQUE(room_id,original_id,revision,slot,member_id))`);
+}
+// Called only after authorization on the original decision. The requester
+// can see the team and timing it approved without reading role conversations.
+export function decisionAssignmentReceipts(store,roomId,askId,revision) {
+  const db=store.db;
+  if (!exists(db,"decision_role_asks")) return [];
+  const rows=db.prepare("SELECT * FROM decision_role_asks WHERE room_id=? AND original_id=? AND revision=? ORDER BY rowid").all(roomId,askId,revision);
+  return rows.map(row=>{
+    let state=row.state,reason=row.reason;
+    if (state==="unresponsive") {
+      const child=isCurrentRoom(db,roomId) ? readCurrentRecord(db,roomId,"replyRequests",row.child_id) : store.room(roomId).state.replyRequests[row.child_id];
+      if (child?.status==="answered") {state="superseded";reason="Late result after pickup deadline";}
+    }
+    return {role:role(row.slot),memberId:row.member_id,vendor:row.vendor,askId:row.child_id,state,
+      deadlineAt:row.deadline,firstActivityAt:row.first_activity,reason};
+  });
 }
 function source(db,roomId,askId) {
   if (!exists(db,"decision_delegations")) return;
@@ -52,7 +69,7 @@ export function selectedDelegationAssignment(store,token,roomId,selected,session
   const row=db.prepare("SELECT * FROM decision_role_asks WHERE room_id=? AND child_id=?").get(roomId,request.id);
   if (!row || !["pending","active"].includes(row.state) || row.member_id!==selected.viewerId) return null;
   const auth=store.authenticate(token,roomId,sessionBinding);
-  if (auth.member.id!==row.member_id || !canCoordinate(auth)) return null;
+  if (auth.member.id!==row.member_id || !canWork(auth,["room_read_request","room_progress_request","room_respond_to_request"])) return null;
   const {plan,gate}=source(db,roomId,row.original_id)??{};
   if (!gate || gate.status!=="pending" || gate.revision!==row.revision || gate.recipientId!==request.requesterId ||
       !sourceCurrent(store,gate,row.original_context) || !childGrant(store,row,request)) return null;
@@ -79,7 +96,7 @@ export function advanceDelegation(store,token,roomId,askId,input,binding=null) {
     fail(422,"invalid_delegation","Supply the current revision and advance action");
   return store.transaction(()=>{
     const db=store.db,auth=store.authenticate(token,roomId,binding);
-    if (!canCoordinate(auth)) unavailable();
+    if (!canWork(auth,["room_request_reply","room_record_decision"])) unavailable();
     const select=id=>store.replyRequests.selected(token,roomId,id,{view:"compact",limit:50,expectedSessionBinding:binding});
     const original=select(askId).request;
     const {plan,gate}=source(db,roomId,askId)??{};
@@ -107,23 +124,14 @@ export function advanceDelegation(store,token,roomId,askId,input,binding=null) {
     };
     const set=(row,state,reason=null,first=null)=>db.prepare("UPDATE decision_role_asks SET state=?,reason=?,first_activity=coalesce(first_activity,?) WHERE room_id=? AND child_id=?")
       .run(state,reason,first,roomId,row.child_id);
-    const summary=()=>({status:source(db,roomId,askId).gate.status,assignments:rows().map(row=>({
-      role:role(row.slot),memberId:row.member_id,vendor:row.vendor,askId:row.child_id,state:row.state,deadlineAt:row.deadline,
-      firstActivityAt:row.first_activity,reason:row.reason}))});
-    if (gate.status!=="pending") {
-      for (const row of rows().filter(item=>item.state==="unresponsive")) {
-        let late;
-        try {late=select(row.child_id).request;} catch (error) {if (![403,404,409].includes(error.status)) throw error;}
-        if (late?.status==="answered" && childGrant(store,row,late)) set(row,"superseded","Late result after pickup deadline");
-      }
-      return summary();
-    }
+    const summary=()=>({status:source(db,roomId,askId).gate.status,assignments:decisionAssignmentReceipts(store,...key)});
+    if (gate.status!=="pending") return summary();
     if (rows().length===0) {
       init("builder",plan.builder);
       plan.reviewers.forEach((seat,i)=>init("reviewer"+i,seat));
       return summary();
     }
-    const reports=new Map();
+    const reports=new Map(),silent=[];
     for (const row of rows()) {
       let selected;
       try {selected=select(row.child_id);} catch (err) {if (![403,404,409].includes(err.status)) throw err;}
@@ -137,7 +145,7 @@ export function advanceDelegation(store,token,roomId,askId,input,binding=null) {
       if (row.state==="pending") {
         const started=workingTime(request) ?? (request.status==="answered" ? Date.parse(request.closedAt) : null);
         if (started!==null && started<row.deadline) set(row,"active",null,started);
-        else if (now>=row.deadline) {set(row,"unresponsive","No recipient work or result within 10 seconds");continue;}
+        else if (now>=row.deadline) {set(row,"unresponsive","No recipient work or result within 10 seconds");silent.push(row);continue;}
       }
       if (request.status==="answered") {
         const report=reportFrom(selected,row);
@@ -156,12 +164,18 @@ export function advanceDelegation(store,token,roomId,askId,input,binding=null) {
           gate.reviewers[Number(replace.slot.slice(-1))]={actorId:plan.standby.memberId,vendor:plan.standby.vendor};
           db.prepare("UPDATE ask_decision_gates SET state=? WHERE room_id=? AND ask_id=?").run(JSON.stringify(gate),roomId,askId);
         }
-        for (const actor of new Set([plan.builder.memberId,...plan.reviewers.map(r=>r.memberId),plan.standby.memberId])) {
-          if (store.dmConsents.deniedDirection(roomId,primary,actor)) continue;
-          const id="notice-"+hash([...key,replace.child_id,actor]);
-          store.command(token,roomId,{id,type:"message.posted",data:{messageId:id,toMemberId:actor,
-            body:"The "+role(replace.slot)+" assignment to "+replace.member_id+" had no verified pickup in 10 seconds. "+plan.standby.memberId+" is taking that assignment."}},binding);
-        }
+      }
+    }
+    for (const missed of silent) {
+      const replacement=rows().find(row=>row.slot===missed.slot && row.member_id!==missed.member_id && row.state==="pending");
+      const detail=replacement ? replacement.member_id+" is taking this assignment." : "No eligible standby is available for this role.";
+      for (const actor of new Set([plan.builder.memberId,...plan.reviewers.map(r=>r.memberId),plan.standby.memberId])) {
+        if (store.dmConsents.deniedDirection(roomId,primary,actor)) continue;
+        const member=isCurrentRoom(db,roomId) ? readCurrentRecord(db,roomId,"members",actor) : store.room(roomId).state.members[actor];
+        if (!member?.active) continue;
+        const id="notice-"+hash([...key,missed.child_id,actor]);
+        store.command(token,roomId,{id,type:"message.posted",data:{messageId:id,toMemberId:actor,
+          body:"The "+role(missed.slot)+" assignment to "+missed.member_id+" had no verified pickup in 10 seconds. "+detail}},binding);
       }
     }
     if (reports.size===3) {

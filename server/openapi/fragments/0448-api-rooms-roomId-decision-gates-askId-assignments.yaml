@@ -1,0 +1,45 @@
+  /api/rooms/{roomId}/decision-gates/{askId}/assignments:
+    post:
+      summary: Advance registered builder and reviewer Asks for a delegated decision
+      description: The original primary agent dispatches and reconciles role Asks using its own Room credential. A retry observes existing assignments. Each role has a ten-second pickup deadline. A configured eligible standby may take a silent role. Only explicitly shared reports for this original Ask and revision can enter its decision.
+      parameters:
+        - $ref: '#/components/parameters/RoomId'
+        - {name: askId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, expectedRevision]
+              properties:
+                action: {type: string, enum: [advance]}
+                expectedRevision: {type: string, pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'}
+      responses:
+        '200':
+          description: Current decision status and the receipt for each role assignment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, assignments]
+                properties:
+                  status: {type: string}
+                  assignments:
+                    type: array
+                    items:
+                      type: object
+                      required: [role, memberId, vendor, askId, state, deadlineAt]
+                      properties:
+                        role: {type: string, enum: [builder, reviewer]}
+                        memberId: {type: string}
+                        vendor: {type: string}
+                        askId: {type: string}
+                        state: {type: string, enum: [pending, active, unresponsive, superseded, completed, unavailable]}
+                        deadlineAt: {type: integer, description: Pickup deadline in Unix milliseconds}
+                        firstActivityAt: {type: [integer, 'null']}
+                        reason: {type: [string, 'null']}
+        '404': {description: Assignment or source grant unavailable}
+        '409': {description: Refresh the current revision}
+        '422': {description: Invalid assignment action or input}

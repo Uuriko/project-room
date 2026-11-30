@@ -1,3 +1,4 @@
+import { decisionAssignmentReceipts } from "./decision-delegation.mjs";
 import { isDelegation } from "./decision-delegation-intake.mjs";
 import { decisionExecutionNext, sourceCurrent } from "./decision-execution.mjs";
 import { readDecision, listDecisions, decide, reconcileReviews } from "../packages/decision-gate/gate.mjs";
@@ -40,7 +41,7 @@ export function accessDecisionGate(store, token, roomId, { askId, record, focus 
   }
   const selected = requireAsk(askId);
   function withNext(view) {
-    if (isDelegation(store.db,roomId,askId)) view = {...view,assignedWorkflow:true};
+    if (isDelegation(store.db,roomId,askId)) view = {...view,assignedWorkflow:true,assignments:decisionAssignmentReceipts(store,roomId,askId,view.revision)};
     const next = decisionExecutionNext(view, selected);
     return next ? { ...view, decisionExecution: next } : view;
   }
