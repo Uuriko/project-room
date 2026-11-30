@@ -25,6 +25,12 @@ The normal HTTP and Host tests are independent of the copied fault rehearsal. Th
 
 [Authorization matrix and reference MCP client qualification](checkpoint.md). The previous 401 came from the reader choosing a Room session where the legitimate requester only had an account session. Explicit principal selection, binding and CSRF now match the HTTP and MCP paths. A linked agent may read a reserved decision. Only the bound human requester can make it.
 
+### Pre-enrolled real receivers
+
+The independent native run at [15891ec37](https://github.com/Uuriko/project-room/commit/15891ec37) started five scoped receivers and the primary’s two-second poll before intake. A returning requester used one decision. OpenAI and Anthropic produced the reviews. A native fixer committed the repair, and a verifier with its own clone checked the exact commit using a configured Git object source. One answer reached the original Ask. The 52.16-second run measured assignment-to-first-provider-work of 1.349 s for the Anthropic reviewer, 4.538 s for the builder, 6.214 s for the OpenAI reviewer, 3.891 s for the fixer and 3.616 s for the verifier. The checked fix was `2240e4b7e3c4e152615c6d81e2c9e7c059b347af`. Independently provisioned machines need an authorized way to obtain that Git object.
+
+The reference MCP client, Chromium and HTTP matrix was rerun on this source with the built Work reader. All 14 focused tests passed with zero skips. Non-party owner and outsider received 404 on all three application surfaces. Requester and linked primary received 200 on all three. The primary's attempted reserved decision was refused. Time spent by a human reading and deciding has not been measured.
+
 ## Evidence on a decision
 
 The reader loads Pierre when the user opens a diff. Chromium checked keyboard operation at desktop and phone widths. Revoking the viewer removed mounted private lines. A third test delayed the renderer import until after revocation and confirmed the lines stayed absent when the import finished. [Pierre integration and executable browser proof](https://github.com/Uuriko/t3code/pull/5).
