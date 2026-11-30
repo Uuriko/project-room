@@ -1,0 +1,30 @@
+# Delegate, leave, come back to one decision
+
+November 29, 2026. This rehearsal used an isolated copy of Commons, a local Git checkout and synthetic requester actions in Chromium. The service remained on its installed build.
+
+The copied Ask was `46f34089-cc66-4154-8410-4a8bd8c0b4fe`. The launcher reviewer found that a distinct-host link sends the reader to the canonical origin. The account reviewer found that the account-only requester could reach that origin and still be denied by the reader's session selection. The requester could accept both findings and specify the account-selection defect.
+
+| Assignment | Host mode | First Host activity | First observed provider activity | Final output after assignment |
+|---|---|---:|---:|---:|
+| Builder, OpenAI through T3 | Cold worker | 23 ms | 4.828 s | 21.000 s |
+| Account reviewer, Anthropic CLI | Cold worker | 24 ms | CLI delivered only final output | 13.947 s |
+| Initial launcher reviewer | Killed after assignment receipt, before admission | None | None | None |
+| Replacement launcher reviewer, OpenAI through T3 | Warm worker | 8 ms | 4.134 s | 45.521 s |
+
+The trial recorded SIGKILL, no prior start and reassignment at 10.007 s. Two deliveries of the injected late receipt produced one superseded entry. All three surviving review/build workers signaled within ten seconds. The provider server was already running.
+
+1. The requester delegated once. No relay or status action was required.
+2. The requester chose both findings at revision `d93499d7c3f10c6ad3bf0d12b1866e043bf278de`. A new unrelated commit made the decision stale before the fixer started.
+3. The same Ask returned for one decision at `a9214ca9e62c9c62e65cb17da2831200bea42b28`. The fixer Host started 162 ms after that decision. In this rehearsal the fixer assessed a pinned upstream repair and the harness applied the approved files. A separate verifier checked a real Chromium run against the resulting revision `0361f1a0764e8cc571620003d0cf6a71fd835eaf`. The Ask completed and left Needs you.
+
+## Normal product entry points
+
+The browser test starts on Work, submits the delegation form, intentionally loses the successful HTTP response, and retries. Both responses identify one original Ask. See [the T3 reader and executable Chromium test](https://github.com/Uuriko/t3code/pull/2).
+
+The normal HTTP and Host tests are independent of the copied fault rehearsal. The primary discovers work from its enrolled scope, delegates using registered child Asks, and returns a verified answer once on the original. The repeatable HTTP regressions run on both legacy and normalized SQLite. They include requester re-login, duplicate commands, role authorization and original-Ask withdrawal. See [the source and tests](https://github.com/Uuriko/project-room/pull/6663).
+
+[Authorization matrix and reference MCP client qualification](checkpoint.md). The previous 401 came from the reader choosing a Room session where the legitimate requester only had an account session. Explicit principal selection, binding and CSRF now match the HTTP and MCP paths. A linked agent may read a reserved decision. Only the bound human requester can make it.
+
+## Evidence on a decision
+
+The reader loads Pierre when the user opens a diff. Chromium checked keyboard operation at desktop and phone widths. Revoking the viewer removed mounted private lines. A third test delayed the renderer import until after revocation and confirmed the lines stayed absent when the import finished. [Pierre integration and executable browser proof](https://github.com/Uuriko/t3code/pull/5).
