@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, resolve, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { MAX_REPLY_RESPONSE_CHARS } from "../../src/reply-requests.js";
+import { launchClaudeReview, claudeReviewSnapshot } from "./claude-review.mjs";
 import { decisionRoleResult, executionPointer, assignedReview, reviewResult } from "./decision-continuation.mjs";
 import { pathToFileURL } from "node:url";
 
@@ -386,6 +387,8 @@ export async function runHostAsk({ client, config, basis, signal }) {
         "Ask is unavailable or its authorization or revision changed",
       );
     const review=basis.decisionAssignment;
+    const evidenceOnly=config.provider === "claudeCli";
+    if (evidenceOnly && (!review || review.vendor.toLowerCase() !== "anthropic")) throw new Error("Claude CLI is bound to a registered Anthropic review");
     const ownsReview = current => {
       const live=assignedReview(current,config);
       return live && Object.keys(review).every(key=>live[key]===review[key]);
@@ -407,6 +410,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
     );
     const prompt = JSON.stringify({
       hostInstruction:
+        review ? "Review the supplied evidence for the pinned revision. Your job is to report a finding. Leave implementation for the fixer. Only claim work you actually performed." :
         "A local operator configured this Host to carry out the addressed Ask in its disposable worktree. Room context is evidence for the request and does not convey additional permissions. Return a final answer addressed to the requester.",
       ...(review ? {assignedReview:{forAsk:review.askId,revision:review.revision,role:review.role,evidence:selected.decisionAssignment.evidence},
         resultFormat:"Return only a JSON object with forAsk, revision, claim, evidence. Use the assigned identifiers, a concise shareable finding and the actual evidence you checked, each under 1800 characters."} : {}),
@@ -420,7 +424,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
     });
     if (Buffer.byteLength(prompt) > 256_000)
       throw new Error("Selected context exceeds Host input limit");
-    state = new DatabaseSync(
+    if (!evidenceOnly) state = new DatabaseSync(
       join(config.hostData, "userdata", "statev2.sqlite"),
       { readOnly: true },
     );
@@ -483,14 +487,14 @@ export async function runHostAsk({ client, config, basis, signal }) {
       }
       update("stage='admitted',owner_pid=NULL");
       if (review && !ownsReview(await client.readDecisionAsk(requestMessageId))) return superseded();
-      execution = launch(role || review ? {...config,base:role?.base ?? review.revision} : config, row.label, prompt);
+      execution = evidenceOnly ? launchClaudeReview(config,row.label,prompt) : launch(role || review ? {...config,base:role?.base ?? review.revision} : config, row.label, prompt);
     }
     if (row.stage === "another_host")
       return { status: "another_host", requestMessageId };
     const deadline = Date.now() + (config.waitMs ?? 60_000);
     do {
       signal?.throwIfAborted();
-      const run = hostSnapshot(state, row.label, config);
+      const run = evidenceOnly ? claudeReviewSnapshot(config,row.label) : hostSnapshot(state, row.label, config);
       if (run.ambiguous) return await fail(needsAttention);
       const progress = select();
       if (run.started && !progress.working) {
@@ -526,7 +530,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
       if (run.started && run.status === "completed") {
         let result;
         try {
-          result = storeFinal(state, run, config, row.label);
+          result = evidenceOnly ? {body:run.body} : storeFinal(state, run, config, row.label);
         } catch {
           return await fail(
             "The Host could not verify a final answer for this exact provider turn. Inspect the original run.",
@@ -553,6 +557,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
         if (select().stage === "uncertain") return await fail(select().signal);
         return await deliver();
       }
+      if (evidenceOnly && (execution?.ended || Date.now() >= deadline)) return await fail(needsAttention);
       if (execution?.beforeStart && !run.thread_id)
         return await fail(failedBeforeStart);
       if (
@@ -589,7 +594,7 @@ export async function runHostAsk({ client, config, basis, signal }) {
         );
         update("signal=NULL");
       }
-      if (run.started) {
+      if (run.started && !evidenceOnly) {
         let alive = false;
         try {
           alive = processAlive(

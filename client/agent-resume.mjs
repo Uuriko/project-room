@@ -91,7 +91,8 @@ export async function resumeAgent({ connection, fetchImpl = fetch, sinceVersion,
     if (!value?.not_modified && value?.contractVersion !== 1 || !count(value?.evaluatedThrough) || !/^[a-f0-9]{64}$/.test(value.context_version)
       || value.roomId !== connection.roomId || value.viewerId !== connection.memberId
       || value.viewerAccountId !== null || value.viewerAuthEpoch !== null || value.viewerSessionBinding !== null || value.viewerSessionRevision !== null
-      || !isObject(value.cursors) || value.cursors.roomSequence !== value.evaluatedThrough || !count(value.cursors.caughtUp) || value.cursors.caughtUp > value.evaluatedThrough
+      || !isObject(value.cursors) || !count(value.cursors.roomSequence) || value.evaluatedThrough > value.cursors.roomSequence
+      || !count(value.cursors.caughtUp) || value.cursors.caughtUp > value.cursors.roomSequence
       || value.not_modified && (version === undefined || value.context_version !== version) || !value.not_modified && (!Array.isArray(value.focusWork) || !Array.isArray(value.locks) || !Array.isArray(value.roster))) throw invalid();
     if (!value.not_modified) {
       const viewer = value.roster.find(member => member.id === connection.memberId);

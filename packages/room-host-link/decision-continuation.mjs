@@ -2,6 +2,7 @@
 // quoted transcripts and model output never supply a URL or a credential.
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { isAbsolute } from "node:path";
 import { isRequestEligible } from "../../client/request-runner.mjs";
 import { validId } from "../../src/events.js";
 
@@ -102,7 +103,7 @@ export async function followPrimaryDecision({client,config,askId,signal}) {
 }
 
 export function gitRevision(project,ref="HEAD") {
-  return execFileSync("git",["-C",project,"rev-parse","--verify","--end-of-options",ref+"^{commit}"],{encoding:"utf8"}).trim();
+  return execFileSync("git",["-C",project,"rev-parse","--verify","--end-of-options",ref+"^{commit}"],{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 }
 
 export async function admitDecisionRole({client,config,selected}) {
@@ -132,7 +133,16 @@ export async function admitDecisionRole({client,config,selected}) {
   if (action !== "submit_fix" && action !== "verify_fix") return null;
   if (action === "verify_fix" && !commit(fixedRevision)) throw new Error("Missing fixed commit on verifier assignment");
   const base = action === "verify_fix" ? fixedRevision : expectedRevision;
-  if (gitRevision(config.project,base) !== base) throw new Error("Assigned commit is unavailable on this Host");
+  try {
+    if (gitRevision(config.project,base) !== base) throw new Error("Mismatched Git object");
+  } catch {
+    // A separate verifier clone may not yet contain the fixer's new object.
+    // Only the operator supplies the source. Room can select a commit, never a remote.
+    if (action !== "verify_fix" || !isAbsolute(config.decisionObjectSource ?? "")) throw new Error("Assigned commit is unavailable on this Host");
+    execFileSync("git",["-C",config.project,"-c","protocol.allow=never","-c","protocol.file.allow=always",
+      "fetch","--no-tags","--no-write-fetch-head","--no-recurse-submodules","--",config.decisionObjectSource,base],{stdio:"pipe",timeout:15000});
+    if (gitRevision(config.project,base) !== base) throw new Error("Fetched commit differs from the verified assignment");
+  }
   return {askId:pointer.askId,action,decisionId,expectedRevision,base};
 }
 
@@ -197,7 +207,7 @@ export function assignedReview(selected,config) {
       !validId(a.askId) || !["builder","reviewer"].includes(a.role) ||
       !commit(a.revision) || typeof a.vendor !== "string" || !a.vendor ||
       typeof a.deadlineAt !== "string" && !Number.isFinite(a.deadlineAt)) throw new Error("Invalid registered decision assignment");
-  const vendor = config.decisionVendor ?? ({codex:"openai",claudeAgent:"anthropic"})[config.provider];
+  const vendor = config.decisionVendor ?? ({codex:"openai",claudeAgent:"anthropic",claudeCli:"anthropic"})[config.provider];
   if (!vendor || a.vendor.toLowerCase() !== vendor.toLowerCase()) throw new Error("The registered reviewer vendor differs from this Host binding");
   return {askId:a.askId,assignmentAskId:a.assignmentAskId,role:a.role,memberId:a.memberId,vendor:a.vendor,revision:a.revision};
 }

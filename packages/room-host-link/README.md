@@ -36,3 +36,23 @@ A Host with its own scheduler can call `decisionPoller({client,config,signal,onE
 A stale fixer claim returns to the requester before a provider starts. Each provider uses its own isolated worktree. The fixer commits its change and reports a shareable test summary. The verifier must return a passing verdict with evidence on that exact, clean revision. The receiver journals the exact submission before sending it, and the Hub binds a retry to the same decision and role Ask.
 
 Run `node --test packages/room-host-link/decision-continuation.test.mjs` for the isolated Hub/Git test. The opt-in native variant expects `ROOM_DECISION_NATIVE_FIXTURE` to name a private trial root under `/private/tmp/room-decision-qualification.*` with a `.scripted-copy-only` sentinel, an authenticated running T3 in `host/`, and the trial's pinned binary. It registers its own synthetic Git project.
+
+For an independent evidence review on an operator's signed-in Mac, use `provider: "claudeCli"`, set `binary` to the absolute Claude CLI path and select a locally available `model`. This binding accepts registered Anthropic builder and reviewer assignments. It runs the restricted CLI with tools disabled, supplies the shared review brief over stdin, and pins its streamed native messages and structured result to the original session ID. A private sibling of the journal retains the attempt stream so restart can read the existing session. The operator must protect the journal and its sibling directories as sensitive local data. The native T3 binding handles fixes and command-based verification.
+
+A separate verifier clone needs the exact committed fix object. An operator can configure `decisionObjectSource` with the absolute path to a local, authorized fixer repository. If the object is missing, the verifier imports that single SHA through Git's file transport and checks it again. The fetch leaves its checked-out branch untouched. Across machines, the operator must make the exact object available in the authorized verifier clone or its configured local source.
+
+To exercise the full native journey, run `node --test tests/decision-delegation-journey.test.mjs` with the same disposable `ROOM_DECISION_NATIVE_FIXTURE` plus `ROOM_DECISION_REVIEW_CLI` pointing at the installed, signed-in Claude executable. The fixture enrolls existing Room wake receivers for five distinct roles and runs the primary’s two-second Work poll. Human input consists of sending one original Ask and recording one decision after returning.
+
+### November 29 native qualification
+
+In an isolated loopback Room on John's Mac, the primary's two-second poll and five existing receiver loops started before the human sent the Ask. The human left and opened a fresh account session to choose the decision. The original Ask received one final answer and disappeared from Needs you. The full run took 52.16 seconds, including five provider turns.
+
+| Registered role | Provider | Time from filing to observed native work |
+| --- | --- | ---: |
+| Builder | OpenAI via T3 | 4.538 s |
+| First reviewer | Anthropic via Claude CLI | 1.349 s |
+| Second reviewer | OpenAI via T3 | 6.214 s |
+| Fixer | OpenAI via T3 | 3.891 s |
+| Independent verifier | OpenAI via T3, separate clone | 3.616 s |
+
+The approved repair produced commit `2240e4b7e3c4e152615c6d81e2c9e7c059b347af` in the disposable fixture. The verifier obtained that exact object from its configured source, checked that it contained `after`, and retained `before` in its separate main checkout. The source and journal were removed at test teardown. A separate native fault run changed the base before pickup, refused the stale assignment before launching a provider, lost two HTTP confirmations, and ended with one answer. That run measured 4.825 s for fixer uptake and 4.168 s for verifier uptake. These are measurements on a warm local Host.

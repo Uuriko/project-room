@@ -1,5 +1,11 @@
 // Product journey across real loopback endpoints. The fixture creates identities,
 // baseline permissions, consent, and a session. The workflow uses HTTP exclusively.
+import { execFileSync } from "node:child_process";
+import { readFileSync, mkdtempSync, realpathSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { AgentWakeClient } from "../client/agent-wake.mjs";
+import { dispatchScopedWake } from "../packages/room-host-link/scoped-wake.mjs";
 import { decisionPoller } from "../packages/room-host-link/decision-continuation.mjs";
 import { HubClient } from "../packages/room-host-link/hub-client.mjs";
 import test from "node:test";
@@ -15,12 +21,12 @@ process.env.ROOM_DECISION_GATE = "1";
 const revision = "a".repeat(40), fixedRevision = "b".repeat(40);
 const vendors = {primary:"openai",builder:"openai",first:"anthropic",second:"openai",standby:"xai",fixer:"anthropic",verifier:"openai"};
 
-async function setup(t, representation) {
+async function setup(t, representation, boundVendors=vendors) {
   const roomId="commons", store=new RoomStore(":memory:");
   t.after(()=>store.close());
   store.initialize(initialRoom(),{representation});
   const owner=store.issueAccessKey(roomId,"owner"),roles={};
-  for (const [name,vendor] of Object.entries(vendors)) {
+  for (const [name,vendor] of Object.entries(boundVendors)) {
     const agent=store.identities.create("Fixture "+name);
     linkWithProof(store,owner,roomId,agent,{displayName:name,permissions:[]});
     setTier(store.db,roomId,agent.identityId,"t2_standard",{updatedBy:"owner",nowMs:Date.now()});
@@ -76,12 +82,12 @@ async function setup(t, representation) {
   const errors=[];
   const poll=decisionPoller({client:primary,config:{origin,roomId,memberId:roles.primary.memberId,allowedRequesterIds:["owner"],workItemId:null,followDecisionActions:true},onError:(id,e)=>errors.push(e)});
   const tick=async()=>{await poll.tick();await poll.drain();if(errors.length)throw errors.shift();};
-  return {call,ok,read,answer,act,base,roles,loginAs,tick};
+  return {origin,call,ok,read,answer,act,base,roles,loginAs,tick};
 }
 
 for (const representation of [undefined,"normalized-current-v1"]) {
   test("one human intake through registered reviewers, independent verification and original answer in "+(representation??"legacy"), async t=>{
-    const {call,ok,read,answer,act,base,roles,loginAs,tick}=await setup(t,representation);
+    const {origin,call,ok,read,answer,act,base,roles,loginAs,tick}=await setup(t,representation);
     const input={requestId:"journey-intake",goal:"Repair the fixture checkout",settles:"Which reviewed repair to run",
       revision,evidence:{diff:"-old\n+new",testOutput:"The first fixture assertion fails"}};
     const created=await ok("owner",base+"/decision-delegations",input);
@@ -97,6 +103,9 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     for (const task of assignments.assignments) {
       const name = Object.keys(roles).find(n=>roles[n].memberId === task.memberId);
       assert.ok(["builder","first","second"].includes(name));
+      const connection={origin,roomId:"commons",memberId:task.memberId,token:roles[name].headers.authorization.slice(7)};
+      const pending=await new AgentWakeClient({connection}).wait({hostId:"review-"+name,cadenceSeconds:10,waitMs:0});
+      assert.ok(pending.pendingWakes.some(w=>w.messageId===task.askId),name+" received its own wake after sibling private messages");
       const roleAsk=await read(name,task.askId);
       assert.equal(roleAsk.decisionAssignment.askId,id);
       assert.equal(roleAsk.decisionAssignment.assignmentAskId,task.askId);
@@ -149,3 +158,79 @@ for (const representation of [undefined,"normalized-current-v1"]) {
     assert.deepEqual((await ok("returnedOwner",base+"/decision-gates?focus=needs_you")).items,[]);
   });
 }
+
+const nativeRoot=process.env.ROOM_DECISION_NATIVE_FIXTURE;
+const claude=process.env.ROOM_DECISION_REVIEW_CLI;
+test("one account delegation starts two actual review vendors, runs the repair and answers across separate clones",{skip:!nativeRoot || !claude},async t=>{
+  const root=realpathSync(nativeRoot);
+  assert.ok(root.startsWith("/private/tmp/room-decision-qualification.") && existsSync(join(root,".scripted-copy-only")));
+  const scratch=mkdtempSync(join(root,"native-delegation-"));
+  t.after(()=>rmSync(scratch,{recursive:true,force:true}));
+  const project=join(scratch,"source"),verifier=join(scratch,"verifier"),hostData=join(root,"host");
+  const binary=join(root,"t3-0.1.14-nightly.20261129.5452-darwin-arm64/t3");
+  const git=(...args)=>execFileSync("git",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+  git("init","-b","main",project);git("-C",project,"config","user.name","Fixture");git("-C",project,"config","user.email","fixture@example.invalid");
+  writeFileSync(join(project,"fixture.txt"),"before\n");git("-C",project,"add",".");git("-C",project,"commit","-m","base");
+  git("clone","--no-local",project,verifier);
+  const revision=git("-C",project,"rev-parse","HEAD");
+  for(const p of [project,verifier]) execFileSync(binary,["project","add","--base-dir",hostData,p],{stdio:"pipe"});
+  const {origin,ok,read,base,roles,loginAs,tick}=await setup(t,undefined,{...vendors,fixer:"openai"});
+  const timings={},stop=new AbortController();
+  const deadline=AbortSignal.timeout(140000);
+  const signal=AbortSignal.any([stop.signal,deadline]);
+  t.after(()=>stop.abort());
+  const primaryLoop=(async()=>{while(!signal.aborted){await tick();await wait(2000,undefined,{signal});}})();
+  primaryLoop.catch(()=>{});
+  async function pickup(name,from) {
+    const member=roles[name],anthropic=name==="first";
+    const config={origin,roomId:"commons",memberId:member.memberId,workItemId:null,allowedRequesterIds:[roles[from].memberId],
+      binary:anthropic ? claude : binary,provider:anthropic ? "claudeCli" : "codex",model:anthropic ? "haiku" : "gpt-6.2-sol",base:"main",hostData,
+      project:name==="verifier" ? verifier : project,journal:join(scratch,name+".sqlite"),followDecisionActions:true,
+      ...(name==="verifier" ? {decisionObjectSource:project} : {})};
+    const connection={...config,token:member.headers.authorization.slice(7)};
+    const receiver=new AgentWakeClient({connection});
+    let wake;
+    while (!wake) {
+      signal.throwIfAborted();
+      const inbox=await receiver.wait({hostId:"native-"+name,cadenceSeconds:10,waitMs:6000});
+      wake=inbox.pendingWakes.find(w=>w.kind==="dm" && w.messageId);
+    }
+    assert.ok(wake,name+" must receive a fresh registered wake");
+    const result=await dispatchScopedWake({connection,config,wake,signal});
+    t.diagnostic(name+" "+JSON.stringify(result));
+    assert.equal(result.status,"delivered",name+" "+JSON.stringify(result));
+    const {request}=await read(name,wake.messageId);
+    timings[name]=Date.parse(request.workingAt)-Date.parse(request.createdAt);
+    assert.ok(timings[name]>=0 && timings[name]<10000,name+" first provider activity took "+timings[name]+" ms");
+  }
+  const reviews=Promise.all(["builder","first","second"].map(name=>pickup(name,"primary")));
+  const repair=Promise.all([pickup("fixer","primary"),pickup("verifier","fixer")]);
+  reviews.catch(()=>{});repair.catch(()=>{});
+  const delegated=await ok("owner",base+"/decision-delegations",{requestId:"actual-native-delegation",revision,
+    goal:"Make fixture.txt contain exactly after followed by a newline.",settles:"Choose whether to fix the mismatch verified by the two reviews.",
+    evidence:{diff:"fixture.txt currently contains before\\n; expected after\\n.",testOutput:"test actual=before expected=after failed"}});
+  const gatePath=base+"/decision-gates/"+delegated.askId;
+  await Promise.race([reviews,primaryLoop]);
+  async function until(read,ready) {
+    for(;;) {
+      signal.throwIfAborted();
+      const value=await read();
+      if(ready(value)) return value;
+      await Promise.race([wait(200),primaryLoop]);
+    }
+  }
+  await until(()=>ok("owner",base+"/decision-gates?focus=needs_you"),v=>v.items.some(i=>i.askId===delegated.askId));
+  loginAs("returnedOwner");
+  assert.deepEqual((await ok("returnedOwner",base+"/decision-gates?focus=needs_you")).items.map(x=>x.askId),[delegated.askId]);
+  const gate=await ok("returnedOwner",gatePath);
+  assert.deepEqual(gate.reviews.map(x=>x.vendor).sort(),["anthropic","openai"]);
+  await ok("returnedOwner",gatePath,{requestId:"native-approval",expectedRevision:revision,choice:"both_hold",rationale:"Both report the mismatch",
+    defect:"Replace the only line in fixture.txt (before) with after and a newline. Commit the change, verify the exact file contents, and summarize the proof."});
+  await Promise.race([repair,primaryLoop]);
+  const answer=await until(()=>read("returnedOwner",delegated.askId),v=>v.request.status==="answered");
+  assert.equal(answer.page.items.filter(x=>x.kind==="answered").length,1);
+  assert.equal(git("-C",verifier,"show",answer.decisionVerification.revision+":fixture.txt"),"after");
+  assert.equal(readFileSync(join(verifier,"fixture.txt"),"utf8"),"before\n");
+  assert.deepEqual((await ok("returnedOwner",base+"/decision-gates?focus=needs_you")).items,[]);
+  t.diagnostic(JSON.stringify({nativeFirstWorkMs:timings,reviewVendors:gate.reviews.map(r=>r.vendor),originalAnswers:1,committedFix:answer.decisionVerification.revision}));
+});
