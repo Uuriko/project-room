@@ -1,6 +1,7 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 import {isCurrentRoom,readCurrentHead,readCurrentRecord,readCurrentMessage,readCurrentHistoryFloor,readCurrentReplyRequestWindow,readCurrentWorkItem,withCurrentReadContext,chargeCurrentReadBudget,remainingCurrentReadBytes} from './current-room-repository.mjs';
 import {validId} from '../src/events.js';
+import { observeSelectedRuns } from './request-runs.mjs';
 import {nativeOutboxEventId} from './mcp-outbox-event-id.mjs';
 import {identityIdForWakeMember} from './wake-identity-resolution.mjs';
 import {messageInHistory} from './history-visibility.mjs';
@@ -83,6 +84,14 @@ export function selectedRequestWakeDelivery(store, { roomId, request, viewerId }
       : webhook === "delivered" || pull === "settled" ? "check_recipient_progress" : "check_receiver_connection";
   }
   return value;
+}
+
+// Both selected readers call this inside their read transaction after validating
+// the viewer, history floor and original opening. A run reservation carries no
+// proof of provider activity and grants no permission to resume an attempt.
+export function selectedHostAttempt(store, roomId, request) {
+  const runs = observeSelectedRuns(store, roomId, [request]);
+  return Object.hasOwn(runs, request.id) ? { hostAttempt: runs[request.id] } : {};
 }
 
 export function readCurrentReplies(store,token,roomId,mode,args,shape){
@@ -308,7 +317,7 @@ export function readCurrentReplies(store,token,roomId,mode,args,shape){
   const instructions=charterContext(room),work=request.workItemId?readCurrentWorkItem(db,roomId,request.workItemId):null;
   return stampReplyRead({...base,evaluatedThrough,selection:{direction:null,requestMessageId},request:structuredClone(request),roomCreatedEventId:created.id,sourceWindow:{complete:!hasMore,consistency:'frozen-conversation-current-preparation'},page:{cursor:args.cursor??null,checkpoint:null,items,rowBytes,limit,hasMore,nextCursor,completedCheckpoint:null,nextRead},nextRead,
    ...shape.responseTemplates(roomId,auth.member.id,request,answerBasis),
-   current:{evaluatedThrough,requesterAvailable:requester?.active===true,recipientAvailable:recipient?.active===true,contextEventId:contextEvent.id,contextSequence:context.row.seq,answerBasis,actions:{reply:canReply,answer:Boolean(answerBasis),decline:Boolean(answerBasis),cancel:request.status==='open'&&(auth.member.id===request.requesterId||auth.member.kind==='human'&&auth.member.id===room.ownerId)},blockedBy:denied?[denied]:[],workItemId:request.workItemId,instructionsRevision:room.charter?.revision??0,wakeDelivery:selectedRequestWakeDelivery(store,{roomId,request,viewerId:auth.member.id})},
+   current:{evaluatedThrough,requesterAvailable:requester?.active===true,recipientAvailable:recipient?.active===true,contextEventId:contextEvent.id,contextSequence:context.row.seq,answerBasis,actions:{reply:canReply,answer:Boolean(answerBasis),decline:Boolean(answerBasis),cancel:request.status==='open'&&(auth.member.id===request.requesterId||auth.member.kind==='human'&&auth.member.id===room.ownerId)},blockedBy:denied?[denied]:[],workItemId:request.workItemId,instructionsRevision:room.charter?.revision??0,...selectedHostAttempt(store,roomId,request),wakeDelivery:selectedRequestWakeDelivery(store,{roomId,request,viewerId:auth.member.id})},
    preparation:{version:1,evaluatedThrough,room:{id:room.id,title:room.title,purpose:instructions.charter?.purpose??room.purpose??''},instructions,previousExchanges,work:work?currentWorkRecord(work):null,omitted:['other_work','other_messages','private_inbox','external_resources'],externalExecution:false}},auth.member.id);
  },{maxRecords:512}));
 }
