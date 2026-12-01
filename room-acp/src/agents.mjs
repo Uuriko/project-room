@@ -99,11 +99,23 @@ export function childEnvFor(env = process.env) {
 export function spawnAgent(candidate, { cwd = process.cwd(), env = process.env, onRequest, onNotification, log = () => {} } = {}) {
   const child = spawn(candidate.command, candidate.args, { cwd, env: childEnvFor(env), stdio: ["pipe", "pipe", "pipe"], shell: process.platform === "win32" && candidate.command === "npx" });
   child.stderr.on("data", () => {});
+  const closed = new Promise(resolve => child.once("close", resolve));
+  let stopping;
+  function terminate() {
+    if (stopping) return stopping;
+    // Close our pipes even if the adapter left a descendant holding a pipe open.
+    for (const stream of child.stdio) stream?.destroy();
+    child.kill();
+    const timer = setTimeout(() => child.kill("SIGKILL"), 1000);
+    timer.unref();
+    stopping = closed.finally(() => clearTimeout(timer));
+    return stopping;
+  }
   const peer = createPeer({
     input: child.stdout, output: child.stdin, onRequest, onNotification, log,
-    onTransportError: () => child.kill(),
+    onTransportError: terminate,
   });
-  return { child, peer };
+  return { child, peer, stop() { peer.close(); return terminate(); } };
 }
 
 export async function initialize(peer, { timeoutMs = 5000 } = {}) {
@@ -142,7 +154,7 @@ export async function probe(candidate, options = {}) {
   } catch (error) {
     return { ...candidate, ok: false, error: String(error.message ?? error) };
   } finally {
-    host?.stop();
-    if (spawned) { spawned.peer.close(); spawned.child.kill(); }
+    await host?.stop();
+    await spawned?.stop();
   }
 }

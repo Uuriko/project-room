@@ -1165,22 +1165,27 @@ export class Bridge {
   }
 
   async run() {
-    await this.host.start();
-    await this.refreshRoom();
-    let failures = 0;
-    while (!this.controller.signal.aborted) {
-      try { await this.pollOnce(); failures = 0; }
-      catch (error) {
-        if (this.controller.signal.aborted) break;
-        if (this.stopForContextLimit(error)) break;
-        if (error instanceof RoomError && [401, 403, 410].includes(error.status)) { this.log(`room access ended (${error.code}); stopping`); this.stopReason = "access_ended"; break; }
-        failures++;
-        const delay = error.retryAfterMs ?? Math.min(60000, 1000 * 2 ** Math.min(failures, 6));
-        this.log(`room poll failed (${error.code ?? error.message}); retrying in ${Math.round(delay / 1000)}s`);
-        await sleep(delay, this.controller.signal);
+    try {
+      await this.host.start();
+      await this.refreshRoom();
+      let failures = 0;
+      while (!this.controller.signal.aborted) {
+        try { await this.pollOnce(); failures = 0; }
+        catch (error) {
+          if (this.controller.signal.aborted) break;
+          if (this.stopForContextLimit(error)) break;
+          if (error instanceof RoomError && [401, 403, 410].includes(error.status)) { this.log(`room access ended (${error.code}); stopping`); this.stopReason = "access_ended"; break; }
+          failures++;
+          const delay = error.retryAfterMs ?? Math.min(60000, 1000 * 2 ** Math.min(failures, 6));
+          this.log(`room poll failed (${error.code ?? error.message}); retrying in ${Math.round(delay / 1000)}s`);
+          await sleep(delay, this.controller.signal);
+        }
       }
+    } catch (error) {
+      try { await this.stop(); } catch { /* Keep the original run failure. */ }
+      throw error;
     }
-    this.stop();
+    await this.stop();
     await this.formalAckInFlight;
     await this.queue.idle();
     // Say goodbye so presence stops reading "listening" right away and
@@ -1190,5 +1195,5 @@ export class Bridge {
     return this.stopReason ?? "stopped";
   }
 
-  stop() { this.controller.abort(); this.host.stop?.(); }
+  stop() { this.controller.abort(); return this.host.stop?.(); }
 }
