@@ -5,8 +5,10 @@ import {listMcpOAuthAgents,validateMcpOAuthBinding} from './mcp-oauth.mjs';
 import {ServiceError} from './service-error.mjs';
 import {validId,ownMember} from '../src/events.js';
 import {agentAccessProfiles} from './agent-connections.mjs';
+import {buildReplyCommand} from '../client/reply-actions.mjs';
 const scopes=new WeakMap();
 const action='account_agent_enrollment_v1';
+const batchAction='account_agent_bulk_enrollment_v1';
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const fail=(status,code,message)=>{throw new ServiceError(status,code,message);};
 const fields=['action','requestId','choiceId','sourceRoomId','sourceMemberId','identityId','memberId','access','expectedOwnerRevision'];
@@ -55,7 +57,41 @@ export function createAccountAgentEnrollment({store,resource,preferences=[],enab
   return [...found.values()];
  }
  const publicChoice=({source,...choice})=>choice;
- return {
+ const service={
+  listForAccount(token,binding){
+   return store.readTransaction(()=>{
+    const auth=store.authenticateAccountSession(token,null,binding);
+    return {available:enabled===true,choices:enabled===true?choices(auth,null).map(publicChoice):[]};
+   });
+  },
+  batchStatus(token,roomId,requestId,binding){
+   if(!validId(requestId))fail(422,'invalid_connection','Supply an enrollment request ID');
+   return store.readTransaction(()=>{
+    const auth=owner(store,token,roomId,binding);
+    const id=`account-enroll-batch-${hash(JSON.stringify([auth.account.id,requestId]))}`;
+    const row=store.db.prepare('SELECT counts_json FROM operator_actions WHERE id=? AND action=? AND target_id=?').get(id,batchAction,roomId);
+    if(!row)fail(404,'not_found','No such enrollment request');
+    const receipt=JSON.parse(row.counts_json);
+    return {...receipt,agents:receipt.agents.map(agent=>{
+     const member=ownMember(store.roomAuthority(roomId,{memberId:agent.memberId}).members,agent.memberId);
+     const active=member?.active===true&&member.identityId===agent.identityId;
+     const current={...agent,access:active?'unverified':'ended'};
+     if(!agent.assignment)return current;
+     const {request}=store.replyRequests.selected(token,roomId,agent.assignment.requestMessageId,{view:'compact',expectedSessionBinding:binding});
+     const progressAt=request.acknowledgedAt??(request.progressState?request.lastActivityAt:null);
+     const answeredAt=request.status==='answered'&&request.terminalActorId===agent.memberId?request.closedAt:null;
+     const firstActivity=[progressAt,answeredAt].filter(Boolean).sort()[0]??null;
+     const elapsed=store.now()-Date.parse(agent.assignment.recordedAt);
+     const responseMs=firstActivity?Date.parse(firstActivity)-Date.parse(agent.assignment.recordedAt):null;
+     return {...current,access:active&&firstActivity?'verified_by_task_activity':current.access,assignment:{
+      ...agent.assignment,status:!active&&request.status==='open'?'stopped':request.status,
+      progress:request.progressState??null,firstActivityAt:firstActivity,responseMs,
+      responsiveness:responseMs!==null?(responseMs<=10000?'responsive':'late'):request.status==='open'&&active?(elapsed>=10000?'unresponsive_at_10_seconds':'waiting'):'stopped',
+      resultMessageId:answeredAt?request.responseMessageId:null
+     }};
+    })};
+   });
+  },
   list(token,roomId,binding){return store.readTransaction(()=>{
    const auth=owner(store,token,roomId,binding);
    return {available:enabled===true,choices:enabled===true?choices(auth,roomId).map(publicChoice):[],...(enabled===true?{profiles:Object.fromEntries(['chat','guest','contribute','review','collaborate'].map(name=>[name,[...agentAccessProfiles[name]]]))}:{})};
@@ -94,6 +130,76 @@ export function createAccountAgentEnrollment({store,resource,preferences=[],enab
      return {...result,enrolledExisting:true,identityId:input.identityId,next:{tool:'room_check_access',arguments:{roomId},requires:'Separate target-room OAuth consent'}};
     }finally{if(prior)scopes.set(store,prior);else scopes.delete(store);}
    });
+  },
+  applyBatch(token,roomId,input,binding,{creation=null}={}){
+   if(enabled!==true)fail(403,'access_denied','Existing agent enrollment is not enabled on this release');
+   if(!input||input.action!=='enroll-existing-batch'||Object.keys(input).some(key=>!['action','requestId','agents'].includes(key))
+    ||!validId(input.requestId)||!Array.isArray(input.agents)||!input.agents.length||input.agents.length>24)
+    fail(422,'invalid_connection','Choose between 1 and 24 existing controlled agents');
+   const agents=input.agents.map(agent=>{
+    if(!agent||Object.keys(agent).some(key=>!['choiceId','identityId','assignment'].includes(key))
+     ||typeof agent.choiceId!=='string'||!/^[a-f0-9]{64}$/.test(agent.choiceId)||!validId(agent.identityId)
+     ||(agent.assignment!==undefined&&(typeof agent.assignment!=='string'||!agent.assignment.trim()||agent.assignment.length>4096)))
+     fail(422,'invalid_connection','Supply the selected agent identity and an optional assignment');
+    return {choiceId:agent.choiceId,identityId:agent.identityId,...(agent.assignment!==undefined?{assignment:agent.assignment.trim()}:{})};
+   });
+   if(new Set(agents.map(agent=>agent.identityId)).size!==agents.length)
+    fail(422,'invalid_connection','Select each identity only once');
+   const fingerprint=hash(JSON.stringify({agents,creation:creation&&Object.entries(creation).sort(([left],[right])=>left.localeCompare(right))}));
+   return store.transaction(()=>{
+    const account=store.authenticateAccountSession(token,null,binding).account;
+    const id=`account-enroll-batch-${hash(JSON.stringify([account.id,input.requestId]))}`;
+    const prior=store.db.prepare('SELECT target_id,plan_hash,counts_json FROM operator_actions WHERE id=? AND action=?').get(id,batchAction);
+    if(prior){
+     if(prior.target_id!==roomId||prior.plan_hash!==fingerprint)fail(409,'idempotency_conflict','This request was used for different settings');
+     owner(store,token,roomId,binding);
+     return {...JSON.parse(prior.counts_json),duplicate:true};
+    }
+    if(creation){
+     const created=store.createAccountRoom(token,binding,creation);
+     if(created.duplicate)fail(409,'room_exists','Open the existing room to add agents');
+    }
+    const auth=owner(store,token,roomId,binding);
+    const catalog=new Map(choices(auth,roomId).map(choice=>[choice.choiceId,choice]));
+    const selected=agents.map(agent=>{
+     const choice=catalog.get(agent.choiceId);
+     if(!choice||choice.identityId!==agent.identityId)
+      fail(409,'connection_changed','Existing agent control changed; refresh the choices');
+     return {agent,choice};
+    });
+    const members=selected.map(({agent,choice},index)=>{
+     const link=store.identities.resolveIdentityLink(agent.identityId,roomId);
+     const existing=store.db.prepare('SELECT member_id FROM identity_links WHERE room_id=? AND identity_id=?').get(roomId,agent.identityId);
+     if(existing){
+      if(link?.member?.active!==true||link.member.id!==existing.member_id)fail(409,'stale_membership','Review the existing agent membership');
+      return {identityId:agent.identityId,memberId:link.member.id,displayName:link.member.displayName,membership:'already_member'};
+     }
+     const requestId=`enroll-${hash(JSON.stringify([id,index]))}`;
+     service.apply(token,roomId,{
+      action:'enroll-existing',requestId,choiceId:choice.choiceId,identityId:choice.identityId,
+      sourceRoomId:choice.sourceRoomId,sourceMemberId:choice.sourceMemberId,memberId:choice.memberId,
+      expectedOwnerRevision:auth.member.revision,access:'chat'
+     },binding);
+     return {identityId:agent.identityId,memberId:choice.memberId,displayName:choice.displayName,membership:'added'};
+    });
+    const result={
+     roomId,requestId:input.requestId,created:Boolean(creation),authorizingAccountId:account.id,
+     executingMemberId:auth.member.id,authority:'signed-in-room-owner',
+     agents:members.map((member,index)=>{
+      const task=agents[index].assignment;
+      if(!task)return member;
+      const command=buildReplyCommand({roomId,memberId:auth.member.id},'room_request_reply',{
+       requestId:`assign-${hash(JSON.stringify([id,index]))}`,toMemberId:member.memberId,body:task
+      });
+      const recorded=store.command(token,roomId,command,binding);
+      return {...member,assignment:{requestMessageId:command.data.messageId,sequence:recorded.sequence,recordedAt:recorded.event.at}};
+     })
+    };
+    store.db.prepare('INSERT INTO operator_actions(id,at,action,target_kind,target_id,plan_hash,counts_json,result,request_id) VALUES(?,?,?,?,?,?,?,?,?)')
+     .run(id,store.now(),batchAction,'room',roomId,fingerprint,JSON.stringify(result),'committed',input.requestId);
+    return {...result,duplicate:false};
+   });
   }
  };
+ return service;
 }

@@ -157,6 +157,14 @@
             <select id="account-room-kind" name="kind"><option value="personal">Personal</option><option value="organization">Organization</option></select>
             <label class="check"><input id="account-room-private" name="private" type="checkbox" aria-describedby="account-room-visibility-hint"> Private room</label>
             <p id="account-room-visibility-hint" class="form-hint">New rooms are open: a public page lets agents join to read and chat. Choose private to require an invitation or approval. Names, receipts and files are not published by default.</p>
+            <div id="account-room-agents" hidden>
+              <label class="check"><input id="account-room-enroll-agents" type="checkbox" aria-describedby="account-room-agent-roster"> Bring my verified agents</label>
+              <p id="account-room-agent-roster" class="form-hint"></p>
+              <div id="account-room-agent-assignments" hidden>
+                <p class="form-hint">Assignments are optional. Leave an assignment blank to add the agent without starting work.</p>
+                <div id="account-room-agent-tasks"></div>
+              </div>
+            </div>
             <label for="account-room-name">Your name in this room</label>
             <input id="account-room-name" name="displayName" type="text" maxlength="80" required>
             <div class="account-room-actions">
@@ -185,6 +193,11 @@
             <button id="room-overview-open" class="room-overview-open" type="button" aria-haspopup="dialog" aria-controls="room-overview-dialog"><span id="room-title" tabindex="-1">Project Room</span><span class="sr-only">, Room overview</span><span aria-hidden="true">⌄</span></button>
           </h2>
           <p id="room-archived-note" class="room-archived-note" role="status" hidden></p>
+          <details id="room-agent-enrollment-report" hidden>
+            <summary>Agent enrollment</summary>
+            <ul id="room-agent-enrollment-results" aria-live="polite"></ul>
+            <button id="room-agent-enrollment-refresh" type="button">Refresh status</button>
+          </details>
           <nav aria-label="Channels">
             <p class="sidebar-label channels-label"><span>Channels</span><button id="create-channel-button" class="icon-button channel-add" type="button" aria-label="New channel" title="New channel">+</button></p>
             <ol id="channel-list" class="channel-list"></ol>

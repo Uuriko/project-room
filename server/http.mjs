@@ -2953,6 +2953,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         return json(res, 200, ownerOverview({ store, accessRequests, jobHealth }, token, binding, Date.now(),
           { window: url.searchParams.get("window") ?? "7d", after: url.searchParams.get("after") }));
       }
+      if (url.pathname === "/api/account-rooms/agent-choices" && req.method === "GET") {
+        const token = cookie(req, accountCookieName), binding = accountBinding(req);
+        return json(res, 200, accountAgentEnrollment.listForAccount(token, binding));
+      }
       if (url.pathname === "/api/account-rooms" && req.method === "POST") {
         // Issue #6 A2: create a room for the signed-in account. Account session
         // cookie + X-Session-Binding + CSRF; the store allows an account with
@@ -2961,7 +2965,14 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         const token = cookie(req, accountCookieName), binding = accountBinding(req);
         const auth = store.authenticateAccountSession(token, null, binding);
         protectWrite(req, auth, false); rate(`account-room-create:${auth.account.id}`, 10);
-        const result = store.createAccountRoom(token, binding, await body(req));
+        const data = await body(req);
+        if (data && Object.hasOwn(data, "agentEnrollment")) {
+          const { agentEnrollment, ...creation } = data;
+          if (creation.visibility !== "private") reject(422, "invalid_room_request", "Create a private room to enroll existing agents");
+          const result = accountAgentEnrollment.applyBatch(token, creation.roomId, agentEnrollment, binding, { creation });
+          return json(res, result.duplicate ? 200 : 201, result);
+        }
+        const result = store.createAccountRoom(token, binding, data);
         return json(res, result.duplicate ? 200 : 201, result);
       }
       // --- GR2: create a room from a public template. Auth and CSRF run before the body is trusted. ---
@@ -5376,6 +5387,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         }));
       }
       if (route === "agent-connections" && req.method === "GET") {
+        if (url.searchParams.has("enrollmentRequestId")) {
+          if (url.searchParams.getAll("enrollmentRequestId").length !== 1) reject(422, "invalid_connection", "Select one enrollment request");
+          return json(res,200,accountAgentEnrollment.batchStatus(selected.token,roomId,url.searchParams.get("enrollmentRequestId"),fence));
+        }
         const result=store.agentConnections.list(selected.token,roomId,fence);
         const auth=store.authenticate(selected.token,roomId,fence);
         const canEnroll=accountAgentEnrollmentEnabled===true&&auth.account&&auth.kind==='session'&&!auth.delegate&&auth.member.kind==='human'
@@ -5706,6 +5721,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       }
       if (route === "agent-connections" && req.method === "POST") {
         const data = await body(req);
+        if (data?.action === 'enroll-existing-batch') {
+          const result = accountAgentEnrollment.applyBatch(selected.token,roomId,data,fence);
+          return json(res, result.duplicate ? 200 : 201, result);
+        }
         const result = data?.action === 'enroll-existing'
           ? accountAgentEnrollment.apply(selected.token,roomId,data,fence)
           : store.agentConnections.apply(selected.token, roomId, data, fence);

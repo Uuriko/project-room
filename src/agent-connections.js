@@ -16,6 +16,8 @@ export function installAgentConnections({ client, getState }) {
   const existingBox = document.createElement('fieldset'); existingBox.hidden = true;
   const existingLabel = document.createElement('label'), existingSelect = document.createElement('select'), existingButton = document.createElement('button');
   existingLabel.textContent = uiText('agent.existing.label'); existingSelect.setAttribute('aria-label', uiText('agent.existing.label'));
+  existingSelect.multiple = true;
+  existingSelect.size = 4;
   existingButton.type = 'button'; existingButton.textContent = uiText('agent.existing.add');
   existingLabel.append(existingSelect); existingBox.append(existingLabel, existingButton); form.prepend(existingBox);
   const ordinaryFields = $('#agent-separate-fields'), accessFields = $('#agent-connect-access-fields'), managedConnections = $('#agent-manage-connections');
@@ -51,20 +53,36 @@ export function installAgentConnections({ client, getState }) {
     if (!owns() || busy || pending || setup) return;
     const currentFlow = flow, identity = owner;
     if (!existingPending) {
-      const choice = existingChoices.find(value => value.choiceId === existingSelect.value); if (!choice) return;
+      const selectedIds = new Set(Array.from(existingSelect.selectedOptions, option => option.value));
+      const selected = existingChoices.filter(choice => selectedIds.has(choice.choiceId));
+      if (!selected.length) return;
       const access = $('#agent-connect-access').value;
       if (!Object.hasOwn(existingProfiles, access)) { status(uiText('agent.existing.profile')); return; }
-      if (!window.confirm(uiText('agent.existing.confirm', { name: choice.displayName, identityId: choice.identityId, roomId: owner.roomId, access, permissions:existingProfiles[access].join(', ') || uiText('agent.existing.readChat') }))) return;
-      existingPending = { action:'enroll-existing', requestId:crypto.randomUUID(), choiceId:choice.choiceId, sourceRoomId:choice.sourceRoomId,
-        sourceMemberId:choice.sourceMemberId, identityId:choice.identityId, memberId:choice.memberId, access, expectedOwnerRevision:member().revision };
+      if (selected.length > 1) {
+        if (access !== 'chat') { status(uiText('agent.existing.bulkChat')); return; }
+        if (!window.confirm(uiText('agent.existing.bulkConfirm', {names:selected.map(choice=>choice.displayName).join(', '), roomId:owner.roomId}))) return;
+        existingPending = {action:'enroll-existing-batch',requestId:crypto.randomUUID(),
+          agents:selected.map(({choiceId,identityId})=>({choiceId,identityId}))};
+      } else {
+        const [choice] = selected;
+        if (!window.confirm(uiText('agent.existing.confirm', { name: choice.displayName, identityId: choice.identityId, roomId: owner.roomId, access, permissions:existingProfiles[access].join(', ') || uiText('agent.existing.readChat') }))) return;
+        existingPending = { action:'enroll-existing', requestId:crypto.randomUUID(), choiceId:choice.choiceId, sourceRoomId:choice.sourceRoomId,
+          sourceMemberId:choice.sourceMemberId, identityId:choice.identityId, memberId:choice.memberId, access, expectedOwnerRevision:member().revision };
+      }
       saveEnrollment();
     }
     const request = existingPending; busy = true; render();
     try {
       const result = await client.request(client.path('/agent-connections'), {method:'POST',data:request});
       if (!owns() || owner !== identity || flow !== currentFlow || existingPending !== request) return;
-      if (result?.enrolledExisting !== true || result.identityId !== request.identityId || result.receipt?.roomId !== owner.roomId || result.receipt?.memberId !== request.memberId || result.receipt?.requestId !== request.requestId) throw new Error(uiText('agent.existing.invalidResponse'));
-      existingPending = null; saveEnrollment(); status(uiText('agent.existing.connected')); void load();
+      const bulk = request.action === 'enroll-existing-batch';
+      const confirmed = bulk ? result?.roomId === owner.roomId && result.requestId === request.requestId
+        && result.agents?.length === request.agents.length
+        && request.agents.every(agent=>result.agents.some(item=>item.identityId===agent.identityId && ['added','already_member'].includes(item.membership)))
+        : result?.enrolledExisting === true && result.identityId === request.identityId && result.receipt?.roomId === owner.roomId
+          && result.receipt.memberId === request.memberId && result.receipt.requestId === request.requestId;
+      if (!confirmed) throw new Error(uiText('agent.existing.invalidResponse'));
+      existingPending = null; saveEnrollment(); status(uiText(bulk?'agent.existing.bulkAdded':'agent.existing.connected')); void load();
     } catch (error) {
       if (!owns() || owner !== identity || flow !== currentFlow) return;
       if (error.status >= 400 && error.status < 500) { existingPending = null; saveEnrollment(); status(error.message); void load(); }
@@ -246,9 +264,12 @@ export function installAgentConnections({ client, getState }) {
         if (!existingProfiles || Object.entries(existingProfiles).some(([name, permissions]) => !['chat','guest','contribute','review','collaborate'].includes(name) || !Array.isArray(permissions) || permissions.some(permission => typeof permission !== 'string'))) throw new Error(uiText('agent.existing.invalidResponse'));
         if (existingChoices.some(choice => !choice || typeof choice.choiceId !== 'string' || !/^[a-f0-9]{64}$/.test(choice.choiceId)
           || ['sourceRoomId','sourceMemberId','identityId','memberId','displayName','label'].some(key => typeof choice[key] !== 'string'))) throw new Error(uiText('agent.existing.invalidResponse'));
-        if (!existingPending) { try { const saved = JSON.parse(sessionStorage.getItem(enrollmentKey()) || 'null'); if (saved?.action === 'enroll-existing' && typeof saved.requestId === 'string') existingPending = saved; } catch { /* invalid saved data is not sent automatically */ } }
+        if (!existingPending) { try { const saved = JSON.parse(sessionStorage.getItem(enrollmentKey()) || 'null'); if (['enroll-existing','enroll-existing-batch'].includes(saved?.action) && typeof saved.requestId === 'string') existingPending = saved; } catch { /* invalid saved data is not sent automatically */ } }
         existingSelect.replaceChildren();
-        for (const choice of existingChoices) { const option = document.createElement('option'); option.value = choice.choiceId; option.textContent = choice.label; existingSelect.append(option); }
+        const uniqueChoices = new Map();
+        for (const choice of existingChoices) if (!uniqueChoices.has(choice.identityId)) uniqueChoices.set(choice.identityId, choice);
+        for (const choice of uniqueChoices.values()) { const option = document.createElement('option'); option.value = choice.choiceId; option.textContent = choice.label; existingSelect.append(option); }
+        if (existingSelect.options.length === 1) existingSelect.options[0].selected = true;
       } else { existingChoices = []; }
       list.replaceChildren(); unseatedRows = new Set();
       for (const row of result.connections) {
