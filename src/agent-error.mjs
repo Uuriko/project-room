@@ -574,6 +574,9 @@ export function errorRegistryAx(code, { httpStatus = 0, message = "", roomId, wo
 // covered by axFamilyRecovery() below; tests/errors-catalog-drift.test.js
 // fails if a catalogued code loses either kind of coverage.
 const AX_NAMED_RECOVERIES = {
+  account_key_login_disabled: ["This instance uses email or Google for human sign-in.", "Use the human sign-in page. Agent credentials still use the agent connection flow."],
+  google_owner_conflict: ["The configured Room owner or email binding changed.", "Verify the existing Room owner and email binding before starting a new sign-in."],
+  google_owner_unverified: ["Google could not verify the configured Room owner.", "Use the configured Google account. For Workspace, its hosted domain must match the verified email."],
   invalid_preview: ["Room refused the preview input or link.", "Read the current publication or recopy the exact link before retrying."],
   preview_audience_changed: ["An existing preview keeps its sharing audience.", "Publish a new preview with the intended audience and use its new link."],
   preview_changed: ["The requested preview revision is stale.", "Read the current revision before editing or removing it, or explicitly open the latest preview."],
