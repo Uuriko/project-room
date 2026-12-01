@@ -36,7 +36,9 @@ for (const representation of ["legacy", "normalized-current-v1"]) {
     assert.equal(invalid.ok, false);
     assert.equal(active.value.nextRead, null);
     validatePickup(active.value);
-    const { investigation, ...invitationState } = ifIdle;
+    const { investigation, runway, scout, ...invitationState } = ifIdle;
+    assert.equal(runway.low, true);
+    assert.equal(scout.status, "open");
     assert.equal(preferredRead(active.value), investigation.nextRead);
     assert.deepEqual(invitationState, representation === "legacy"
       ? { status: "no_invitation" }

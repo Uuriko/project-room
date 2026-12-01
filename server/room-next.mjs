@@ -14,6 +14,7 @@ import { ServiceError } from "./service-error.mjs";
 import { currentResult } from "../src/work-selectors.js";
 import { readWorkItem, readWorkItems } from "./work-repository.mjs";
 import { workRoleHolder } from "./work-context.mjs";
+import { scoutLead, workRunway } from "./work-runway.mjs";
 
 const PAGE_SIZE = 4;
 const WORK_SEARCH_WINDOWS = 4;
@@ -443,6 +444,23 @@ export function readRoomNext(store, secret, roomId, { source, cursor, view, cons
             packet.ifIdle.investigation = lead;
             if (["room_read_work", "room_read_result"].includes(lead.nextRead.tool)) packet.nextRead = lead.nextRead;
           }
+        }
+      }
+
+      // Work runway: an agent at or near the end of its addressed work gets
+      // one bounded scout pass in ifIdle. Offers already selected keep priority.
+      const offered = ["invitation", "public_review", "paused"].includes(packet.ifIdle?.status) || packet.ifIdle?.discoveryReview;
+      if (canInvestigate && addressedComplete && !room.archivedAt && !offered
+          && !store.wakeQueue.pauseStatus(roomId, auth.member.id)) {
+        const runway = workRunway(packet);
+        if (runway.low) {
+          packet.ifIdle ??= { status: "unavailable", reason: "runway_low" };
+          packet.ifIdle.runway = runway;
+          const scout = scoutLead(store, roomId, auth.member, { addressed: runway.addressed });
+          packet.ifIdle.scout = scout;
+          // The scout offer never costs the pickup its byte bound.
+          if (Buffer.byteLength(JSON.stringify(packet)) > MAX_BYTES)
+            packet.ifIdle.scout = { status: scout.status, checkpoint: scout.checkpoint, nextWindowAt: scout.nextWindowAt, truncated: true };
         }
       }
     }
