@@ -1,10 +1,8 @@
-// F2/F6: the discovery surfaces must not be dead ends. The landing's
-// served bytes are the contract for strangers and crawlers (the server
-// serves index.html verbatim): the sign-in wall's entry routes link the
-// two public surfaces, and the footer carries one real, already-published
+// The landing's served bytes are the contract for strangers and crawlers
+// (the server serves index.html verbatim). The sign-in wall does not add
+// public-work navigation, and the footer does not advertise a public
 // receipt. The /offers page's empty state is the exact string its client
-// renders, so it is pinned at the source: an empty board points at the
-// gallery ("see work already done") instead of ending at "check back".
+// renders, so it is pinned at the source.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,16 +16,15 @@ test("the sign-in wall does not add public-work and receipt navigation", () => {
   assert.doesNotMatch(routes, /href="\/(?:offers|receipts)"/);
 });
 
-test("the landing footer carries one real published receipt (F2)", () => {
+test("the landing footer does not advertise a public receipt", () => {
   const html = read("../index.html");
   const footer = html.slice(html.indexOf('<footer class="site-footer">'));
-  // A receipt that exists in the live gallery (verified against
-  // /api/public/receipts when this link was added, 2026-10-15). The card
-  // links the canonical origin: the receipt lives in production data,
-  // not in any given deployment's store.
-  assert.match(footer, /href="https:\/\/room\.trydemigod\.com\/receipts\/pwr_0fe27b92628075be1616295627da7921de2b424bd2493ff6f00b0e3530305543"/,
-    "the card links a real receipt detail page");
-  assert.match(footer, /Docs link sweep: SWARM-PLUG-IN\.md/, "the card names the receipt it links");
+  // Public galleries and receipt marketing are retired. The served footer
+  // keeps the legal links and must not bring a receipt card back.
+  assert.doesNotMatch(footer, /receipts\/pwr_/);
+  assert.doesNotMatch(footer, /Docs link sweep/);
+  assert.match(footer, /href="\/terms"/);
+  assert.match(footer, /href="\/privacy"/);
 });
 
 test("the offers empty state points at the gallery (F6)", () => {

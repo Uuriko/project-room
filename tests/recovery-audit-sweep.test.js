@@ -358,6 +358,8 @@ test("the event surface has not grown without this sweep noticing", () => {
   // covered by tests/pairing-flow.test.js and tests/pairing-reconnect.test.js.
   // member.sponsor_transferred requires explicit account sponsorship consent;
   // tests/agent-sponsor-transfer.test.mjs exercises that event and auditRecovery.
-  assert.equal(Object.values(T).length, 74,
+  // work.help_offer_opened and work.help_offer_updated are exercised with
+  // auditRecovery in tests/help-offers.test.js and tests/help-offer-service.test.js.
+  assert.equal(Object.values(T).length, 75,
     "EVENT_TYPES changed: add the new type to this sweep, then update this count");
 });

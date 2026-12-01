@@ -37,7 +37,7 @@ export const MCP_TOOL_META = Object.freeze([
   // catalog can take and finish a Board task (harness 2026-11-03: 0/10 on main).
   ...(boardClaimToolsOn() ? [
     { name: "room_work_claim", core: true, blurb: "Board task: op take or finish (with note).", focus: ["work"] }] : []),
-  { name: "room_read_messages", core: true, blurb: "Read messages oldest first. Use latest:true for newest or view:digest for a summary.", focus: ["conversation"] },
+  { name: "room_read_messages", core: true, blurb: "Read messages oldest first. For catch-up, prefer room_digest. Use latest:true for newest or view:digest for a summary.", focus: ["conversation"] },
   { name: "room_post_message", core: true, blurb: "Post room text or a size-checked task result.", focus: ["common"] },
   { name: "room_reply", core: true, blurb: "Reply under a message (replyToId, body). Does not close formal requests.", focus: ["common"] },
   { name: "room_list_requests", core: true, blurb: "List formal requests (default incoming/open). Follow nextReads.", focus: ["common"] },
@@ -108,7 +108,7 @@ export const MCP_TOOL_META = Object.freeze([
   { name: "room_handoff", core: true, blurb: "Hand your task back: what is done, next action, why. Does not complete or reassign. haltAll stops your mutations.", focus: ["work"] },
   { name: "room_request_history", focus: ["conversation"] },
   { name: "room_request_reply", core: true, blurb: "Ask one member for a tracked reply (formal request). Plain mentions are untracked.", focus: ["common"] },
-  { name: "room_cancel_request", focus: ["common", "conversation"] },
+  { name: "room_cancel_request", core: true, blurb: "Cancel your open formal request with a reason. Retry unchanged on uncertain writes.", focus: ["common", "conversation"] },
   { name: "room_progress_request", core: true, blurb: "After the exact read, ack a request to you before model work; then accepted, working or needs_input.", focus: ["common", "conversation"] },
   { name: "room_map", focus: ["work"] }
 ]);

@@ -437,6 +437,36 @@ const ROWS = [
     }
   },
   {
+    "table": "review_runtime_reports",
+    "key": "room_id",
+    "action": "delete",
+    "match": {
+      "room": [
+        "room_id"
+      ]
+    }
+  },
+  {
+    "table": "review_runtime_claim_receipts",
+    "key": "room_id",
+    "action": "delete",
+    "match": {
+      "room": [
+        "room_id"
+      ]
+    }
+  },
+  {
+    "table": "review_runtime_interruptions",
+    "key": "room_id",
+    "action": "delete",
+    "match": {
+      "room": [
+        "room_id"
+      ]
+    }
+  },
+  {
     "table": "agent_wake_counters",
     "key": "room_id",
     "action": "delete",

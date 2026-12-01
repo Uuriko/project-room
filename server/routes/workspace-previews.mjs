@@ -161,13 +161,13 @@ function mayRegisterPublisher(auth) {
 
 async function issuePublisherGrant(ctx) {
   const { req, res, store, url, workspacePublisherGrants, roomAuth } = ctx;
-  if (!workspacePublisherGrants) ctx.reject(404, "not_found", "Publisher registration is unavailable");
   const roomId = ctx.params.roomId, selected = ctx.roomCredentials(req, url);
   if (!selected.bearer) ctx.reject(401, "unauthenticated", "Room bearer credential required");
   const fence = ctx.expectedBinding(req);
   const place = { roomId, selected, fence };
   const auth = authorize(ctx, place, "rooms:write");
   ctx.protectWrite(req, auth, true);
+  if (!workspacePublisherGrants) ctx.reject(404, "not_found", "Publisher registration is unavailable");
   res.setHeader("Cache-Control", "no-store");
   ctx.rate(`write:${auth.credentialHash}`, 60);
   const input = await ctx.body(req, { limit: 1024 });
@@ -192,13 +192,13 @@ async function issuePublisherGrant(ctx) {
 
 async function openLivePreview(ctx) {
   const { req, res, url, store, workspacePreviewViewer } = ctx;
-  if (!workspacePreviewViewer) ctx.reject(404, "not_found", "Live previews are unavailable");
   const roomId = ctx.params.roomId, selected = ctx.roomCredentials(req, url);
   if (selected.bearer) ctx.reject(401, "unauthenticated", "Open live previews from your browser session");
   const fence = selected.mode === "account" ? ctx.accountBinding(req) : ctx.expectedBinding(req);
   const place = { roomId, selected, fence };
   const auth = authorize(ctx, place, "rooms:read");
   ctx.protectWrite(req, auth, false);
+  if (!workspacePreviewViewer) ctx.reject(404, "not_found", "Live previews are unavailable");
   ctx.rate(`read:${auth.credentialHash}`, 600);
   const input = await ctx.body(req, { limit: 1024 });
   if ([...url.searchParams.keys()].some(key => key !== "auth" || url.searchParams.getAll(key).length !== 1)

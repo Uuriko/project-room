@@ -8,7 +8,7 @@ const input = id => ({ requestId: `create-${id}`, offerId: id, reviewerMemberIds
   terms: { kind: 'task', title: 'Synthetic work', summary: 'A local test', acceptanceCriteria: ['One result'],
     reward: { kind: 'unpaid' }, approvalPolicy: { mode: 'human' }, submissionUrl: 'https://example.invalid/result' } });
 
-test('normalized owner offer lifecycle uses bounded reads and rechecks current review authority', async t => {
+test('owner offer writes stay closed, and a non-owner or unknown reviewer is still refused', async t => {
   const store = new RoomStore(':memory:');
   store.initialize(initialRoom(), { representation: 'normalized-current-v1' });
   const owner = store.issueAccessKey('commons', 'owner');
@@ -32,16 +32,13 @@ test('normalized owner offer lifecycle uses bounded reads and rechecks current r
   const absentWork = input('missing-work'); absentWork.workItemId = 'toString';
   assert.equal((await call(base, absentWork)).status, 422);
   const draft = input('offer');
-  assert.equal((await call(base, draft)).status, 201);
-  assert.equal((await call(base, draft)).status, 201);
-  assert.equal(store.db.prepare('SELECT count(*) AS n FROM project_offers').get().n, 1);
-  assert.equal((await call(`${base}/offer/publish`, { requestId: 'publish', expectedRevision: 1 })).status, 200);
-  assert.equal((await call(`${base}/offer/withdraw`, { requestId: 'withdraw', expectedRevision: 2 })).status, 200);
+  const closed = await call(base, draft);
+  assert.equal(closed.status, 409);
+  assert.equal((await closed.json()).error.code, 'public_work_publication_closed');
+  assert.equal((await call(base, draft)).status, 409);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM project_offers').get().n, 0);
+  assert.equal((await call(`${base}/offer/publish`, { requestId: 'publish', expectedRevision: 1 })).status, 409);
   assert.equal((await call(base)).status, 200);
-  const another = input('recheck'); assert.equal((await call(base, another)).status, 201);
-  store.command(owner, 'commons', { id: 'remove-decision', type: 'member.access_changed', data: { memberId: 'owner', expectedMemberRevision: 0, permissions: ['manage_members'], active: true } });
-  assert.equal((await call(`${base}/recheck/publish`, { requestId: 'publish-recheck', expectedRevision: 1 })).status, 422);
-  assert.equal(store.db.prepare("SELECT status FROM project_offers WHERE offer_id='recheck'").get().status, 'draft');
 });
 
 test('normalized linked work requires its designated independent verifier', t => {

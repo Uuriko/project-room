@@ -146,18 +146,18 @@ test('committed ACK with lost HTTP response is unconfirmed; exact retry does not
   assert.deepEqual(retry.result.structuredContent.notAcknowledged, [signal.signalId]);
 });
 
-test('startup surfaces historical addressed attention immediately even when the wake queue is empty', async t => {
+test('startup surfaces historical addressed attention without the private body, and keeps one no-host pull pointer', async t => {
   const f = await fixture(t);
   f.store.dmConsents.request('channel-room', f.owner.identityId, 'receiver', 'Synthetic request');
   f.store.dmConsents.decide('channel-room', 'receiver', f.owner.identityId, 'approve');
   const key = f.store.issueAccessKey('channel-room', f.owner.identityId);
   f.store.command(key, 'channel-room', { id: 'historical-question', type: 'message.posted', data: {
     messageId: 'historical-question', body: 'Synthetic private question', toMemberId: 'receiver', requestKind: 'reply' } });
-  assert.equal(f.store.agentHeartbeats.pendingWakes(f.agent.identityId).length, 0);
+  assert.equal(f.store.agentHeartbeats.pendingWakes(f.agent.identityId).length, 1);
   const p = peer(t, f); await p.initialize(); p.send({ method: 'notifications/initialized' });
   const notice = await p.wait(frame => frame.method === 'notifications/claude/channel' && frame.params.meta.notice_kind === 'startup_attention');
   assert.ok(!notice.params.content.includes('Synthetic private question'), 'startup publishes no private message body');
-  assert.equal(f.store.agentHeartbeats.pendingWakes(f.agent.identityId).length, 0);
+  assert.equal(f.store.agentHeartbeats.pendingWakes(f.agent.identityId).length, 1);
 });
 
 test('broken child stdout stops delivery without acknowledging the wake', async t => {

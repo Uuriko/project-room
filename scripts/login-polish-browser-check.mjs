@@ -8,7 +8,7 @@ import { createAcceptanceFixture } from "./acceptance-fixture.mjs";
 import { createRoomServer } from "../server/http.mjs";
 import { signInFixtureInPlace } from "./in-place-fixture-signin.mjs";
 import { hashPassword } from "../src/password-auth.mjs";
-import { clickChrome } from "./room-chrome.mjs";
+import { clickChrome, openConversation } from "./room-chrome.mjs";
 import { axeSerious, assertAxeClean, chromiumLaunchOptions } from "./a11y-axe-helper.mjs";
 
 async function setup(t, { passkey = false, mail } = {}) {
@@ -175,6 +175,7 @@ test("signup reconciles a committed account when its response body is interrupte
   await page.locator('#main').waitFor({ state: 'visible' }).catch(async error => {
     throw new Error(`${error.message}; room status: ${await page.locator('#account-rooms-status').textContent()}; form: ${await page.locator('#account-room-create').innerText()}`);
   });
+  await openConversation(page);
   await page.locator('#message-input').fill('First message after recovery');
   const postedResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/commands') && response.request().method() === 'POST' && response.request().postDataJSON()?.type === 'message.posted');
   await page.locator('#message-form button[type="submit"]').click();

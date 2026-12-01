@@ -26,6 +26,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
+  statSync,
   mkdtempSync as mkdtempRaw,
   rmSync,
   readFileSync,
@@ -350,7 +351,7 @@ test("the gate's own new files do not self-flag", () => {
   const units = [];
   for (const rel of out.split("\0").filter(Boolean)) {
     const abs = path.join(REPO_ROOT, rel);
-    if (!existsSync(abs)) continue;
+    if (!existsSync(abs) || statSync(abs).isDirectory()) continue;
     const buf = readFileSync(abs);
     if (buf.subarray(0, 8000).includes(0)) continue;
     buf

@@ -170,7 +170,7 @@ test("L-45: --print-cron emits no unquoted hostile characters", async () => {
   // character or payload fragment may remain anywhere in the cron line.
   const unquotedRemainder = cronLine.replace(/'(?:[^']|'\\'')*'/g, "");
   assert.equal(unquotedRemainder,
-    "* * * * * cd  && node scripts/backup-verify.mjs --db  --to  --schedule  >>  2>&1",
+    "* * * * * cd  && umask 077 && mkdir -p  && node scripts/backup-verify.mjs --db  --to  --schedule  >>  2>&1",
     `unexpected unquoted content in cron line:\n${cronLine}`);
   assert.ok(!unquotedRemainder.includes("touch") && !unquotedRemainder.includes("/tmp/lowd-pwned"),
     `hostile payload survives outside single quotes:\n${cronLine}`);

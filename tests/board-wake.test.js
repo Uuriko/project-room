@@ -4,11 +4,11 @@
 // 1. Observable contract: a pull-mode agent's next /api/agent-wakes/poll
 //    returns the assigned claim with reason "assigned"; a webhook
 //    subscription receives one signed agent.wake; a lapsed lease wakes the
-//    former owner once; a paused or read-only agent gets no wake and still
-//    gets the work_claim.updated attention item Updates reads.
+//    former owner once; a paused agent is not assigned; a read-only agent
+//    gets no wake and still gets the work_claim.updated attention item.
 // 2. Regression: reassign, create-with-assignee, or lease sweep commits the
-//    board change and forgets the wake, double-wakes a lapse, or wakes
-//    someone who is paused or read-only.
+//    board change and forgets the wake, double-wakes a lapse, assigns work
+//    to a paused agent, or wakes someone who is read-only.
 // 3. Existing review and CI wake tests enqueue under a member id and never
 //    poll, never check a signature, and never advance a clock.
 // 4. No test-only seam: poll, the webhook journal, the claim history, and
@@ -160,21 +160,23 @@ test("lease expiry under a fake clock wakes the former owner once", async t => {
   assert.equal(item.history.at(-1).action, "lease_expired");
 });
 
-test("a paused agent gets no wake and still gets an Updates attention item", async t => {
+test("a paused agent is not assigned, so it gets no wake and no assignment attention", async t => {
   const { store, ownerKey, owner, enroll, post, poll, attention } = await fixture(t);
   const agent = enroll("Paused Agent");
   assert.equal((await post("/api/agent-heartbeats", { hostId: "host-1", mode: "pull-only" }, agent.secret)).status, 200);
   await owner.workClaimCreate({ id: "lane-e", title: "Lane E" });
   await owner.claimWorkItem("lane-e");
+  const before = await owner.workClaimGet("lane-e");
   store.wakeQueue.pause(ownerKey, "commons", { requestId: randomUUID(), reason: "away" }, null, { memberId: agent.memberId });
-  await owner.reassignWorkItem("lane-e", { newOwner: agent.memberId, ...roundOf(await owner.workClaimGet("lane-e")) });
+  await assert.rejects(
+    () => owner.reassignWorkItem("lane-e", { newOwner: agent.memberId, ...roundOf(before) }),
+    error => error.status === 423 && error.code === "assignment_paused");
   const woken = await poll(agent.secret);
   assert.equal(woken.value.pendingWakes.length, 0);
+  const after = await owner.workClaimGet("lane-e");
+  assert.equal(after.owner, before.owner);
   const items = await attention();
-  assert.equal(items.length, 1);
-  assert.equal(items[0].data.attention, "assigned");
-  assert.equal(items[0].data.attentionMemberId, agent.memberId);
-  assert.equal(items[0].data.workClaim, "lane-e");
+  assert.equal(items.length, 0);
 });
 
 test("a read-only agent gets no assignment wake and still gets the attention item", async t => {
