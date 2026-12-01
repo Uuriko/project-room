@@ -236,7 +236,13 @@ export async function handleBountyEscrow({ req, res, url, store, roomId, auth, e
     const posterParam = url.searchParams.get("poster");
     const poster = posterParam === null ? null : posterParam === "self" ? caller : posterParam;
     const bounties = runPure(reject, () => escrow.listBounties(roomId, { group, viewer, poster }));
-    return json(res, 200, { roomId, bounties });
+    let pricingGuidance = null;
+    try {
+      pricingGuidance = runPure(reject, () => escrow.pricingGuidance(roomId));
+    } catch (_) {
+      pricingGuidance = null;
+    }
+    return json(res, 200, { roomId, bounties, pricingGuidance });
   }
   // Slice 10: arbiter inspection of correlation review packets. Read-only
   // (rooms:read); packets are immutable once created. ?bountyId= filters
