@@ -1425,6 +1425,15 @@ export class AgentHeartbeats {
     };
   }
 
+  hasWakeWaiter(agentId, roomId, eligibleHost) {
+    const prefix = `${agentId}\0`;
+    for (const [key, waiter] of this._wakeWaiters) {
+      if (key.startsWith(prefix) && (waiter.roomId === null || waiter.roomId === roomId)
+          && eligibleHost(key.slice(prefix.length))) return true;
+    }
+    return false;
+  }
+
   // Release every waiter held by the agent's hosts when a new signal lands
   // (roomId-scoped). Never throws — the wake path must not fail the
   // message post.

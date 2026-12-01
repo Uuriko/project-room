@@ -41,7 +41,7 @@ function missingTable(error) {
   return /no such (table|column)/i.test(String(error?.message ?? ""));
 }
 
-function hasWakeSubscription(store, identityId) {
+export function hasWakeSubscription(store, identityId) {
   if (!store?.db?.prepare || typeof identityId !== "string" || identityId.length === 0) return false;
   let rows = [];
   try {

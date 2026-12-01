@@ -74,6 +74,25 @@ export function roomKeyPresenceView(store, auth) {
 // than guessed at.
 const SCOPED_KEY_REFUSAL = "scoped_key_room_refused";
 
+const scopedKeyPrefix = keyId => `ak_${createHash("sha256").update(keyId).digest("hex").slice(0, 32)}_`;
+
+// Match a fresh scoped host to a credential that can still pull this room.
+// Never infer its room from the identity's last poll somewhere else.
+export function scopedReceiverPrefixes(store, roomId, memberId, identityId, now) {
+  const prefixes = [];
+  if (store.identities.roomsForIdentity(identityId).length === 1) {
+    const keys = store.db.prepare("SELECT hash FROM credentials WHERE room_id=? AND member_id=? AND kind='access' AND revoked=0 AND expires_at>?")
+      .all(roomId, memberId, now);
+    for (const key of keys) prefixes.push(`rk_${key.hash}_`);
+  }
+  const roomKeys = store.db.prepare(`SELECT key_id FROM agent_api_keys WHERE identity_id=? AND revoked=0
+    AND (expires_at IS NULL OR expires_at>?)
+    AND EXISTS (SELECT 1 FROM json_each(scopes_json) WHERE value=?)
+    AND (SELECT count(*) FROM json_each(scopes_json) WHERE value GLOB 'mcp:room:*')=1`).all(identityId, now, "mcp:room:" + roomId);
+  for (const key of roomKeys) prefixes.push(scopedKeyPrefix(key.key_id));
+  return prefixes;
+}
+
 export function scopedKeyRoomBinding(store, auth) {
   if (!auth || auth.keyId === null || auth.keyId === undefined) return null;
   const roomScopes = (auth.scopes ?? []).filter(scope => scope.startsWith("mcp:room:"));
@@ -90,7 +109,7 @@ export function scopedKeyRoomBinding(store, auth) {
   if (!member || member.active === false || member.kind !== "agent" || member.identityId !== auth.identityId)
     refuse(SCOPED_KEY_REFUSAL, "This API key's identity is not an active member of its scoped room");
   return { roomId,
-    hostPrefix: `ak_${createHash("sha256").update(auth.keyId).digest("hex").slice(0, 32)}_` };
+    hostPrefix: scopedKeyPrefix(auth.keyId) };
 }
 
 // A scoped key's listener is the room-hosted poll: wakeable or pull-only

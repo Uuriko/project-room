@@ -1,4 +1,5 @@
 import { AGENT_TALK_POLICY_SCHEMA } from "./agent-talk-policy.mjs";
+import { REPLY_PROGRESS_STATES } from "../src/reply-requests.js";
 import { MAX_MESSAGE_BODY_CHARS } from "../src/events.js";
 
 // #658: mention lifecycle tracking — pure state machine, mention schema,
@@ -12,6 +13,23 @@ import { MAX_MESSAGE_BODY_CHARS } from "../src/events.js";
 // read). Timeouts are evaluated lazily on read — no background job in v1.
 
 export const MENTION_STATES = Object.freeze(["delivered", "acknowledged", "responded", "timed_out"]);
+
+// Sender feedback is independent of the room's longer escalation deadline.
+const MENTION_SILENCE_MS = 10_000;
+export function mentionActivity(row, now, request = null, run = null) {
+  if (request?.status === "cancelled" || request?.status === "declined") return request.status;
+  if (request?.status === "answered") return "responded";
+  if (row.respondedAt != null || row.state === "responded") return "responded";
+  if (request) {
+    if (run?.state === "result_ready" || run?.state === "needs_attention") return run.state;
+    if (REPLY_PROGRESS_STATES.includes(request.progressState)) return request.progressState;
+    // Both the first reservation and a host's working report write the same run state.
+    if (run?.state === "working") return "reserved";
+    if (run?.state === "unknown") return "run_unconfirmed";
+  }
+  if (row.acknowledged || row.state === "acknowledged") return "acknowledged";
+  return now - row.createdAt >= MENTION_SILENCE_MS ? "silent" : "waiting";
+}
 
 // Default mention timeout: 30 minutes. A room may override it via
 // room_mention_settings (owner-configurable); absent rows read as default.

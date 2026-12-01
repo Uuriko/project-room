@@ -880,7 +880,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
     inviteProvider: inviteOAuth?.provider, resource: oauthResource,
     transport: mcpEventTransport, dnsResolvers: mcpEventDnsResolvers, externalScheduler: mcpEventExternalScheduler });
   store.nativeMcpEventsEnabled = Boolean(nativeEvents);
-  if (nativeEvents) store.enqueueNativeMcpEvent = nativeEvents.emit;
+  if (nativeEvents) {
+    store.enqueueNativeMcpEvent = nativeEvents.emit;
+    store.hasNativeMentionRoute = nativeEvents.hasMentionRoute;
+  }
   const hostedRoomMcp = createHostedRoomMcp(store, {
     nativeHandler: nativeEvents?.handler,
     nativeStatus: nativeEvents?.status,
@@ -6202,7 +6205,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
   }));
   server.on('close', () => {
     nativeEvents?.stop();
-    if (store.enqueueNativeMcpEvent === nativeEvents?.emit) delete store.enqueueNativeMcpEvent;
+    if (store.enqueueNativeMcpEvent === nativeEvents?.emit) {
+      delete store.enqueueNativeMcpEvent;
+      delete store.hasNativeMentionRoute;
+    }
   });
   server.drainMcpEvents = () => nativeEvents?.drain();
   server.requestTimeout = 15000;

@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { request } from 'node:http';
+import { listMentionReceipts } from '../server/mention-receipts.mjs';
 import { RoomStore } from '../server/store.mjs';
 import { initialRoom } from '../server/bootstrap.mjs';
 import { createRoomServer } from '../server/http.mjs';
@@ -66,6 +67,18 @@ test('authenticated modern Events subscribe -> atomic permitted wake -> signed c
   f.mention('after-revoke'); f.native.provider.revoke(f.tokens.refreshToken);
   await f.server.drainMcpEvents(); assert.equal(f.deliveries.length, 1);
   assert.equal((await f.rpc('events/list')).status, 401);
+});
+test('mention receipt reflects the active native callback and its grant revocation', async t => {
+  const f = await fixture(t);
+  assert.ok((await f.subscribe()).result.id);
+  f.store.command(f.owner, 'commons', { id: 'native-mention', type: 'message.posted',
+    data: { body: '@' + f.grant.member_id + ' please check', toMemberId: f.grant.member_id } });
+  const receipt = () => listMentionReceipts(f.store, f.owner, 'commons').receipts[0];
+  assert.deepEqual(receipt().receiverStatus, { route: 'alternate', leaseExpiresAt: null, alternateAvailable: true });
+  await f.server.drainMcpEvents();
+  assert.equal(f.deliveries.length, 1);
+  f.native.provider.revoke(f.tokens.refreshToken);
+  assert.deepEqual(receipt().receiverStatus, { route: 'unknown', leaseExpiresAt: null, alternateAvailable: false });
 });
 for (const normalized of [false, true]) test(`native request wake carries the exact read pointer and reconnect recovers earlier requests (${normalized ? 'normalized' : 'legacy'})`, async t => {
   const f = await fixture(t, { normalized });

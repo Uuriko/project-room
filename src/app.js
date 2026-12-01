@@ -16,7 +16,7 @@ import { RoomClient, draftCommand, draftRefused, retryUnconfirmed } from "./clie
 import { ReturnBrief, groupBriefHistory } from "./return-brief.js";
 import { attentionPreview, needsAttention, workInvolvingMe, contributionSteps, searchWork, draftFeedback, completedResults, currentResult, roomOrientation } from "./work-selectors.js";
 import { workArrivalAnnouncements } from "./work-announcements.js";
-import { menuOpensUp, TIMELINE_WINDOW, windowTimeline, createTimelinePin, arrivalsAfterShown, windowToInclude, conversationIndex, searchMessages, ConversationDrafts, channelDraftKey, DraftRecovery, draftRecoveryScope, shouldPreserveDrafts, sendsOnEnter, escapeChatAction, messageCluster, mentionQuery, mentionMatches, createBodyHtmlCache, kindLabel, memberStatus, memberHandle, memberPresence, memberDoneChip, observedPresenceLabel, queuedNote, addressMember, shouldAddressPresenceClick, messageMentionsMember, replyAuthorToAddress, composerPlaceholder, removeMention, parseSearchQuery, memberRowName } from "./conversation.js";
+import { mentionStatusText, menuOpensUp, TIMELINE_WINDOW, windowTimeline, createTimelinePin, arrivalsAfterShown, windowToInclude, conversationIndex, searchMessages, ConversationDrafts, channelDraftKey, DraftRecovery, draftRecoveryScope, shouldPreserveDrafts, sendsOnEnter, escapeChatAction, messageCluster, mentionQuery, mentionMatches, createBodyHtmlCache, kindLabel, memberStatus, memberHandle, memberPresence, memberDoneChip, observedPresenceLabel, queuedNote, addressMember, shouldAddressPresenceClick, messageMentionsMember, replyAuthorToAddress, composerPlaceholder, removeMention, parseSearchQuery, memberRowName } from "./conversation.js";
 // Clip to at most maxUnits UTF-16 units without splitting a grapheme.
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
 function clipGraphemes(text, maxUnits) {
@@ -391,6 +391,7 @@ let choosingComposerRecipient = false;
 // A deep link resolves its selected message and bounded reply ancestry.
 // Navigation and identity fences prevent a late response stealing the view.
 let pendingHashReveal = null;
+let mentionReadKey, mentionFlight, mentionDeadline, mentionRows = new Map();
 let requestRuns = {}, requestRunsReading = false, requestRunsReadKey = "";
 let assistantDraft = null;
 let requestMode = null, requestReading = false, requestEpoch = 0;
@@ -2900,6 +2901,7 @@ function renderMessages() {
     while (list.children.length > merged.length) list.lastChild.remove();
   }
   restoreTimelineSelection(list, savedSelection);
+  void refreshMentionStatus();
   list.dataset.view = view;
   if (!sameView) {
     list.scrollTop = viewPositions.get(view) ?? list.scrollHeight; newVisibleMessages = 0;
@@ -3193,7 +3195,7 @@ function messageContent(m, cluster = {}, unreadStart = false, members = Object.v
   const groupedTime = cluster.grouped
     ? `<time class="grouped-time" datetime="${esc(m.createdAt)}">${esc(time(m.createdAt))}</time>`
     : "";
-  return `${divider}${groupedTime}<div class="message-avatar ${author.kind}" aria-hidden="true">${initials(author.displayName)}</div><div class="message-content"><div class="message-meta"><strong>${esc(authorLabel)}</strong>${isPinned(state, m.id) ? `<span class="pinned-chip">Pinned</span>` : ""}<a class="message-time" href="${esc(recordHref("message", m.id))}" data-open-message="${esc(m.id)}" aria-label="Link to message by ${esc(authorLabel)} at ${esc(time(m.createdAt))}"><time datetime="${esc(m.createdAt)}">${esc(time(m.createdAt))}</time></a></div><div class="message-context">${m.toMemberId ? `<span class="audience-chip">To ${esc(name(m.toMemberId))} · private</span>` : ""}${parent && parent.id !== currentThreadId ? `<a class="source-link reply-preview" href="${esc(recordHref("message", parent.id))}" data-open-message="${esc(parent.id)}">↳ ${esc(name(parent.authorId))}: ${parent.deletedAt ? "Message deleted" : esc(clipGraphemes(parent.body ?? "", 90))}</a>` : ""}</div>${muted ? `<p class="message-body message-muted">Hidden: you muted ${esc(authorLabel)}.</p>` : m.deletedAt ? `<p class="message-body message-tombstone">Message deleted</p>` : `<div class="message-body">${bodyHtmlCache.html(m.body, members, esc, m.id)}</div>${messageFileChips(m.id)}`}<div class="draft-feedback">${muted ? "" : draftFeedbackHTML(m)}</div>${messageLinksHTML(m, { linked, moderation, count, muted })}</div>`;
+  return `${divider}${groupedTime}<div class="message-avatar ${author.kind}" aria-hidden="true">${initials(author.displayName)}</div><div class="message-content"><div class="message-meta"><strong>${esc(authorLabel)}</strong>${isPinned(state, m.id) ? `<span class="pinned-chip">Pinned</span>` : ""}<a class="message-time" href="${esc(recordHref("message", m.id))}" data-open-message="${esc(m.id)}" aria-label="Link to message by ${esc(authorLabel)} at ${esc(time(m.createdAt))}"><time datetime="${esc(m.createdAt)}">${esc(time(m.createdAt))}</time></a></div><div class="message-context">${m.toMemberId ? `<span class="audience-chip">To ${esc(name(m.toMemberId))} · private</span>` : ""}${parent && parent.id !== currentThreadId ? `<a class="source-link reply-preview" href="${esc(recordHref("message", parent.id))}" data-open-message="${esc(parent.id)}">↳ ${esc(name(parent.authorId))}: ${parent.deletedAt ? "Message deleted" : esc(clipGraphemes(parent.body ?? "", 90))}</a>` : ""}</div>${muted ? `<p class="message-body message-muted">Hidden: you muted ${esc(authorLabel)}.</p>` : m.deletedAt ? `<p class="message-body message-tombstone">Message deleted</p>` : `<div class="message-body">${bodyHtmlCache.html(m.body, members, esc, m.id)}</div>${messageFileChips(m.id)}`}${!other && !m.deletedAt && m.body?.includes("@") ? `<div class="message-context" data-mention-status="${esc(m.id)}" hidden></div>` : ""}<div class="draft-feedback">${muted ? "" : draftFeedbackHTML(m)}</div>${messageLinksHTML(m, { linked, moderation, count, muted })}</div>`;
 }
 function mentionsFilterOn() {
   return $("#search-mentions")?.getAttribute("aria-pressed") === "true";
@@ -3317,7 +3319,55 @@ async function refreshRequestRuns({ force = false } = {}) {
   // A request arriving during the read still gets its initial status promptly.
   void refreshRequestRuns();
 }
-setInterval(() => { void refreshRequestRuns({ force: true }); }, 10000);
+
+function paintMentionStatus(nodes) {
+  for (const node of nodes) {
+    const text = mentionRows.get(node.dataset.mentionStatus) || "";
+    if (node.textContent !== text) node.textContent = text;
+    node.hidden = !text;
+  }
+}
+async function refreshMentionStatus(force = false) {
+  if (!state || !session || document.hidden) return;
+  const nodes = [...document.querySelectorAll("[data-mention-status]")];
+  if (!nodes.length) return;
+  const generation = client.generation, roomId = state.room.id, senderId = session.member.id;
+  const key = JSON.stringify([generation, roomId, senderId, client.sequence, [...new Set(nodes.map(n => n.dataset.mentionStatus))].sort()]);
+  if (key === mentionReadKey && !force) { paintMentionStatus(nodes); return; }
+  if (mentionFlight?.key === key && !force) return;
+  if (mentionReadKey !== key) { mentionRows.clear(); paintMentionStatus(nodes); }
+  mentionReadKey = key;
+  const ticket = { key };
+  mentionFlight = ticket;
+  try {
+    const view = await client.request(client.path("/mentions?view=receipts"), { fresh: true });
+    if (mentionFlight !== ticket || key !== mentionReadKey || generation !== client.generation || session?.member.id !== senderId ||
+        view.roomId !== roomId || view.senderId !== senderId) return;
+    const visible = new Set(nodes.map(n => n.dataset.mentionStatus));
+    const rows = new Map();
+    let delay = Infinity;
+    for (const receipt of view.receipts) {
+      if (!visible.has(receipt.messageId) || state?.members?.[receipt.memberId]?.kind !== "agent") continue;
+      const label = mentionStatusText(receipt);
+      if (!label) continue;
+      rows.set(receipt.messageId, [rows.get(receipt.messageId), label].filter(Boolean).join(" · "));
+      for (const boundary of [receipt.activity === "waiting" && Date.parse(receipt.createdAt) + 10000,
+          receipt.receiverStatus?.route === "listener" && Date.parse(receipt.receiverStatus.leaseExpiresAt)]) {
+        if (boundary > Date.now()) delay = Math.min(delay, boundary - Date.now() + 20);
+      }
+    }
+    mentionRows = rows;
+    paintMentionStatus(document.querySelectorAll("[data-mention-status]"));
+    clearTimeout(mentionDeadline);
+    if (Number.isFinite(delay)) mentionDeadline = setTimeout(() => void refreshMentionStatus(true), delay);
+  } catch {
+    if (mentionFlight === ticket) { mentionRows.clear(); paintMentionStatus(nodes); }
+  } finally {
+    if (mentionFlight === ticket) mentionFlight = null;
+  }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshMentionStatus(true); });
+setInterval(() => { void refreshRequestRuns({ force: true }); void refreshMentionStatus(true); }, 10000);
 function requestControls(message) {
   const request = state.replyRequests?.[message.id];
   if (!request) {
@@ -4940,6 +4990,13 @@ $("#message-form").addEventListener("submit", e => {
       delivery.append(document.createTextNode(uiText("composer.wakeDisposition", {
         name: member?.displayName ?? wake.memberId, status: uiText(wakeText[wake.status]),
       })));
+    }
+    if (data.body?.includes("@")) {
+      const status = document.createElement("span");
+      status.dataset.mentionStatus = savedMessageId;
+      status.hidden = true;
+      delivery.append(status);
+      void refreshMentionStatus(true);
     }
     delivery.hidden = false;
     await commitComposerFiles(data.messageId);
