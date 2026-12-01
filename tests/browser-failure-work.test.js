@@ -102,3 +102,39 @@ test('tracked imported passing cases are allowed but imported failures remain un
   f.save({ ...f.receipt, revision }, combine(false).replace('scripts/helper.mjs', 'scripts/untracked.mjs'));
   assert.throws(() => buildBrowserFailureWork(options), /outside source root/);
 });
+
+test('intake reads XML structure even when failure content resembles JUnit markup', t => {
+  const f = fixture(t);
+  const xml = f.xml().replace('private error body', '<![CDATA[expected <failure/> and </testcase>]]>')
+    .replace(' name=', '\n name=').replace('<testcase', '<!-- <testcase/> --><testcase');
+  f.save(f.receipt, xml);
+  assert.equal(buildBrowserFailureWork(f.options).failures[0].testName, 'renders safely');
+});
+
+test('intake refuses unaccounted cases or failure elements and standalone suites', t => {
+  const f = fixture(t);
+  for (const xml of [
+    f.xml().replace('</testcase>', '<error/></testcase>'),
+    f.xml().replace('</failure>', '<error/></failure>'),
+    f.xml().replace('</testsuites>', '<other><testcase/></other></testsuites>'),
+    f.xml().replace('</testsuites>', '<error/></testsuites>'),
+    f.xml().replaceAll('testsuites', 'testsuite'),
+  ]) {
+    f.save(f.receipt, xml);
+    assert.throws(() => buildBrowserFailureWork(f.options));
+  }
+});
+
+test('work intake preserves the Node reporter document boundaries', t => {
+  const f = fixture(t);
+  for (const xml of [
+    '<!-- before -->' + f.xml(), '<?xml version="1.0"?><!-- before -->' + f.xml(),
+    f.xml() + '<!-- after -->', f.xml() + '<?after report?>', f.xml() + '<testsuites/>',
+    f.xml() + '<testsuites></testsuites>', f.xml().replace('</testsuites>', '<testsuites/></testsuites>'),
+  ]) {
+    f.save(f.receipt, xml);
+    assert.throws(() => buildBrowserFailureWork(f.options));
+  }
+  f.save(f.receipt, '\uFEFF<?xml version="1.0"?>\n' + f.xml() + '\n');
+  assert.equal(buildBrowserFailureWork(f.options).failures.length, 1);
+});
