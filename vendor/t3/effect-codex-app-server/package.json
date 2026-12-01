@@ -1,0 +1,47 @@
+{
+  "name": "effect-codex-app-server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": {
+      "types": "./src/client.ts",
+      "import": "./src/client.ts"
+    },
+    "./schema": {
+      "types": "./src/schema.ts",
+      "import": "./src/schema.ts"
+    },
+    "./rpc": {
+      "types": "./src/rpc.ts",
+      "import": "./src/rpc.ts"
+    },
+    "./protocol": {
+      "types": "./src/protocol.ts",
+      "import": "./src/protocol.ts"
+    },
+    "./replay": {
+      "types": "./src/replay.ts",
+      "import": "./src/replay.ts"
+    },
+    "./errors": {
+      "types": "./src/errors.ts",
+      "import": "./src/errors.ts"
+    }
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "4.1.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "lucide-react": "0.564.0"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.1.6",
+    "@effect/vitest": "4.1.6",
+    "@types/node": "24.12.4",
+    "vitest": "5.1.1"
+  },
+  "license": "MIT"
+}
