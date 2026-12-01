@@ -1,0 +1,19 @@
+# Linux attempt process control
+
+`linux-cgroup.sh` is a supervisor-only command for a Linux execution host. It controls one cgroup v2 leaf for one attempt. The supervisor and its Room grant clock run outside the leaf.
+
+```sh
+sh server/attempt-host/linux-cgroup.sh create "$delegated_root" "$attempt_id"
+sh server/attempt-host/linux-cgroup.sh start "$delegated_root" "$attempt_id" <worker-launcher> <arguments>
+sh server/attempt-host/linux-cgroup.sh freeze "$delegated_root" "$attempt_id"
+sh server/attempt-host/linux-cgroup.sh state "$delegated_root" "$attempt_id"
+sh server/attempt-host/linux-cgroup.sh resume "$delegated_root" "$attempt_id"
+sh server/attempt-host/linux-cgroup.sh stop "$delegated_root" "$attempt_id"
+sh server/attempt-host/linux-cgroup.sh remove "$delegated_root" "$attempt_id"
+```
+
+The caller supplies a supervisor-owned delegated subtree and an internal ID prefixed `room-attempt-`. `start` joins the cgroup before executing the supplied launcher. The launcher is a host-owned argv vector. Supply separate worktree and network isolation in that launcher. Keep the worker unable to write to the cgroup hierarchy. Keep the worker out of any privilege context that can change its membership.
+
+The supervisor serializes launch with lifecycle commands and closes admission before stop. `freeze` returns successfully when the kernel reports `frozen 1`. `stop` freezes the leaf, requests a kernel kill, and returns successfully when the kernel reports `populated 0`. Leave the stopped leaf in place until the supervisor is ready to remove it. Treat a timeout, a missing cgroup, or a failed operation as an unresolved host outcome.
+
+The helper has no Room routes or permission model. Attach it under the provider launch boundary and bind the internal attempt ID to the authoritative Room attempt. The same supervisor must surface confirmed states and keep user-visible approvals and result submission fenced on lost authority.
