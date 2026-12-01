@@ -454,7 +454,7 @@ test('existing owned agent is primary; separate-agent creation is explicit and u
   if(requests.length===1)return route.fulfill({status:503,json:{error:{code:'unavailable',message:'Synthetic interrupted acknowledgment'}}});
   return route.fulfill({status:200,json:{enrolledExisting:true,identityId:choice.identityId,duplicate:true,receipt:{roomId:'commons',memberId:choice.memberId,requestId:data.requestId}}});
  });
- await f.open();const add=f.page.getByRole('button',{name:'Add this existing agent',exact:true});await add.waitFor({state:'visible'});
+ await f.open();const add=f.page.getByRole('button',{name:'Add selected agents',exact:true});await add.waitFor({state:'visible'});
  assert.equal(await f.page.locator('#agent-type-catalog').isVisible(),false);
  assert.equal(await f.page.locator('#agent-connect-name').isVisible(),false);
  assert.equal(await f.page.locator('#agent-connect-name').isDisabled(),true,'hidden required name must not block existing-agent submission');

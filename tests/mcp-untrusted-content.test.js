@@ -162,8 +162,8 @@ test("read tools advertise openWorldHint and the catalogs stay inside the tool b
   const fullTools = fullBody.result.tools;
   const coreTokens = JSON.stringify(coreTools).length / 4;
   const fullTokens = JSON.stringify(fullTools).length / 4;
-  assert.ok(coreTools.length <= 25 && coreTokens <= 9000,
-    `core profile has ${coreTools.length} tools and ${coreTokens} tokens of tool JSON; limits are 25 tools and 9000 tokens`);
+  assert.ok(coreTools.length <= 26 && coreTokens <= 9000,
+    `core profile has ${coreTools.length} tools and ${coreTokens} tokens of tool JSON; limits are 26 tools and 9000 tokens`);
   // Keep the existing catalog budget while accounting explicitly for the
   // assistant facade, claim provenance and agent member merge, the bootstrap read and the plan proposal
   // (room_propose_plan, full profile only) added by this release. New tools
@@ -187,8 +187,10 @@ test("read tools advertise openWorldHint and the catalogs stay inside the tool b
   // one reviewed tool outside core. The handoff packet (#5866) adds none.
   assert.ok(fullTools.filter(tool => tool.name === "room_work_claim").length <= 1);
   assert.equal(coreTools.some(tool => tool.name === "room_mark_caught_up"), false);
-  assert.ok(existingTools.filter(tool => tool.name !== "room_work_claim").length <= 121,
-    `existing full catalog has ${existingTools.length} tools (${fullTokens} total tokens); its budget is 120 tools including the reviewed attention wait, catch-up marker, room_digest, room_project_state and room_response_latency`);
+  // #6412 adds room_read_project_discoveries and #6570 adds
+  // room_inspect_workspace_preview, both outside core.
+  assert.ok(existingTools.filter(tool => tool.name !== "room_work_claim").length <= 123,
+    `existing full catalog has ${existingTools.length} tools (${fullTokens} total tokens); its budget is 123 tools including the reviewed attention wait, catch-up marker, room_digest, room_project_state, room_response_latency, project discoveries and workspace preview inspection`);
   for (const name of ["room_read_messages", "room_read_request", "room_needs_me"]) {
     assert.equal(coreTools.find(tool => tool.name === name).annotations.openWorldHint, true, name);
   }

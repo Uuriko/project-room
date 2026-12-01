@@ -59,10 +59,10 @@ async function handleInviteConsent(ctx) {
   }
 }
 async function handleOwnerReconnect({ req, res, inviteOAuth, remoteAddress, rate, bearer, body, json }) {
-  if (!inviteOAuth) return json(res, 404, { error: "native_connection_unavailable" });
   rate(`oauth-owner-reconnect:${remoteAddress}`, 12);
   const token = bearer(req);
   if (!token) return json(res, 401, { error: "room_owner_credential_required" });
+  if (!inviteOAuth) return json(res, 404, { error: "native_connection_unavailable" });
   res.setHeader("Cache-Control", "no-store");
   return json(res, 200, inviteOAuth.authorizeReconnect(token, await body(req)));
 }

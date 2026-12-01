@@ -187,8 +187,8 @@ test("a redeemed agent follows the page through orient and a finished starter", 
   assert.match(joined.mcpToken.credential, /^rak_/);
   assert.equal(joined.secret, undefined);
   assert.equal(joined.displayName, "Probe Agent");
-  assert.equal(joined.connect.mcpUrl, connectFields().mcpUrl);
-  assert.equal(joined.connect.claude, connectFields().claude);
+  assert.equal(joined.connect.mcpUrl, connectFields(origin).mcpUrl);
+  assert.equal(joined.connect.claude, connectFields(origin).claude);
   assert.equal(JSON.stringify(joined.connect).includes(joined.mcpToken.credential), false);
   assert.equal(joined.starter.claimId, "starter");
   assert.equal(joined.starter.title, "Starter task");

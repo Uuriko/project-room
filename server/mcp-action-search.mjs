@@ -60,6 +60,7 @@ export const LEAN_MCP_TOOLS = Object.freeze([
   "room_read_request",
   "room_respond_to_request",
   "room_request_reply",
+  "room_cancel_request",
   "room_progress_request",
   "room_check_access",
   "room_list_work",

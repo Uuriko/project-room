@@ -22,6 +22,7 @@ export const CORE_REST_TWINS = Object.freeze({
   room_reply: [commands, { event: "message.posted" }],
   room_respond_to_request: [commands, { event: "message.posted" }],
   room_request_reply: [commands, { event: "message.posted" }],
+  room_cancel_request: [commands, { event: "reply_request.cancelled" }],
   room_progress_request: [commands, { event: "reply_request.progressed" }],
   dm_posted: [commands, { event: "dm.posted" }],
   bond_propose: [commands, { event: "bond.propose" }],
