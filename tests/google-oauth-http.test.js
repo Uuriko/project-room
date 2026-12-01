@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { clientId, clientSecret, sub, googleAuth } from "../scripts/helpers/google-oauth-fixture.mjs";
 import { createAcceptanceFixture } from "../scripts/acceptance-fixture.mjs";
 import { createRoomServer } from "../server/http.mjs";
+import { initialRoom } from "../server/bootstrap.mjs";
 import { GOOGLE_START_PATH, GOOGLE_CALLBACK_PATH, GOOGLE_SCOPES, googleCallbackResumePage } from "../server/google-oauth.mjs";
 import * as T from "../src/events.js";
 
@@ -404,4 +405,91 @@ test('research: Google login renews an old browser slot and cookie', async t => 
  const session=f.store.authenticateAccountSession(token);assert.ok(session.expiresAt-f.store.now()>29*86400000);
  const cookie=callback.headers.get('set-cookie');const maxAge=Number(/Max-Age=(\d+)/i.exec(cookie)?.[1]);assert.ok(maxAge>29*86400,`max-age ${maxAge}`);
  assert.throws(()=>f.store.authenticateAccountSession(slot.token),{code:'unauthenticated'});
+});
+
+const bootstrapEmail = "fixture-owner@example.com";
+const ownerBootstrap = { roomId: "owner-bootstrap-room", accountId: "local-fixture-owner", email: bootstrapEmail };
+function provisionFixtureOwner(f) {
+  f.store.initialize(initialRoom(ownerBootstrap.roomId));
+  f.store.createAccount(ownerBootstrap.accountId);
+  f.store.bindHumanAccount(ownerBootstrap.roomId, "owner", ownerBootstrap.accountId);
+}
+async function finishFixtureGoogle(origin) {
+  const { authorize, slotCookie } = await beginFlow(origin);
+  return fetch(`${origin}${GOOGLE_CALLBACK_PATH}?state=${authorize.searchParams.get("state")}&code=owner-fixture`, {
+    redirect: "manual", headers: { Cookie: `account_session=${slotCookie}` }
+  });
+}
+
+test("first verified Workspace sign-in attaches to the exact local Room owner and remembers the Google subject", async t => {
+  const f = createAcceptanceFixture();
+  provisionFixtureOwner(f);
+  const accountsBefore = f.store.db.prepare("SELECT COUNT(*) n FROM accounts").get().n;
+  const origin = await startServer(t, f, {
+    emailGoogleOnly: true, googleOwnerBootstrap: ownerBootstrap,
+    googleAuth: googleAuth({ email: bootstrapEmail, email_verified: true, hd: "example.com" })
+  });
+  for (let index = 0; index < 2; index++) {
+    const callback = await finishFixtureGoogle(origin);
+    const token = accountCookie(callback);
+    assert.ok(token, callback.headers.get("x-room-auth-failure"));
+    assert.equal(f.store.authenticateAccountSession(token).account.id, ownerBootstrap.accountId);
+  }
+  assert.equal(f.store.roomOwnerId(ownerBootstrap.roomId), "owner");
+  assert.equal(f.store.db.prepare("SELECT COUNT(*) n FROM accounts").get().n, accountsBefore);
+  assert.equal(f.store.accountLogins.findAccountByOAuth("google", sub), ownerBootstrap.accountId);
+  assert.equal(f.store.accountLogins.findAccountHoldingEmail(bootstrapEmail), ownerBootstrap.accountId);
+  assert.equal(f.store.accountLogins.listMethods(ownerBootstrap.accountId).length, 2);
+});
+
+for (const [label, claims, conflict] of [
+  ["external Google email", { email: bootstrapEmail, email_verified: true }, false],
+  ["wrong Workspace", { email: bootstrapEmail, email_verified: true, hd: "other.example" }, false],
+  ["held email", { email: bootstrapEmail, email_verified: true, hd: "example.com" }, true],
+]) {
+  test(`Google bootstrap refuses ${label} without assigning room ownership`, async t => {
+    const f = createAcceptanceFixture();
+    provisionFixtureOwner(f);
+    if (conflict) {
+      f.store.createAccount("other-account");
+      f.store.accountLogins.linkMagicMethod("other-account", { email: bootstrapEmail });
+    }
+    const origin = await startServer(t, f, { googleOwnerBootstrap: ownerBootstrap, googleAuth: googleAuth(claims) });
+    const callback = await finishFixtureGoogle(origin);
+    assert.equal(accountCookie(callback), null);
+    assert.equal(f.store.accountLogins.listMethods(ownerBootstrap.accountId).length, 0);
+    assert.equal(f.store.accountForMember(ownerBootstrap.roomId, "owner").id, ownerBootstrap.accountId);
+  });
+}
+
+test("a different Google subject cannot re-claim an owner that already has its Google login", async t => {
+  const f = createAcceptanceFixture();
+  provisionFixtureOwner(f);
+  f.store.accountLogins.linkOAuthMethod(ownerBootstrap.accountId, {
+    provider: "google", subject: "111111111111111111111", email: bootstrapEmail
+  });
+  const origin = await startServer(t, f, {
+    googleOwnerBootstrap: ownerBootstrap,
+    googleAuth: googleAuth({ email: bootstrapEmail, email_verified: true, hd: "example.com" })
+  });
+  const callback = await finishFixtureGoogle(origin);
+  assert.equal(accountCookie(callback), null);
+  assert.equal(f.store.accountLogins.findAccountByOAuth("google", sub), null);
+  assert.equal(f.store.accountLogins.listMethods(ownerBootstrap.accountId).length, 1);
+});
+
+test("email and Google policy hides legacy providers and rejects other human login routes", async t => {
+  const f = createAcceptanceFixture();
+  const origin = await startServer(t, f, { emailGoogleOnly: true, googleAuth: googleAuth() });
+  const { providers } = await (await fetch(origin + "/api/auth/signin-options")).json();
+  assert.equal(providers.google.configured, true);
+  assert.equal(providers.github.configured, false);
+  assert.equal(providers.passkey.configured, false);
+  for (const path of ["/api/auth/github/start", "/api/auth/passkey/authenticate/options", "/api/auth/recovery-codes/redeem"]) {
+    const response = await fetch(origin + path, { redirect: "manual" });
+    assert.equal(response.status, 404, path);
+  }
+  const denied = await fetch(origin + "/api/account-session", { method: "POST", headers: { Origin: origin } });
+  assert.equal(denied.status, 403);
+  assert.equal((await denied.json()).error.code, "account_key_login_disabled");
 });

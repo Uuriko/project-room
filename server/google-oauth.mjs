@@ -200,7 +200,8 @@ export class GoogleSignIn {
     const emailClaim = claims.email;
     const email = claims.email_verified === true && typeof emailClaim === 'string'
       && emailClaim.length > 0 && emailClaim.length <= 254 ? emailClaim : null;
-    return { iss: GOOGLE_ISSUER, sub: claims.sub, exp: claims.exp, iat: claims.iat, email };
+    const hostedDomain = typeof claims.hd === 'string' && claims.hd.length <= 253 ? claims.hd.toLowerCase() : null;
+    return { iss: GOOGLE_ISSUER, sub: claims.sub, exp: claims.exp, iat: claims.iat, email, hostedDomain };
   }
 
   async complete({ callbackUrl, expectedSlotToken = undefined }) {

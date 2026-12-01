@@ -402,8 +402,8 @@ export function settingsHtml({ methods = [], providers = null, emailVerification
     + section("settings-advanced-title", "Advanced",
       `<h3>Linked sign-in methods</h3>${methodsBody}`
       + passwordSectionHtml(methods)
-      + passkeySectionHtml()
-      + recoverySectionHtml(methods)
+      + (providers?.passkey?.configured === false ? "" : passkeySectionHtml())
+      + (providers?.recoveryCodes?.configured === false ? "" : recoverySectionHtml(methods))
       + deletionSectionHtml())
     + `</div>`;
 }

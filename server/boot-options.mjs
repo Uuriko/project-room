@@ -56,6 +56,8 @@ export function defaultServerArgs({ store, env = process.env, ...rest }) {
   const gmailAuth = rest.origin ? gmailConfig(env, rest.origin, googleAuth) : null;
   return {
     googleAuth, githubAuth, gmailAuth,
+    emailGoogleOnly: env.ROOM_EMAIL_GOOGLE_ONLY === "1",
+    googleOwnerBootstrap: env.ROOM_GOOGLE_OWNER_BOOTSTRAP ? JSON.parse(env.ROOM_GOOGLE_OWNER_BOOTSTRAP) : null,
     mcpOAuthClients: env.ROOM_MCP_OAUTH_CLIENTS ? JSON.parse(env.ROOM_MCP_OAUTH_CLIENTS) : [],
     mcpOAuthLoopback: /^(1|true|yes)$/i.test(String(env.ROOM_MCP_OAUTH_LOOPBACK ?? "").trim()),
     publicAgentPages: env.ROOM_PUBLIC_AGENT_PAGES === "1",
