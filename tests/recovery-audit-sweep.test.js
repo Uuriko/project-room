@@ -118,6 +118,12 @@ function sweep() {
   step(T.REPLY_REQUEST_PROGRESSED, "producer", () => ({ requestMessageId: "req-1", expectedRequestRevision: state().replyRequests?.["req-1"]?.revision ?? 0, progress: "needs_input", note: "Which environment?" }));
   step(T.REPLY_REQUEST_CANCELLED, "owner", () => ({ requestMessageId: "req-1", expectedRequestRevision: state().replyRequests?.["req-1"]?.revision ?? 0, reason: "never mind" }));
 
+  const verdict = step(T.WORK_VERDICT_PUBLISHED, "reviewer", {
+    workItemId: W, repository: "Uuriko/project-room", pullNumber: 1,
+    base: "a".repeat(40), head: "b".repeat(40), verdict: "pass", summary: "Independent source fixture",
+  });
+  if (verdict?.event?.type !== T.WORK_VERDICT_PUBLISHED) broke.push(`${T.WORK_VERDICT_PUBLISHED}: the fixture did not publish its source verdict`);
+
   step(T.WORK_ACCEPTED, "producer", () => ({ workItemId: W, expectedRevision: item().revision }));
   // Help only opens on accepted work, and auditWorkHelp short-circuits to
   // almost nothing until a help event exists - so without this the sweep was
@@ -126,6 +132,11 @@ function sweep() {
     workItemId: W, expectedRevision: item().revision, expectedHelpRevision: item().helpWanted?.revision ?? 0,
     status: "open", scope: "A second pair of eyes", expiresAt: new Date(Date.now() + 3600_000).toISOString()
   }));
+  const previousForm = step(T.WORK_VERDICT_PUBLISHED, "reviewer", () => ({
+    workItemId: W, repository: "Uuriko/project-room", pullNumber: 1, expectedRevision: item().revision,
+    base: "a".repeat(40), head: "c".repeat(40), verdict: "pass", summary: "Prior exact revision form",
+  }));
+  if (previousForm?.event?.type !== T.WORK_VERDICT_PUBLISHED) broke.push(`${T.WORK_VERDICT_PUBLISHED}: the explicit revision fixture did not publish`);
   step(T.WORK_STARTED, "producer", () => ({ workItemId: W, expectedRevision: item().revision }));
   step(T.SESSION_STOP_REQUESTED, "owner", () => ({ workItemId: W, expectedRevision: item().revision }));
   step(T.SESSION_STOPPED, "producer", () => ({ workItemId: W, expectedRevision: item().revision, status: "done", spendCents: 20, budgetEnforced: true, reason: "finished", outputs: "agenda" }));
@@ -358,6 +369,6 @@ test("the event surface has not grown without this sweep noticing", () => {
   // covered by tests/pairing-flow.test.js and tests/pairing-reconnect.test.js.
   // member.sponsor_transferred requires explicit account sponsorship consent;
   // tests/agent-sponsor-transfer.test.mjs exercises that event and auditRecovery.
-  assert.equal(Object.values(T).length, 74,
+  assert.equal(Object.values(T).length, 75,
     "EVENT_TYPES changed: add the new type to this sweep, then update this count");
 });
