@@ -207,10 +207,11 @@ function methodRowHtml(method) {
 
 const isGuestLike = methods => !methods.some(method => method.email || method.type === "password");
 
-function guestUpgradeHtml(pendingEmail = null) {
+function guestUpgradeHtml(pendingEmail = null, mailConfigured = true) {
   if (!pendingEmail) {
+    if (!mailConfigured) return `<p class="form-hint">Email delivery is disabled on this Room. Configure email delivery to add an email and password to this account.</p>`;
     return `<form data-form="guest-upgrade" class="settings-form" autocomplete="on">`
-      + `<p class="form-hint">You\u2019re signed in as a guest, which ends after 8 hours. Add your email to keep this account and its rooms.</p>`
+      + `<p class="form-hint">Verify an email to add a password to this account. Your rooms and ownership stay with this account.</p>`
       + `<label>Email <input type="email" name="email" autocomplete="email" required></label>`
       + `<button type="submit" class="button">Send code</button></form>`;
   }
@@ -230,9 +231,9 @@ async function submitGuestUpgrade(form, { accountClient, session }) {
   const email = String(fields.email ?? "").trim();
   if (form.dataset.form === "guest-upgrade") {
     const reply = await accountClient.request("/api/auth/guest/upgrade", { method: "POST", session, data: { email } });
-    return { pendingEmail: email, message: reply?.mailConfigured === false
-      ? "Email delivery isn\u2019t configured on this Room, so no code can be sent."
-      : "Check your email for a 6-digit code. It can take a minute; check spam too." };
+    if (reply?.mailConfigured === false) return { pendingEmail: null,
+      message: "Email delivery isn\u2019t configured on this Room, so no code was sent." };
+    return { pendingEmail: email, message: "Check your email for a 6-digit code. It can take a minute; check spam too." };
   }
   await accountClient.request("/api/auth/guest/upgrade/confirm", { method: "POST", session,
     data: { email, code: String(fields.code ?? "").trim(), password: String(fields.password ?? "") } });
@@ -361,11 +362,11 @@ function appearanceHtml() {
   return `<fieldset class="settings-appearance"><legend>Appearance</legend>${option("dark", "Dark")}${option("light", "Light")}${option("system", "Match system")}</fieldset>`;
 }
 
-function profileSectionHtml(methods, pendingEmail = null) {
+function profileSectionHtml(methods, pendingEmail = null, providers = null) {
   const emails = [...new Set(methods.map(method => method.email).filter(Boolean))];
   const identity = emails.length
     ? `<ul class="settings-identity">${emails.map(email => `<li>${escapeHtml(email)}</li>`).join("")}</ul>`
-    : (isGuestLike(methods) ? guestUpgradeHtml(pendingEmail) : `<p class="settings-empty">No email on this account yet. Add a sign-in method under Advanced.</p>`);
+    : (isGuestLike(methods) ? guestUpgradeHtml(pendingEmail, providers?.mail?.configured !== false) : `<p class="settings-empty">No email on this account yet. Add a sign-in method under Advanced.</p>`);
   return section("settings-profile-title", "Profile", identity + appearanceHtml());
 }
 
@@ -393,7 +394,7 @@ export function settingsHtml({ methods = [], providers = null, emailVerification
   return `<div class="account-settings">`
     + `<p class="form-hint" role="status" data-settings-status hidden></p>`
     + emailVerificationHtml(emailVerification, providers)
-    + profileSectionHtml(methods, pendingEmail)
+    + profileSectionHtml(methods, pendingEmail, providers)
     + section("settings-notifications-title", "Notifications",
       `<p class="form-hint">Browser push preferences live per room in Catch up → Notifications — choose mentions, direct messages, or both. Push delivery turns on from there once the room's push keys are provisioned; until then nothing leaves this tab.</p>`)
     + section("settings-agents-title", "Agents &amp; connections", oauthSectionHtml(providers, methods) + mailSectionHtml(providers))

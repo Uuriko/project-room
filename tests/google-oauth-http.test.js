@@ -429,17 +429,42 @@ test("first verified Workspace sign-in attaches to the exact local Room owner an
     emailGoogleOnly: true, googleOwnerBootstrap: ownerBootstrap,
     googleAuth: googleAuth({ email: bootstrapEmail, email_verified: true, hd: "example.com" })
   });
+  let ownerSession;
   for (let index = 0; index < 2; index++) {
     const callback = await finishFixtureGoogle(origin);
     const token = accountCookie(callback);
     assert.ok(token, callback.headers.get("x-room-auth-failure"));
     assert.equal(f.store.authenticateAccountSession(token).account.id, ownerBootstrap.accountId);
+    ownerSession = token;
   }
   assert.equal(f.store.roomOwnerId(ownerBootstrap.roomId), "owner");
   assert.equal(f.store.db.prepare("SELECT COUNT(*) n FROM accounts").get().n, accountsBefore);
   assert.equal(f.store.accountLogins.findAccountByOAuth("google", sub), ownerBootstrap.accountId);
   assert.equal(f.store.accountLogins.findAccountHoldingEmail(bootstrapEmail), ownerBootstrap.accountId);
   assert.equal(f.store.accountLogins.listMethods(ownerBootstrap.accountId).length, 2);
+  const credentials = { email: bootstrapEmail, password: "synthetic-owner-password" };
+  const owner = f.store.authenticateAccountSession(ownerSession);
+  const headers = { Origin: origin, "Content-Type": "application/json" };
+  const googleMethod = f.store.accountLogins.listMethods(ownerBootstrap.accountId).find(method => method.provider === "google");
+  const disable = await fetch(origin + "/api/auth/methods/disable", {
+    method: "POST", headers: { ...headers, Cookie: `account_session=${ownerSession}`, "X-CSRF-Token": owner.csrf },
+    body: JSON.stringify({ id: googleMethod.id })
+  });
+  assert.equal(disable.status, 409, "a magic method cannot serve as a fallback when mail is disabled");
+  const password = await fetch(origin + "/api/auth/password/set", {
+    method: "POST", headers: { ...headers, Cookie: `account_session=${ownerSession}`, "X-CSRF-Token": owner.csrf },
+    body: JSON.stringify({ password: credentials.password })
+  });
+  assert.equal(password.status, 201);
+  assert.ok(f.store.accountLogins.listMethods(ownerBootstrap.accountId).find(method => method.type === "password").verifiedAt);
+  const slot = f.store.createAccountSessionSlot();
+  const signedIn = await fetch(origin + "/api/auth/password/login", {
+    method: "POST", headers,
+    body: JSON.stringify({ ...credentials, sessionToken: slot.token, sessionRevision: slot.session.sessionRevision })
+  });
+  assert.equal(signedIn.status, 200);
+  assert.equal(f.store.authenticateAccountSession(accountCookie(signedIn)).account.id, ownerBootstrap.accountId);
+  assert.equal(f.store.accountForMember(ownerBootstrap.roomId, "owner").id, ownerBootstrap.accountId);
 });
 
 for (const [label, claims, conflict] of [

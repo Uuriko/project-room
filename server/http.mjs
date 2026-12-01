@@ -3196,13 +3196,28 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         }
         return data.id;
       };
+      const retainHumanSignin = (accountId, methodId) => {
+        if (!emailGoogleOnly) return;
+        const methods = store.accountLogins.listMethods(accountId);
+        const available = method => !method.disabled && (method.type === "password"
+          || method.type === "oauth" && method.provider === "google"
+          || method.type === "magic" && magicMailer.isConfigured());
+        if (methods.some(method => method.id === methodId && available(method))
+          && !methods.some(method => method.id !== methodId && available(method))) {
+          reject(409, "last_login_method", "Keep an active email or Google sign-in method");
+        }
+      };
       if (url.pathname === "/api/auth/methods/disable") {
         if (req.method !== "POST") reject(405, "method_not_allowed", "Method not allowed");
         checkOrigin(req, true);
         rate(`auth-methods:${remoteAddress}`, 30);
         const session = requireAccountSession();
         protectWrite(req, session, false);
-        const method = store.accountLogins.setMethodDisabled(session.account.id, methodIdFrom(await body(req)), true);
+        const methodId = methodIdFrom(await body(req));
+        const method = store.transaction(() => {
+          retainHumanSignin(session.account.id, methodId);
+          return store.accountLogins.setMethodDisabled(session.account.id, methodId, true);
+        });
         return json(res, 200, { method });
       }
       if (url.pathname === "/api/auth/methods/enable") {
@@ -3220,7 +3235,11 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         rate(`auth-methods:${remoteAddress}`, 30);
         const session = requireAccountSession();
         protectWrite(req, session, false);
-        const removed = store.accountLogins.removeMethod(session.account.id, methodIdFrom(await body(req)));
+        const methodId = methodIdFrom(await body(req));
+        const removed = store.transaction(() => {
+          retainHumanSignin(session.account.id, methodId);
+          return store.accountLogins.removeMethod(session.account.id, methodId);
+        });
         return json(res, 200, removed);
       }
       if (url.pathname === "/api/auth/password/set") {
@@ -3239,10 +3258,18 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         }
         const policy = checkPasswordPolicy(data.password);
         if (policy) reject(422, policy.code, policy.message);
-        const email = methods.find(method => method.email)?.email ?? null;
+        const email = methods.find(method => method.email && (!emailGoogleOnly
+          || store.accountLogins.findAccountByVerifiedEmail(method.email) === session.account.id))?.email ?? null;
         if (!email) reject(422, "no_verified_email", "Link an email-based sign-in method before setting a password");
-        const method = store.accountLogins.linkPasswordMethod(session.account.id, { email, verifier: hashPassword(data.password) });
-        store.accountLogins.touchMethod(session.account.id, method.id);
+        const verifier = hashPassword(data.password);
+        const method = store.transaction(() => {
+          const verifiedEmail = store.accountLogins.findAccountByVerifiedEmail(email) === session.account.id;
+          if (emailGoogleOnly && !verifiedEmail) reject(422, "no_verified_email", "Verify your email before setting a password");
+          const linked = store.accountLogins.linkPasswordMethod(session.account.id, { email, verifier });
+          if (verifiedEmail) store.accountLogins.markEmailVerified(session.account.id, email);
+          store.accountLogins.touchMethod(session.account.id, linked.id);
+          return linked;
+        });
         return json(res, 201, { status: "ok", method: { id: method.id, type: "password" } });
       }
       if (url.pathname === "/api/auth/github/link/start") {
