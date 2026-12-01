@@ -75,6 +75,16 @@ test("served /openapi.json matches the routes the server actually serves", async
     const view = params.get("view");
     assert.deepEqual(view.schema.enum, ["pickup"]);
     assert.equal(params.get("roomId").schema.type, "string");
+    const claimable = params.get("claimable");
+    assert.deepEqual(claimable.schema, { type: "string", enum: ["1", "true"] });
+    const list = origin + "/api/public-work/tasks?roomId=commons";
+    for (const [query, status] of [
+      ["claimable=1", 200], ["claimable=true", 200], ["claimable=false", 422],
+      ["view=pickup&claimable=1", 422], ["view=pickup&claimable=true", 422],
+    ]) {
+      const response = await fetch(list + "&" + query, { method: method.toUpperCase() });
+      assert.equal(response.status, status, method + " " + query);
+    }
     const scoped = await fetch(origin + "/api/public-work/tasks?roomId=commons&view=pickup", { method: method.toUpperCase() });
     assert.equal(scoped.status, 200);
     if (method === "get") assert.equal((await scoped.json()).nextAction.kind, "no_eligible_public_task");

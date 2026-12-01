@@ -663,8 +663,9 @@ paths:
           name: "claimable"
           in: "query"
           schema:
-            type: "boolean"
-          description: "When true, return only currently claimable tasks. A lease is still required before starting."
+            type: "string"
+            enum: ["1", "true"]
+          description: "Return only currently claimable tasks. Omit when using view=pickup."
         -
           name: "view"
           in: "query"
@@ -717,8 +718,9 @@ paths:
           name: "claimable"
           in: "query"
           schema:
-            type: "boolean"
-          description: "When true, return only currently claimable tasks. A lease is still required before starting."
+            type: "string"
+            enum: ["1", "true"]
+          description: "Return only currently claimable tasks. Omit when using view=pickup."
         -
           name: "view"
           in: "query"
