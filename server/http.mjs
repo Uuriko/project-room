@@ -1581,6 +1581,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         roomAuth, roomCredentials, expectedBinding, accountBinding,
         checkOrigin, protectWrite, exact, pathId, expectedOrigin,
         accountCookieName, roomCookieName, tokenPattern, accountView: sessionAccountView,
+        accountAgentEnrollment,
         signInSlotToken, magicMailer, magicEmailLimit, passkeys, oauthProvider, inviteOAuth, oauthResource, mcpRedirects, mcpOAuthLoopback,
         githubClient: github, googleClient: google, emailGoogleOnly,
         magicRequestEmailLimiter, magicConsumeEmailLimiter,
@@ -2952,10 +2953,6 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         if (url.searchParams.getAll("window").length > 1) reject(422, "invalid_overview_query", "window must be a single value");
         return json(res, 200, ownerOverview({ store, accessRequests, jobHealth }, token, binding, Date.now(),
           { window: url.searchParams.get("window") ?? "7d", after: url.searchParams.get("after") }));
-      }
-      if (url.pathname === "/api/account-rooms/agent-choices" && req.method === "GET") {
-        const token = cookie(req, accountCookieName), binding = accountBinding(req);
-        return json(res, 200, accountAgentEnrollment.listForAccount(token, binding));
       }
       if (url.pathname === "/api/account-rooms" && req.method === "POST") {
         // Issue #6 A2: create a room for the signed-in account. Account session
