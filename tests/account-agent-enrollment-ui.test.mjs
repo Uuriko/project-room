@@ -11,7 +11,7 @@ function fixture(request,{storage=new Map(),confirm=true}={}){
    const owner={account:{id:'john',authEpoch:0},roomId:'target',member:{id:'owner'}};
    let flow=0,busy=false,pending=null,setup=null,existingPending=null,statusText='';
    const member=()=>({revision:0}),owns=()=>true,render=()=>{},load=async()=>{},status=text=>{statusText=text;};
-   const existingSelect={value:'a'.repeat(64)},$=()=>({value:'collaborate'});
+   const existingSelect={selectedOptions:[{value:'a'.repeat(64)}]},$=()=>({value:'collaborate'});
    const existingChoices=[{choiceId:'a'.repeat(64),sourceRoomId:'source',sourceMemberId:'claude',identityId:'existing-identity',memberId:'claude',displayName:'Existing Claude'}];
    const existingProfiles={collaborate:['steer','accept_work','complete_work','verify']};
    const client={path:value=>'/api/rooms/target'+value,request:(...args)=>request(...args)};

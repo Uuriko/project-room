@@ -59,6 +59,7 @@ export function createAuthSigninUI({ accountClient, ensureAccountSession, onSign
   // only then are the email-link offers hidden (§8.1: never offer a
   // sign-in method the deployment cannot serve).
   let mailConfigured = true;
+  let passkeyConfigured = true;
   const surface = () => container;
   const statusNode = () => surface()?.querySelector("[data-signin-status]") ?? null;
   function setStatus(text, error = false) {
@@ -86,6 +87,7 @@ export function createAuthSigninUI({ accountClient, ensureAccountSession, onSign
     if (typeof loadSigninOptions !== "function") return;
     try {
       const options = await loadSigninOptions();
+      passkeyConfigured = options?.providers?.passkey?.configured !== false;
       if (options?.providers?.mail?.configured === false) {
         const inputs = [...(surface()?.querySelectorAll("input[name]") ?? [])];
         const focused = inputs.find(input => input === input.ownerDocument.activeElement);
@@ -187,13 +189,13 @@ export function createAuthSigninUI({ accountClient, ensureAccountSession, onSign
     // way); any other magic state renders the merged form below.
     const method = emailMethod === "magic" && magicPhase !== "sent" ? "password" : emailMethod;
     if (method === "forgot") {
-      const passkeySupported = Boolean(credentials?.get || (globalThis.PublicKeyCredential && globalThis.navigator?.credentials?.get));
+      const passkeySupported = passkeyConfigured && Boolean(credentials?.get || (globalThis.PublicKeyCredential && globalThis.navigator?.credentials?.get));
       return uiText("signin.copy.007") + (mailConfigured && passwordRecovery ? uiText("signin.magic.action") : "") + (passkeySupported ? uiText("signin.passkey.action") : "");
     }
     if (method === "reset") {
       if (resetPhase === "sent") return uiText("signin.copy.008", { fragmentA: escapeHtml(resetEmail) });
       if (resetPhase === "form") return uiText("signin.copy.009", { fragmentA: busy ? "disabled" : "" });
-      const passkeySupported = Boolean(credentials?.get || (globalThis.PublicKeyCredential && globalThis.navigator?.credentials?.get));
+      const passkeySupported = passkeyConfigured && Boolean(credentials?.get || (globalThis.PublicKeyCredential && globalThis.navigator?.credentials?.get));
       return uiText("signin.copy.010", { fragmentA: escapeHtml(resetEmail || passwordEmail), fragmentB: busy ? "disabled" : "" }) + (mailConfigured && passwordRecovery ? uiText("signin.magic.instead") : "") + (passkeySupported ? uiText("signin.passkey.action") : "");
     }
     if (method === "password") {

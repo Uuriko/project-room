@@ -4,8 +4,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {uiText} from '../src/strings.js';
 const source=readFileSync(process.env.ACCOUNT_ENROLLMENT_UI_SOURCE??new URL('../src/agent-connections.js',import.meta.url),'utf8');
-function body(start,end){const a=source.indexOf(start),b=source.indexOf(end,a);assert.ok(a>0&&b>a);return source.slice(a,b);}
-const render=body('  function render() {','  function reset() {'),prepare=body('  async function prepare(','  if (dialog &&'),catalog=body('  function applyCatalogChoice(','  for (const button of catalogButtons())');
+function body(start){const a=source.indexOf(start),b=source.indexOf('\n  }\n',a);assert.ok(a>0&&b>a);return source.slice(a,b+4);}
+const render=body('  function render() {'),prepare=body('  async function prepare('),catalog=body('  function applyCatalogChoice(');
 function fixture(unresolved=true){
  const c=vm.createContext({uiText,Date,crypto});
  vm.runInContext(`

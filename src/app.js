@@ -358,6 +358,7 @@ let agentInvitesUI = null;
 let instructionsUI = null;
 let workspaceUI = null;
 let state = null, session = null, pendingMessage = null, pendingWork = null, pendingAction = null;
+let recentAgentEnrollment = null;
 let partialWorkSnapshot = false, inspectedWorkRecord = null;
 // JDOT-COH-NAV begin
 let workspacePreviewsUI = null, updatesUi = null, resetNavigationBoard = null, navigationBoardReady = null, navigationBoardRevealClaim = null;
@@ -1392,6 +1393,8 @@ function syncRoomLifecycle() {
   const owner = Boolean(viewer) && viewer.kind === "human" && viewer.id === room?.ownerId;
   $("#room-archive-button").hidden = !viewer || archived || !owner;
   $("#room-leave-button").hidden = !viewer || archived || owner || viewer.kind !== "human";
+  $("#room-agent-enrollment-report").hidden = !owner || room?.id !== recentAgentEnrollment?.roomId
+    || recentAgentEnrollment?.owner !== accountClient.session;
 }
 $("#room-archive-button").addEventListener("click", async () => {
   if (!state || !session || busy) return;
@@ -1430,6 +1433,61 @@ $("#room-leave-button").addEventListener("click", async () => {
     dialogNotice("#room-about-status", error.code === "room_archived" ? "This room is archived; leaving is not recorded." : "Couldn’t leave the room. Refresh and try again.", true);
   } finally { button.disabled = false; }
 });
+let creationAgentChoices = [], creationEnrollment = null, creationAgentLoad = 0;
+async function refreshAgentEnrollment() {
+  const selected = recentAgentEnrollment;
+  if (!selected || selected.owner !== accountClient.session || state?.room.id !== selected.roomId) return;
+  const report = $("#room-agent-enrollment-report"), list = $("#room-agent-enrollment-results");
+  try {
+    const status = await accountClient.request(`/api/rooms/${encodeURIComponent(selected.roomId)}/agent-connections?auth=account&enrollmentRequestId=${encodeURIComponent(selected.requestId)}`,{session:selected.owner});
+    if (recentAgentEnrollment !== selected || selected.owner !== accountClient.session || state?.room.id !== selected.roomId) return;
+    list.replaceChildren(...status.agents.map(agent=>{
+      const line = document.createElement("li");
+      const assignment = agent.assignment;
+      const membership = agent.access === "ended" ? "access ended" : agent.access === "verified_by_task_activity" ? "host access verified" : "membership ready · host access unverified";
+      const task = !assignment ? "" : assignment.resultMessageId ? " · result returned" : assignment.status === "stopped" ? " · assignment stopped"
+        : assignment.progress ? ` · ${assignment.progress}` : assignment.responsiveness === "unresponsive_at_10_seconds" ? " · unresponsive to this assignment at the 10-second check" : " · assignment recorded";
+      line.textContent = `${agent.displayName} · ${membership}${task}`;
+      return line;
+    }));
+    report.hidden = false;
+  } catch { /* A failed read does not change the observed status. */ }
+}
+$("#room-agent-enrollment-refresh").addEventListener("click",refreshAgentEnrollment);
+async function loadCreationAgents() {
+  const attempt = ++creationAgentLoad, owned = accountClient.session;
+  const section = $("#account-room-agents"), toggle = $("#account-room-enroll-agents");
+  section.hidden = true;
+  creationAgentChoices = [];
+  if (!owned?.authenticated || !$("#account-room-create").open || !$("#account-room-private").checked || $("#account-room-template").value) {
+    toggle.checked = false; return;
+  }
+  try {
+    const result = await accountClient.request("/api/account-rooms/agent-choices", { session: owned });
+    if (attempt !== creationAgentLoad || accountClient.session !== owned || !result?.available || !Array.isArray(result.choices)) return;
+    const choices = new Map();
+    for (const choice of result.choices) if (!choices.has(choice.identityId)) choices.set(choice.identityId,choice);
+    creationAgentChoices = [...choices.values()];
+    if (!creationAgentChoices.length || creationAgentChoices.length > 24) return;
+    $("#account-room-agent-roster").textContent = creationAgentChoices.map(choice=>choice.displayName).join(", ");
+    const taskFields = $("#account-room-agent-tasks");
+    const previousTasks = new Map(Array.from(taskFields.querySelectorAll("textarea"), field=>[field.dataset.identityId,field.value]));
+    taskFields.replaceChildren(...creationAgentChoices.map(choice=>{
+      const label = document.createElement("label"), field = document.createElement("textarea");
+      label.textContent = choice.displayName;
+      field.rows = 2; field.maxLength = 4096; field.dataset.identityId = choice.identityId;
+      field.value = previousTasks.get(choice.identityId) ?? "";
+      label.append(field); return label;
+    }));
+    section.hidden = false;
+  } catch { /* Ordinary room creation remains available. */ }
+}
+$("#account-room-create").addEventListener("toggle", loadCreationAgents);
+$("#account-room-private").addEventListener("change", loadCreationAgents);
+$("#account-room-template").addEventListener("change", loadCreationAgents);
+$("#account-room-enroll-agents").addEventListener("change", event=>{
+  $("#account-room-agent-assignments").hidden = !event.target.checked;
+});
 $("#account-room-form").addEventListener("submit", async event => {
   event.preventDefault();
   const form = $("#account-room-form"), status = $("#account-room-status"), owned = accountClient.session;
@@ -1444,17 +1502,45 @@ $("#account-room-form").addEventListener("submit", async event => {
   const template = $("#account-room-template")?.value || "";
   const ref = receiptReferrer();
   // --- end GR2 ---
+  const attempt = { roomId, title, purpose, kind, displayName, visibility };
+  const includeAgents = visibility === "private" && !template && !$("#account-room-agents").hidden
+    && $("#account-room-enroll-agents").checked && creationAgentChoices.length > 0;
+  if (creationEnrollment?.owner !== owned) creationEnrollment = null;
+  if (!creationEnrollment && includeAgents) {
+    const tasks = new Map(Array.from($("#account-room-agent-tasks").querySelectorAll("textarea"), field=>[field.dataset.identityId,field.value.trim()]));
+    creationEnrollment = {owner:owned, payload:{...attempt,
+      agentEnrollment:{action:"enroll-existing-batch",requestId:crypto.randomUUID(),
+        agents:creationAgentChoices.map(({choiceId,identityId})=>({choiceId,identityId,...(tasks.get(identityId)?{assignment:tasks.get(identityId)}:{})}))}}};
+  }
   form.dataset.busy = "true"; $("#account-room-submit").disabled = true; setFormStatus(status, "Creating…");
   try {
     const session = accountClient.currentSession("creating a room", { authenticated: true });
-    const result = template
+    const result = creationEnrollment
+      ? await accountClient.createRoom(creationEnrollment.payload, { session })
+      : template
       ? await accountClient.createRoomFromTemplate({ roomId, template, title, purpose, kind, displayName, visibility, ...(ref ? { ref } : {}) }, { session })
-      : await accountClient.createRoom({ roomId, title, purpose, kind, displayName, visibility }, { session });
+      : await accountClient.createRoom(attempt, { session });
     if (accountClient.session !== owned) return;
-    delete form.dataset.roomId; form.reset(); setFormStatus(status, ""); $("#account-room-create").open = false;
-    await openAccountRoom(result.room.id);
+    creationEnrollment = null;
+    delete form.dataset.roomId; form.reset(); $("#account-room-agent-assignments").hidden = true;
+    $("#account-room-agent-tasks").replaceChildren(); setFormStatus(status, ""); $("#account-room-create").open = false;
+    if (result.agents) recentAgentEnrollment = {owner:owned,roomId:result.roomId,requestId:result.requestId};
+    await openAccountRoom(result.room?.id ?? result.roomId);
+    if (result.agents) {
+      $("#room-agent-enrollment-report").open = true;
+      void refreshAgentEnrollment();
+      const deadlines = result.agents.flatMap(agent=>agent.assignment?[Date.parse(agent.assignment.recordedAt)+10000]:[]);
+      if (deadlines.length) setTimeout(()=>{
+        if (recentAgentEnrollment?.requestId === result.requestId) void refreshAgentEnrollment();
+      },Math.max(0,Math.max(...deadlines)-Date.now()));
+    }
   } catch (error) {
     if (accountClient.session !== owned) return;
+    if (creationEnrollment && !(error.status >= 400 && error.status < 500)) {
+      setFormStatus(status, "Creation was not confirmed. Submit again to retry the original room and agent selection.", true);
+      return;
+    }
+    creationEnrollment = null;
     if (error.status === 401 || ["session_binding_changed", "account_session_required"].includes(error.code)) { endAccountAccess(); return; }
     if (error.code === "room_exists") delete form.dataset.roomId; // A lost response created it under another shape; the next attempt gets a fresh id.
     setFormStatus(status, accountRoomCreateFailure(error), true);

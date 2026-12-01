@@ -109,11 +109,18 @@ test("an account with no email or password (a guest) is offered Keep this accoun
   const html = settingsHtml({ methods: [], providers: null });
   assert.ok(html.includes("No sign-in methods are linked yet."));
   assert.ok(html.includes('data-form="guest-upgrade"'), "Profile offers the guest upgrade");
-  assert.ok(html.includes("Add your email to keep this account"));
+  assert.ok(html.includes("Your rooms and ownership stay with this account"));
+  assert.ok(!html.includes("signed in as a guest"));
   assert.ok(!html.includes('data-form="password-set"'), "no Set a password that needs an email the guest can't add");
   const pending = settingsHtml({ methods: [], providers: null, pendingEmail: "g@<x>.c" });
   assert.ok(pending.includes('data-form="guest-upgrade-confirm"'));
   assert.ok(pending.includes("g@&lt;x&gt;.c") && !pending.includes("g@<x>.c"), "the pending email is escaped");
+});
+
+test("an account without email only offers verification when delivery is configured", () => {
+  const html = settingsHtml({ methods: [], providers: { mail: { configured: false } } });
+  assert.match(html, /Email delivery is disabled/);
+  assert.doesNotMatch(html, /data-form="guest-upgrade/);
 });
 
 test("storeTheme paints light or dark and remembers the choice", () => {

@@ -12,13 +12,13 @@
 import { resolvePasskeyParams } from "../account-passkeys.mjs";
 
 export async function handleSigninOptions(ctx) {
-  const { res, json, magicMailer, expectedOrigin, githubClient, googleClient } = ctx;
+  const { res, json, magicMailer, expectedOrigin, githubClient, googleClient, emailGoogleOnly } = ctx;
   const configured = probe => { try { return probe() !== null; } catch { return false; } };
   return json(res, 200, {
     providers: {
-      github: { configured: configured(() => githubClient()) },
+      github: { configured: !emailGoogleOnly && configured(() => githubClient()) },
       google: { configured: configured(() => googleClient()) },
-      passkey: { configured: resolvePasskeyParams(expectedOrigin()) !== null },
+      passkey: { configured: !emailGoogleOnly && resolvePasskeyParams(expectedOrigin()) !== null },
       mail: { configured: magicMailer.isConfigured() },
     },
   });

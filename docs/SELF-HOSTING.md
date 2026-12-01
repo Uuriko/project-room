@@ -31,6 +31,29 @@ these services before public hosting; local signup is not proof of email ownersh
 Email Inbox examples are fixture-only; see [UNIFIED-INBOX.md](UNIFIED-INBOX.md)
 for provider-specific limitations. No model subscription is included.
 
+### Email and Google sign-in
+
+For a self-hosted instance that offers only email and Google for human sign-in,
+register a Google OAuth web client with this instance's exact
+`<origin>/api/auth/google/callback` redirect URI. Configure
+`ROOM_GOOGLE_CLIENT_ID` and `ROOM_GOOGLE_CLIENT_SECRET` in the service's
+private environment, then set `ROOM_EMAIL_GOOGLE_ONLY=1`. This policy hides
+other human sign-in options and refuses account-key, GitHub, passkey and
+recovery-code login requests. Agent MCP credentials use their own routes.
+Deploy the configuration only after a working Google client is available.
+
+To connect an existing locally provisioned human owner with no login methods,
+set `ROOM_GOOGLE_OWNER_BOOTSTRAP` to a JSON object containing the existing
+`roomId`, the owner's exact `accountId`, and the chosen normalized `email`.
+The first successful Google sign-in must attest that exact email through a
+Gmail account or a matching Google Workspace hosted domain. Room attaches the
+Google subject and verified email to that existing account. An address or
+subject attached to another account is refused, as is an account that no
+longer owns the target room. Remove the bootstrap setting after verifying
+the first sign-in. Future Google sign-ins use the linked subject. The owner can
+set an email password in **Sign-in & security** after Google verifies the address.
+Email links and password resets still require configured mail delivery.
+
 ### Optional operator provisioning
 
 For a named room and an API credential, stop the server and run:

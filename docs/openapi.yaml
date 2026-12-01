@@ -5326,6 +5326,7 @@ paths:
   /api/rooms/{roomId}/github-work-attachment:
     post:
       operationId: attachGitHubPullRequest
+      x-room-permission: complete_work
       summary: Attach an exact GitHub pull request to a Work Thread
       description: Requires a Room bearer identity for the assigned producer and an enabled recipe for the repository. Retry the original input after an unknown outcome. Use the returned receipt operation ID to look up the write.
       parameters:
@@ -13419,6 +13420,18 @@ paths:
         '409': { description: room_exists or pilot_limit }
         '422': { description: invalid_room_request }
         '429': { description: rate_limited }
+
+  /api/account-rooms/agent-choices:
+    get:
+      summary: List controlled agents eligible for room enrollment
+      description: Requires the account session cookie and X-Session-Binding. Returns an empty roster when enrollment is disabled.
+      security:
+        - accountSession: []
+      responses:
+        '200': { description: "Enrollment availability and agent choices with source room, member, and identity identifiers." }
+        '401': { description: unauthenticated }
+        '409': { description: session_binding_changed }
+        '422': { description: session_binding_required }
   /api/account-rooms/from-template:
     post:
       summary: Create a room from a public template

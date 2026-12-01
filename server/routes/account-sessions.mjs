@@ -71,3 +71,16 @@ export const ACCOUNT_SESSION_ROUTES = Object.freeze([
     handler: revokeAccountSession, schema: { params: { type: "object" }, response: { type: "object" } },
   }),
 ]);
+
+export const ACCOUNT_AGENT_CHOICES_ROUTE = Object.freeze({
+  id: "account.rooms.agent-choices", method: "GET", path: "/api/account-rooms/agent-choices", auth: "account",
+  capability: null, scope: "worker", events: [],
+  parity: "exempt:lists agents controlled by a signed-in human account for enrollment consent",
+  authenticate({ req, store, cookie, accountCookieName, accountBinding }) {
+    return store.authenticateAccountSession(cookie(req, accountCookieName), null, accountBinding(req));
+  },
+  handler({ req, res, json, cookie, accountCookieName, accountBinding, accountAgentEnrollment }) {
+    return json(res, 200, accountAgentEnrollment.listForAccount(cookie(req, accountCookieName), accountBinding(req)));
+  },
+  schema: { response: { type: "object" } },
+});

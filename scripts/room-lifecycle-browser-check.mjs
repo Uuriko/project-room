@@ -8,28 +8,51 @@ import { clickChrome } from "./room-chrome.mjs";
 // room from About and no longer finds it.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:https";
+import { request } from "node:http";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { chromium } from "playwright";
 import { createAcceptanceFixture } from "./acceptance-fixture.mjs";
 import { createRoomServer } from "../server/http.mjs";
 import { EVENT_TYPES as T } from "../src/events.js";
 import { signInFixture } from "./auth-signin.mjs";
 import { ensureSidebarClosed, ensureSidebarOpen, openSettings, openConversation } from "./room-chrome.mjs";
+import { seedAccountAgentEnrollment } from "../tests/helpers/account-agent-enrollment-source.mjs";
 
-async function setup(t, viewport) {
+async function setup(t, viewport, {withEnrollment=false}={}) {
   const f = createAcceptanceFixture();
   f.store.command(f.keys.owner, "commons", { id: crypto.randomUUID(), type: T.MEMBER_ADDED,
     data: { memberId: "admin", displayName: "Test admin", kind: "human", permissions: ["manage_members"] } });
   f.store.createAccount("admin-account"); f.store.completeOnboarding("admin-account"); f.store.bindHumanAccount("commons", "admin", "admin-account");
-  const server = createRoomServer({ store: f.store, streamInterval: 40 });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const origin = "http://127.0.0.1:" + server.address().port;
-  const browser = await chromium.launch({ headless: true, ...(process.env.ROOM_TEST_CHROMIUM_PATH ? { executablePath: process.env.ROOM_TEST_CHROMIUM_PATH } : {}) });
+  const enrollment = withEnrollment ? seedAccountAgentEnrollment(f.store) : null;
+  if(enrollment)f.store.completeOnboarding("john");
+  let proxy, server, secureOrigin;
+  if(withEnrollment){
+    const key=join(f.directory,"browser-key.pem"), cert=join(f.directory,"browser-cert.pem");
+    execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-keyout",key,"-out",cert,"-days","1","-subj","/CN=localhost"],{stdio:"ignore"});
+    proxy=createServer({key:readFileSync(key),cert:readFileSync(cert)},(req,res)=>{
+      const upstream=request({hostname:"127.0.0.1",port:server.address().port,path:req.url,method:req.method,headers:req.headers},response=>{
+        res.writeHead(response.statusCode,response.headers); response.pipe(res);
+      });
+      upstream.on("error",()=>{res.writeHead(502);res.end();}); req.pipe(upstream);
+    });
+    await new Promise((resolve,reject)=>proxy.once("error",reject).listen(0,"127.0.0.1",resolve));
+    secureOrigin="https://127.0.0.1:"+proxy.address().port;
+  }
+  server = createRoomServer({ store: f.store, streamInterval: 40,
+    ...(withEnrollment?{origin:secureOrigin,accountAgentEnrollmentEnabled:true,mcpOAuthLoopback:true}:{}) });
+  await new Promise((resolve,reject) => server.once("error",reject).listen(0, "127.0.0.1", resolve));
+  const origin = secureOrigin ?? ("http://127.0.0.1:" + server.address().port);
+  let browser;
   t.after(async () => {
-    await browser.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    await browser?.close(); server.closeStreams(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    if(proxy){proxy.closeAllConnections();await new Promise(resolve=>proxy.close(resolve));}
     f.store.close(); rmSync(f.directory, { recursive: true, force: true });
   });
-  const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+  browser = await chromium.launch({ headless: true, ...(process.env.ROOM_TEST_CHROMIUM_PATH ? { executablePath: process.env.ROOM_TEST_CHROMIUM_PATH } : {}) });
+  const context = await browser.newContext({ viewport, reducedMotion: "reduce", ignoreHTTPSErrors:withEnrollment });
   const page = await context.newPage(), errors = [];
   page.setDefaultTimeout(10000);
   page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
@@ -41,8 +64,34 @@ async function setup(t, viewport) {
   };
   const roomCount = () => f.store.db.prepare("SELECT count(*) AS n FROM rooms").get().n;
   const roomMetadata = id => withCurrentReadContext(f.store.db, id, () => readCurrentRecord(f.store.db, id, "metadata", "room"));
-  return { ...f, page, origin, login, roomCount, roomMetadata };
+  return { ...f, page, origin, login, roomCount, roomMetadata, enrollment };
 }
+
+test("signed-in owner creates a private room with a saved agent and an assignment", {timeout:60000}, async t=>{
+  const f=await setup(t,{width:1440,height:1000},{withEnrollment:true});
+  const {page}=f;
+  await f.login("john");
+  await clickChrome(page,"#nav-rooms");
+  await page.locator("#account-room-create summary").click();
+  await page.locator("#account-room-title").fill("Private agent research");
+  await page.locator("#account-room-purpose").fill("Review the enrollment fixture.");
+  await page.locator("#account-room-name").fill("John");
+  await page.locator("#account-room-private").check();
+  await page.getByRole("checkbox",{name:"Bring my verified agents"}).check();
+  const task="Summarize the fixture enrollment evidence.";
+  await page.locator("#account-room-agent-tasks textarea").fill(task);
+  await page.locator("#account-room-submit").click();
+  await page.locator("#main").waitFor({state:"visible"});
+  assert.equal(await page.locator("#room-title").textContent(),"Private agent research");
+  const roomId=new URL(page.url()).searchParams.get("room");
+  assert.equal(f.store.accountForMember(roomId,"owner").id,"john");
+  assert.equal(f.store.db.prepare("SELECT identity_id FROM identity_links WHERE room_id=? AND member_id='claude'").get(roomId).identity_id,f.enrollment.identity.identityId);
+  assert.equal(f.roomMetadata(roomId).publicPage?.enabled??false,false);
+  assert.equal(f.store.db.prepare("SELECT count(*) n FROM commands WHERE room_id=? AND actor_id='claude'").get(roomId).n,0);
+  const receipt=JSON.parse(f.store.db.prepare("SELECT counts_json FROM operator_actions WHERE target_id=? AND action='account_agent_bulk_enrollment_v1'").get(roomId).counts_json);
+  assert.ok(receipt.agents[0].assignment.requestMessageId);
+  await page.locator("#room-agent-enrollment-results").getByText(/host access unverified.*assignment recorded/).waitFor();
+});
 
 for (const [label, viewport] of [["desktop", { width: 1440, height: 1000 }], ["mobile", { width: 390, height: 844 }]]) {
   test(`room lifecycle ${label}: create from Rooms, archive as owner, archived rooms are read-only switcher entries`, { timeout: 60000 }, async t => {

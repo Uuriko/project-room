@@ -441,6 +441,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
   mcpOAuthClients = [], // Explicit verified public-client registrations; empty disables native MCP OAuth.
   mcpOAuthLoopback = false, // Self-host opt-in: also accept dynamic registration of loopback redirect URIs (RFC 8252 7.3), so native MCP clients can connect without a configured client list.
   accountAgentEnrollmentEnabled = false, // Readers-first rollout: explicit server opt-in only.
+  emailGoogleOnly = false, googleOwnerBootstrap = null,
   connectorClients = [], // OAuth2 clients for third-party connectors (e.g. [{ clientId, name, redirectUris }])
   serviceMode = trustedLocalProxy ? "invite-only-pilot" : "single-node-pilot", deployment = undefined, production = false, growth = null, push = undefined,
   operatorAccountId = (globalThis.process && globalThis.process.env.ROOM_OPERATOR_ACCOUNT_ID) || "",
@@ -738,15 +739,53 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
   // Google shared-account linking (RC-2026-09-17-017): mirrors the GitHub
   // find-or-provision order through the shared account-login model instead of
   // provisioning `google:<sub>` directly.
-  const linkGoogleSubject = ({ subject, email, slotToken = null }) => {
+  if (googleOwnerBootstrap && (!validId(googleOwnerBootstrap.roomId)
+    || typeof googleOwnerBootstrap.accountId !== "string" || !googleOwnerBootstrap.accountId.trim()
+    || typeof googleOwnerBootstrap.email !== "string"
+    || normalizeEmail(googleOwnerBootstrap.email) !== googleOwnerBootstrap.email)) {
+    throw new Error("Google owner bootstrap requires a room, exact local account ID, and normalized email");
+  }
+  if ((emailGoogleOnly || googleOwnerBootstrap) && !googleAuth) {
+    throw new Error("Configure Google OAuth before enabling the email and Google policy or owner bootstrap");
+  }
+  function bootstrapGoogleOwner({ subject, email, hostedDomain }, linkedAccountId) {
+    const pin = googleOwnerBootstrap;
+    return store.transaction(() => {
+      const domain = email.split("@").at(-1);
+      if ((domain !== "gmail.com" && hostedDomain !== domain) || (linkedAccountId && linkedAccountId !== pin.accountId)) {
+        throw new ServiceError(403, "google_owner_unverified", "This Google sign-in cannot claim the provisioned Room owner");
+      }
+      const logins = store.accountLogins;
+      if (linkedAccountId === pin.accountId) {
+        const method = logins.listMethods(pin.accountId).find(item => item.provider === "google" && !item.disabled);
+        if (!method) throw new ServiceError(403, "google_owner_unverified", "The owner sign-in method is unavailable");
+        return { accountId: pin.accountId, methodRef: method.id };
+      }
+      const roomOwner = store.roomOwnerId(pin.roomId);
+      const owner = roomOwner && store.roomAuthority(pin.roomId, { memberId: roomOwner }).members[roomOwner];
+      const account = roomOwner && store.accountForMember(pin.roomId, roomOwner);
+      const locallyProvisioned = store.db.prepare("SELECT 1 FROM accounts WHERE id=? AND active=1 AND origin='local-provisioning'").get(pin.accountId);
+      if (owner?.kind !== "human" || owner.active !== true || account?.id !== pin.accountId || !locallyProvisioned
+        || logins.listMethods(pin.accountId).length !== 0 || logins.findAccountHoldingEmail(email)) {
+        throw new ServiceError(409, "google_owner_conflict", "The provisioned owner or email binding changed");
+      }
+      const method = logins.linkOAuthMethod(pin.accountId, { provider: "google", subject, email });
+      logins.linkMagicMethod(pin.accountId, { email });
+      return { accountId: pin.accountId, methodRef: method.id };
+    });
+  }
+  const linkGoogleSubject = ({ subject, email, hostedDomain, slotToken = null }) => {
     const logins = store.accountLogins;
     const owner = logins.findAccountByOAuth("google", subject);
+    const normalized = email ? normalizeEmail(email) : null;
+    if (googleOwnerBootstrap && normalized === googleOwnerBootstrap.email) {
+      return bootstrapGoogleOwner({ subject, email: normalized, hostedDomain }, owner);
+    }
     if (owner) {
       if (email) logins.adoptVerifiedEmail(email, { preserveSlotToken: slotToken, preferredAccountId: owner });
       const existing = logins.listMethods(owner).find(m => m.type === "oauth" && m.provider === "google" && !m.disabled);
       return { accountId: owner, methodRef: existing ? existing.id : `google:${subject}` };
     }
-    const normalized = email ? normalizeEmail(email) : null;
     const emailOwner = normalized ? logins.adoptVerifiedEmail(normalized, { preserveSlotToken: slotToken })?.accountId ?? null : null;
     if (emailOwner) {
       const method = logins.linkOAuthMethod(emailOwner, { provider: "google", subject, email: normalized });
@@ -1529,6 +1568,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       // and isolated compatibility fixtures without exposing import/send flows.
       if (!enableDeferredInbox && (url.pathname === "/api/inbox" || url.pathname.startsWith("/api/inbox/")
         || url.pathname.startsWith("/api/auth/gmail/"))) reject(404, "not_found", "Not found");
+      if (emailGoogleOnly && (url.pathname.startsWith("/api/auth/github/")
+        || url.pathname.startsWith("/api/auth/passkey/") || url.pathname.startsWith("/api/auth/recovery-codes/"))) {
+        reject(404, "not_found", "Not found");
+      }
       if (await dispatchRoute({
         req, res, url, store, remoteAddress, loopback, operationId, operatorRoutes,
         // JDOT-MEMBER-PERMS begin: share quotas across request aliases.
@@ -1538,8 +1581,9 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         roomAuth, roomCredentials, expectedBinding, accountBinding,
         checkOrigin, protectWrite, exact, pathId, expectedOrigin,
         accountCookieName, roomCookieName, tokenPattern, accountView: sessionAccountView,
+        accountAgentEnrollment,
         signInSlotToken, magicMailer, magicEmailLimit, passkeys, oauthProvider, inviteOAuth, oauthResource, mcpRedirects, mcpOAuthLoopback,
-        githubClient: github, googleClient: google,
+        githubClient: github, googleClient: google, emailGoogleOnly,
         magicRequestEmailLimiter, magicConsumeEmailLimiter,
         resetRequestEmailLimiter, resetConsumeEmailLimiter, signupEmailLimiter,
         gmail, channelWebhooks, telegram, telegramStatus,
@@ -1672,7 +1716,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           const email = typeof completed.claims.email === "string" ? completed.claims.email : null;
           const linked = completed.link
             ? linkGoogleSubjectToAccount({ subject, email, slotToken: completed.slotToken })
-            : linkGoogleSubject({ subject, email, slotToken: completed.slotToken });
+            : linkGoogleSubject({ subject, email, hostedDomain: completed.claims.hostedDomain, slotToken: completed.slotToken });
           stage = "method_touch";
           store.accountLogins.touchMethodByOAuth("google", subject);
           const oldRoomToken = cookie(req, roomCookieName);
@@ -2918,7 +2962,14 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         const token = cookie(req, accountCookieName), binding = accountBinding(req);
         const auth = store.authenticateAccountSession(token, null, binding);
         protectWrite(req, auth, false); rate(`account-room-create:${auth.account.id}`, 10);
-        const result = store.createAccountRoom(token, binding, await body(req));
+        const data = await body(req);
+        if (data && Object.hasOwn(data, "agentEnrollment")) {
+          const { agentEnrollment, ...creation } = data;
+          if (creation.visibility !== "private") reject(422, "invalid_room_request", "Create a private room to enroll existing agents");
+          const result = accountAgentEnrollment.applyBatch(token, creation.roomId, agentEnrollment, binding, { creation });
+          return json(res, result.duplicate ? 200 : 201, result);
+        }
+        const result = store.createAccountRoom(token, binding, data);
         return json(res, result.duplicate ? 200 : 201, result);
       }
       // --- GR2: create a room from a public template. Auth and CSRF run before the body is trusted. ---
@@ -2966,6 +3017,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         return json(res, created.duplicate ? 200 : 201, { room: { id: roomId }, created: !created.duplicate });
       }
       if (url.pathname === "/api/account-session") {
+        if (emailGoogleOnly && req.method === "POST") reject(403, "account_key_login_disabled", "Sign in with email or Google");
         const slotToken = cookie(req, accountCookieName);
         if (req.method === "GET") {
           const binding = expectedBinding(req);
@@ -3127,9 +3179,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           methods: store.accountLogins.listMethods(session.account.id),
           emailVerification: store.accountLogins.emailVerification(session.account.id),
           providers: {
-            github: { configured: providerConfigured(() => github()) },
+            github: { configured: !emailGoogleOnly && providerConfigured(() => github()) },
             google: { configured: providerConfigured(() => google()) },
-            passkey: { configured: resolvePasskeyParams(expectedOrigin()) !== null },
+            passkey: { configured: !emailGoogleOnly && resolvePasskeyParams(expectedOrigin()) !== null },
+            ...(emailGoogleOnly ? { recoveryCodes: { configured: false } } : {}),
             mail: { configured: magicMailer.isConfigured() }
           }
         });
@@ -3140,13 +3193,28 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         }
         return data.id;
       };
+      const retainHumanSignin = (accountId, methodId) => {
+        if (!emailGoogleOnly) return;
+        const methods = store.accountLogins.listMethods(accountId);
+        const available = method => !method.disabled && (method.type === "password"
+          || method.type === "oauth" && method.provider === "google"
+          || method.type === "magic" && magicMailer.isConfigured());
+        if (methods.some(method => method.id === methodId && available(method))
+          && !methods.some(method => method.id !== methodId && available(method))) {
+          reject(409, "last_login_method", "Keep an active email or Google sign-in method");
+        }
+      };
       if (url.pathname === "/api/auth/methods/disable") {
         if (req.method !== "POST") reject(405, "method_not_allowed", "Method not allowed");
         checkOrigin(req, true);
         rate(`auth-methods:${remoteAddress}`, 30);
         const session = requireAccountSession();
         protectWrite(req, session, false);
-        const method = store.accountLogins.setMethodDisabled(session.account.id, methodIdFrom(await body(req)), true);
+        const methodId = methodIdFrom(await body(req));
+        const method = store.transaction(() => {
+          retainHumanSignin(session.account.id, methodId);
+          return store.accountLogins.setMethodDisabled(session.account.id, methodId, true);
+        });
         return json(res, 200, { method });
       }
       if (url.pathname === "/api/auth/methods/enable") {
@@ -3164,7 +3232,11 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         rate(`auth-methods:${remoteAddress}`, 30);
         const session = requireAccountSession();
         protectWrite(req, session, false);
-        const removed = store.accountLogins.removeMethod(session.account.id, methodIdFrom(await body(req)));
+        const methodId = methodIdFrom(await body(req));
+        const removed = store.transaction(() => {
+          retainHumanSignin(session.account.id, methodId);
+          return store.accountLogins.removeMethod(session.account.id, methodId);
+        });
         return json(res, 200, removed);
       }
       if (url.pathname === "/api/auth/password/set") {
@@ -3183,10 +3255,18 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         }
         const policy = checkPasswordPolicy(data.password);
         if (policy) reject(422, policy.code, policy.message);
-        const email = methods.find(method => method.email)?.email ?? null;
+        const email = methods.find(method => method.email && (!emailGoogleOnly
+          || store.accountLogins.findAccountByVerifiedEmail(method.email) === session.account.id))?.email ?? null;
         if (!email) reject(422, "no_verified_email", "Link an email-based sign-in method before setting a password");
-        const method = store.accountLogins.linkPasswordMethod(session.account.id, { email, verifier: hashPassword(data.password) });
-        store.accountLogins.touchMethod(session.account.id, method.id);
+        const verifier = hashPassword(data.password);
+        const method = store.transaction(() => {
+          const verifiedEmail = store.accountLogins.findAccountByVerifiedEmail(email) === session.account.id;
+          if (emailGoogleOnly && !verifiedEmail) reject(422, "no_verified_email", "Verify your email before setting a password");
+          const linked = store.accountLogins.linkPasswordMethod(session.account.id, { email, verifier });
+          if (verifiedEmail) store.accountLogins.markEmailVerified(session.account.id, email);
+          store.accountLogins.touchMethod(session.account.id, linked.id);
+          return linked;
+        });
         return json(res, 201, { status: "ok", method: { id: method.id, type: "password" } });
       }
       if (url.pathname === "/api/auth/github/link/start") {
@@ -5331,6 +5411,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         }));
       }
       if (route === "agent-connections" && req.method === "GET") {
+        if (url.searchParams.has("enrollmentRequestId")) {
+          if (url.searchParams.getAll("enrollmentRequestId").length !== 1) reject(422, "invalid_connection", "Select one enrollment request");
+          return json(res,200,accountAgentEnrollment.batchStatus(selected.token,roomId,url.searchParams.get("enrollmentRequestId"),fence));
+        }
         const result=store.agentConnections.list(selected.token,roomId,fence);
         const auth=store.authenticate(selected.token,roomId,fence);
         const canEnroll=accountAgentEnrollmentEnabled===true&&auth.account&&auth.kind==='session'&&!auth.delegate&&auth.member.kind==='human'
@@ -5661,6 +5745,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       }
       if (route === "agent-connections" && req.method === "POST") {
         const data = await body(req);
+        if (data?.action === 'enroll-existing-batch') {
+          const result = accountAgentEnrollment.applyBatch(selected.token,roomId,data,fence);
+          return json(res, result.duplicate ? 200 : 201, result);
+        }
         const result = data?.action === 'enroll-existing'
           ? accountAgentEnrollment.apply(selected.token,roomId,data,fence)
           : store.agentConnections.apply(selected.token, roomId, data, fence);
