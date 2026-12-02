@@ -930,7 +930,9 @@ export default {
       const deployment = env.ROOM_DEPLOYMENT === 'production' || env.ROOM_DEPLOYMENT === 'staging' ? { deployment: env.ROOM_DEPLOYMENT } : {};
       const mode = env.ROOM_SERVICE_MODE ?? 'cloudflare-staging';
       const body = JSON.stringify({ status: 'ok', mode, sourceRevision: SOURCE_REVISION, buildId: BUILD_ID, ...deployment });
-      return finish(new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }), 'worker');
+      return finish(new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow'
+      } }), 'worker');
     }
     if (maintenanceEnabled(env.ROOM_MAINTENANCE)) return finish(maintenanceResponse(request), 'worker');
     // HTML, script, and discovery documents are static. Answering them here
