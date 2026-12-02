@@ -66,3 +66,9 @@ Copyright 2026 Block, Inc. Apache-2.0. See
 vendor/buzz/activity-presentation/UPSTREAM.md and LICENSE for the two
 formatter files and adaptations. The upstream NOTICE.md identifies
 other Buzz App surfaces and assets excluded from this extraction.
+
+Block Buzz App recipient matching at
+block/buzz-app@352f46e77e4eb0682fe2c29b7139f823f2effc74.
+Copyright 2026 Block, Inc. Apache-2.0. The original matcher and its
+tests are preserved in vendor/buzz/mention-ranking with LICENSE and
+UPSTREAM.md. Room supplies its own roster and assignment authority.

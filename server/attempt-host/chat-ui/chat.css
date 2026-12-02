@@ -98,3 +98,42 @@
   outline: 2px solid var(--chat-accent);
   outline-offset: 2px;
 }
+
+.room-chat-recipient {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem 1rem;
+  min-width: 0;
+  margin: 0;
+  padding: .65rem .8rem .8rem;
+  border: 1px solid var(--chat-line);
+  border-radius: .6rem;
+}
+
+.room-chat-recipient > div {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: .3rem;
+  min-width: 0;
+}
+
+.room-chat-recipient legend,
+.room-chat-recipient label {
+  font-weight: 650;
+}
+
+.room-chat-recipient :is(input, select) {
+  min-width: 0;
+  min-height: 44px;
+  padding: .45rem .55rem;
+  color: var(--chat-ink);
+  background: var(--chat-surface);
+  border: 1px solid var(--chat-line);
+  border-radius: .4rem;
+  font: inherit;
+}
+
+.room-chat-recipient :is(input, select):focus-visible {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 2px;
+}

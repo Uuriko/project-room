@@ -3,12 +3,16 @@ import {
   activityPresentation,
   type PresentationEntry,
 } from "../../../vendor/buzz/activity-presentation/activity-presentation.ts";
+import { AgentPicker, type ChatAgent } from "./AgentPicker.tsx";
 import "./chat.css";
+
+export type { ChatAgent } from "./AgentPicker.tsx";
 
 export type ChatTask = {
   state: "queued" | "working" | "blocked" | "ready" | "accepted";
   title: string;
   agent: string;
+  seatId?: string;
   message: string;
   activity?: PresentationEntry;
   blocker?: string;
@@ -17,9 +21,10 @@ export type ChatTask = {
 type ChatViewProps = {
   task: ChatTask | null;
   agent?: string;
+  agents?: readonly ChatAgent[];
   draftScope?: string;
   canSend?: boolean;
-  onSend: (message: string) => void | Promise<void>;
+  onSend: (message: string, seatId?: string) => void | Promise<void>;
   onOpen: () => void;
 };
 
@@ -31,7 +36,7 @@ const taskLabels = {
   accepted: "Accepted",
 } as const;
 
-function readDraft(key: string) {
+function readTabValue(key: string) {
   try {
     return globalThis.sessionStorage?.getItem(key) ?? "";
   } catch {
@@ -39,7 +44,7 @@ function readDraft(key: string) {
   }
 }
 
-function saveDraft(key: string, draft: string) {
+function saveTabValue(key: string, draft: string) {
   try {
     if (draft) globalThis.sessionStorage?.setItem(key, draft);
     else globalThis.sessionStorage?.removeItem(key);
@@ -48,14 +53,15 @@ function saveDraft(key: string, draft: string) {
   }
 }
 
-function Composer({ agent, draftKey, canSend, onSend }: {
+function Composer({ agent, draftKey, canSend, unavailable, onSend }: {
   agent: string;
   draftKey: string;
   canSend: boolean;
+  unavailable: string;
   onSend: ChatViewProps["onSend"];
 }) {
   const composerId = useId();
-  const [draft, setDraft] = useState(() => readDraft(draftKey));
+  const [draft, setDraft] = useState(() => readTabValue(draftKey));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
@@ -67,7 +73,7 @@ function Composer({ agent, draftKey, canSend, onSend }: {
     try {
       await onSend(draft.trim());
       setDraft("");
-      saveDraft(draftKey, "");
+      saveTabValue(draftKey, "");
     } catch {
       setError("Couldn’t send. Your draft is still here.");
     } finally {
@@ -88,13 +94,13 @@ function Composer({ agent, draftKey, canSend, onSend }: {
         onChange={event => {
           const next = event.currentTarget.value;
           setDraft(next);
-          saveDraft(draftKey, next);
+          saveTabValue(draftKey, next);
         }}
       />
       {error && <p className="room-chat-error" role="alert">{error}</p>}
       {!canSend && (
         <p className="room-chat-hint" id={`${composerId}-availability`}>
-          This conversation supports one assignment. Your draft stays in this tab.
+          {unavailable}
         </p>
       )}
       <button className="room-chat-primary" type="submit" disabled={!canSend || sending || !draft.trim()}>
@@ -126,30 +132,65 @@ function TaskCard({ task, onOpen }: { task: ChatTask; onOpen: ChatViewProps["onO
   );
 }
 
-export function ChatView({
+export function ChatView(props: ChatViewProps) {
+  const scope = props.draftScope ?? "fixture";
+  return <ChatConversation key={scope} {...props} draftScope={scope} />;
+}
+
+function ChatConversation({
   task,
   agent = "Codex",
-  draftScope = "fixture",
+  agents,
+  draftScope,
   canSend = task === null,
   onSend,
   onOpen,
 }: ChatViewProps) {
   const titleId = useId();
-  const selectedAgent = task?.agent ?? agent;
-  const draftKey = JSON.stringify(["room-chat-draft", draftScope, selectedAgent]);
+  const recipientKey = JSON.stringify(["room-chat-recipient", draftScope]);
+  const [selectedSeat, setSelectedSeat] = useState(() => readTabValue(recipientKey));
+  const recipient = agents?.find(choice => choice.seatId === selectedSeat)
+    ?? agents?.find(choice => choice.name === agent)
+    ?? agents?.[0];
+  const taskAgent = task && (task.seatId
+    ? agents?.find(choice => choice.seatId === task.seatId)
+    : recipient?.name === task.agent ? recipient : undefined);
+  const selectedAgent = task?.agent ?? recipient?.name ?? agent;
+  const selectedHost = task ? taskAgent?.host : recipient?.host;
+  const draftIdentity = task ? task.seatId ?? taskAgent?.seatId : recipient?.seatId;
+  const draftKey = JSON.stringify(["room-chat-draft", draftScope, draftIdentity ?? selectedAgent]);
+  const sendSeat = task ? taskAgent?.seatId : recipient?.seatId;
+  const noRecipient = agents !== undefined && sendSeat === undefined;
+  const send: ChatViewProps["onSend"] = sendSeat ? message => onSend(message, sendSeat) : onSend;
+
   return (
     <section className="room-chat" aria-labelledby={titleId}>
       <header className="room-chat-heading">
         <h1 id={titleId}>Conversation</h1>
-        <p>With {selectedAgent}</p>
+        <p>With {selectedAgent}{selectedHost && ` · ${selectedHost}`}</p>
       </header>
+      {!task && recipient && agents && agents.length > 1 && (
+        <AgentPicker agents={agents} selected={recipient} onSelect={seatId => {
+          setSelectedSeat(seatId);
+          saveTabValue(recipientKey, seatId);
+        }} />
+      )}
       {task && (
         <>
           <p className="room-chat-message">{task.message}</p>
           <TaskCard task={task} onOpen={onOpen} />
         </>
       )}
-      <Composer key={draftKey} agent={selectedAgent} draftKey={draftKey} canSend={canSend} onSend={onSend} />
+      <Composer
+        key={draftKey}
+        agent={selectedAgent}
+        draftKey={draftKey}
+        canSend={canSend && !noRecipient}
+        unavailable={noRecipient
+          ? "No agent is available to receive this draft."
+          : "This conversation supports one assignment. Your draft stays in this tab."}
+        onSend={send}
+      />
     </section>
   );
 }

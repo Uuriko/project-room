@@ -74,3 +74,30 @@ it("explains a blocked task with projected evidence", () => {
   expect(markup).toContain("The agent needs a restored checkout.");
   expect(markup).not.toContain("Review changes");
 });
+
+const agents = [
+  { seatId: "codex-mac", name: "Codex", host: "MacBook Air" },
+  { seatId: "codex-linux", name: "Codex", host: "Linux fixture" },
+];
+
+it("disambiguates namesakes and restores the scoped selected seat and draft", () => {
+  const getItem = vi.fn((key: string) => ({
+    [JSON.stringify(["room-chat-recipient", "private-room"])]: "codex-linux",
+    [JSON.stringify(["room-chat-draft", "private-room", "codex-linux"])]: "Linux draft only",
+  })[key] ?? null);
+  vi.stubGlobal("sessionStorage", { getItem });
+  const markup = renderToStaticMarkup(<ChatView {...actions} task={null} agents={agents} draftScope="private-room" />);
+  expect(markup).toContain("Codex · MacBook Air");
+  expect(markup).toContain('value="codex-linux" selected=""');
+  expect(markup).toContain("Codex · Linux fixture");
+  expect(markup).toContain("Linux draft only");
+});
+
+it("takes the displayed task's seat from the authoritative projection", () => {
+  vi.stubGlobal("sessionStorage", { getItem: () => "codex-mac" });
+  const task: ChatTask = { ...example, agent: "Codex", state: "working", seatId: "codex-linux" };
+  const markup = renderToStaticMarkup(<ChatView {...actions} task={task} agents={agents} />);
+  expect(markup).toContain("Linux fixture");
+  expect(markup).not.toContain("MacBook Air");
+  expect(markup).not.toContain("Find an agent");
+});
