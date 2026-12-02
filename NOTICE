@@ -51,3 +51,18 @@ The vendor/t3code gitlink references the unofficial Uuriko/t3code fork of
 pingdotgg/t3code, revision 58a4e599629d8cb5eaf8e61145ce8c790e4b1236.
 T3 Code is distributed under the MIT License. Copyright (c) 2026 T3 Tools Inc.
 The full upstream license accompanies the source at vendor/t3code/LICENSE.
+
+Chat-first review fixture extracts
+T3 Code review and annotation logic at
+pingdotgg/t3code@a7256d68238adb00583cd51fa66256d1f1b6e944.
+Copyright (c) 2026 T3 Tools Inc. MIT. See vendor/t3/review/UPSTREAM.md
+and LICENSE for the original paths, Room changes and retained tests.
+This cohort uses Pierre Diffs 1.7.0-beta.4, Apache-2.0, with selected
+T3 parser patch hunks. The pinned package includes its publisher notice.
+
+Block Buzz App activity presentation at
+block/buzz-app@352f46e77e4eb0682fe2c29b7139f823f2effc74.
+Copyright 2026 Block, Inc. Apache-2.0. See
+vendor/buzz/activity-presentation/UPSTREAM.md and LICENSE for the two
+formatter files and adaptations. The upstream NOTICE.md identifies
+other Buzz App surfaces and assets excluded from this extraction.

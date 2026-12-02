@@ -1,0 +1,12 @@
+{
+  "name": "project-room-t3-review",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "postinstall": "patch -d node_modules/@pierre/diffs -p1 < pierre-parser.patch"
+  },
+  "dependencies": {
+    "@pierre/diffs": "1.7.0-beta.4"
+  }
+}
