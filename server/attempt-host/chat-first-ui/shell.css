@@ -1,0 +1,16 @@
+:root { color-scheme: dark; font: 16px/1.55 system-ui, sans-serif; background: #18191b; color: #f2f0e9; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, textarea, input { font: inherit; }
+button { cursor: pointer; }
+button:focus-visible, textarea:focus-visible, a:focus-visible { outline: 2px solid #e9b865; outline-offset: 3px; }
+.room-top { min-height: 4rem; padding: .75rem max(1rem, calc((100% - 66rem) / 2)); display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #34363a; }
+.room-top small { display: block; color: #bbb9b2; }
+.room-top strong { display: block; font-weight: 600; }
+.room-top button, .result-heading button { padding: .4rem .8rem; border: 1px solid currentColor; border-radius: .4rem; background: transparent; color: inherit; }
+.chat-stage, .result-stage { width: min(100% - 2rem, 66rem); margin: 1.25rem auto; }
+.chat-stage { max-width: 46rem; }
+.result-stage { color-scheme: light; color: #252522; background: #f4f1e8; padding: clamp(.75rem, 3vw, 2rem); border-radius: .6rem; }
+.result-heading { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; }
+.checks pre { overflow: auto; }
+[role="alert"] { color: #ba4541; }

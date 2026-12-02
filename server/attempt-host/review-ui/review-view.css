@@ -1,0 +1,51 @@
+.room-review {
+  --review-border: var(--line, light-dark(#d1d5db, #394150));
+  --review-ink: var(--ink, light-dark(#202631, #edf1f6));
+  --review-muted: var(--muted, light-dark(#525e6d, #aeb8c8));
+  --review-surface: var(--surface, light-dark(#fff, #171d27));
+  --review-add: light-dark(#eaf8ee, #173227);
+  --review-delete: light-dark(#fff0f0, #372326);
+  min-width: 0;
+  color: var(--review-ink);
+  background: var(--review-surface);
+  border: 1px solid var(--review-border);
+  border-radius: .6rem;
+  overflow: hidden;
+}
+
+.room-review-heading, .room-review-actions {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .6rem;
+  padding: .85rem 1rem;
+}
+
+.room-review :is(h2, p, pre, ul) { margin: 0; }
+.room-review-heading p, .room-review-heading > span { color: var(--review-muted); font-size: .85rem; }
+.room-review-heading code, .room-review-file summary, .room-review-comments strong { overflow-wrap: anywhere; }
+.room-review-file { border-block-start: 1px solid var(--review-border); }
+.room-review-file summary { padding: .65rem 1rem; cursor: pointer; }
+.room-review-lines { border-block-start: 1px solid var(--review-border); }
+.room-review-lines > :is(p, pre) { padding: .55rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.room-review-line { display: grid; grid-template-columns: 3ch 3ch minmax(0, 1fr); gap: .45rem; align-items: baseline; padding-inline: .55rem; }
+.room-review-line[data-change="add"] { background: var(--review-add); }
+.room-review-line[data-change="delete"] { background: var(--review-delete); }
+.room-review-line > code { white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.5 ui-monospace, monospace; }
+.room-review-line-number, .room-review .room-review-line-button { color: var(--review-muted); text-align: right; font: .82rem/1.5 ui-monospace, monospace; }
+
+.room-review button { font: inherit; cursor: pointer; }
+.room-review button:disabled { cursor: default; }
+.room-review button:focus-visible, .room-review textarea:focus-visible, .room-review summary:focus-visible { outline: 2px solid var(--accent, #496ac6); outline-offset: 1px; }
+.room-review .room-review-line-button { min-height: 1.75rem; padding: 0 .12rem; border: 0; border-radius: .2rem; background: transparent; text-decoration: underline; }
+.room-review .room-review-line-button:disabled { opacity: .65; }
+
+.room-review-composer, .room-review-comments { border-block: 1px solid var(--review-border); padding: .65rem 1rem; }
+.room-review-composer label { display: block; font-weight: 600; }
+.room-review-composer textarea { box-sizing: border-box; width: 100%; font: inherit; color: inherit; background: var(--review-surface); }
+.room-review-composer > div, .room-review-actions > div { display: flex; flex-wrap: wrap; gap: .45rem; }
+.room-review-comments ul { padding-inline-start: 1rem; }
+.room-review-comments p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-review-actions p:empty { display: none; }
