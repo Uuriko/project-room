@@ -16,6 +16,7 @@ type View = {
   result: Result | null;
   acceptedRevision: string | null;
   currentRevision: string | null;
+  execution: "scripted" | "native";
 };
 
 const currentURLRevision = () => new URL(location.href).searchParams.get("revision");
@@ -37,7 +38,7 @@ function Room() {
   const [revision, setRevision] = useState(currentURLRevision);
   const [historical, setHistorical] = useState<Result>();
   const [error, setError] = useState("");
-  const pendingSend = useRef<{ message: string; operationId: string } | undefined>(undefined);
+  const pendingSend = useRef<{ message: string; operationId: string; seatId?: string } | undefined>(undefined);
   const requestOrder = useRef(0);
   const target = useRef<HTMLElement>(null);
   const restoredFocus = useRef(false);
@@ -91,8 +92,10 @@ function Room() {
     setError("");
   }
 
-  async function send(message: string) {
-    if (pendingSend.current?.message !== message) pendingSend.current = { message, operationId: crypto.randomUUID() };
+  async function send(message: string, seatId?: string) {
+    if (pendingSend.current?.message !== message || pendingSend.current?.seatId !== seatId) {
+      pendingSend.current = { message, seatId, operationId: crypto.randomUUID() };
+    }
     try {
       await request("/send", pendingSend.current);
       setView(await request());
@@ -115,7 +118,7 @@ function Room() {
 
   return <div className="room-fixture">
     <header className="room-top">
-      <div><small>Project Room · Scripted fixture</small><strong>Parser</strong></div>
+      <div><small>Project Room · {view?.execution === "native" ? "Native test fixture" : "Review fixture"}</small><strong>Parser</strong></div>
       {revision ? <button type="button" onClick={() => open(null)}>Chat</button> : null}
     </header>
     <main ref={target} tabIndex={-1} className={revision ? "result-stage" : "chat-stage"}>

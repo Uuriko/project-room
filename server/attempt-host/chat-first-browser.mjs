@@ -36,6 +36,13 @@ test("chat-first review binds corrections and acceptance to the displayed Git re
   page.on("pageerror", error => pageErrors.push(error.message));
   await page.goto(fixture.origin);
 
+  const denied = await page.request.post(`${fixture.origin}/api/chat-first/send`, {
+    headers: { origin: fixture.origin },
+    data: { message: requestText, operationId: "unknown-seat-probe", seatId: "unavailable-agent" },
+  });
+  assert.equal(denied.status(), 403);
+  assert.equal((await readCurrent(page, fixture.origin)).task, null);
+
   const composer = page.getByRole("textbox", { name: "Message to Codex" });
   await composer.fill(requestText);
   const sentAssignment = page.waitForRequest(req => new URL(req.url()).pathname === "/api/chat-first/send" && req.method() === "POST");

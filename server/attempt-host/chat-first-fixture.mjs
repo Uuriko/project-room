@@ -15,6 +15,7 @@ import { textVersion } from "../text-results.mjs";
 const run = promisify(execFile);
 const roomId = "fixture-chat-first";
 const workItemId = "quantity-fix";
+const seatId = "codex";
 const target = "quantity.mjs";
 const testName = "quantity.test.mjs";
 const title = "Fix blank quantities in the import parser";
@@ -32,6 +33,18 @@ const first = seed.replace("  return Number", "  if (typeof value === 'string' &
 const second = first.replace("  if (typeof", "  if (value == null) return null;\n  if (typeof");
 const testSecond = testSeed + "test('rejects a missing quantity', () => assert.equal(parseQuantity(null), null));\n";
 
+function fixtureEdit(path, before, after) {
+  const lines = (text, prefix) => text.trimEnd().split("\n").map(line => prefix + line);
+  return ["*** Update File: " + path, "@@", ...lines(before, "-"), ...lines(after, "+")];
+}
+
+async function scriptedProducer({ repo, variant, onActivity }) {
+  onActivity();
+  await writeFile(join(repo, target), variant === 1 ? first : second);
+  if (variant === 2) await writeFile(join(repo, testName), testSecond);
+  return null;
+}
+
 function respond(response, status, value) {
   response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   response.end(JSON.stringify(value));
@@ -48,6 +61,7 @@ async function requestBody(request) {
 
 export async function startChatFirstFixture({
   uiDir = fileURLToPath(new URL("./chat-first-ui/dist/", import.meta.url)),
+  producer = scriptedProducer,
 } = {}) {
   const repo = await mkdtemp(join(tmpdir(), "room-chat-first-"));
   const store = new RoomStore(":memory:");
@@ -72,15 +86,16 @@ export async function startChatFirstFixture({
     store.initialize(initialRoom(roomId));
     const owner = store.issueAccessKey(roomId, "owner");
     const command = (key, type, data, id = randomUUID()) => store.command(key, roomId, { id, type, data }).event;
-    command(owner, "member.added", { memberId: "codex", displayName: "Codex", kind: "agent",
+    command(owner, "member.added", { memberId: seatId, displayName: "Codex", kind: "agent",
       permissions: ["accept_work", "complete_work"] });
-    const agent = store.issueAccessKey(roomId, "codex");
+    const agent = store.issueAccessKey(roomId, seatId);
     const item = () => store.room(roomId).state.workItems[workItemId];
     const update = (key, type, data = {}) => command(key, type, {
       workItemId, expectedRevision: item().revision, ...data,
     });
     const results = new Map();
     let sendReceipt, activeResult, failure;
+    let observedWork = false;
 
     const projection = revision => {
       const work = item();
@@ -89,21 +104,33 @@ export async function startChatFirstFixture({
         work.decision.completionEventId === activeResult.completionEventId ? activeResult.revision : null;
       return {
         task: work ? {
-          title, agent: "Codex", message: sendReceipt.message,
+          title, agent: "Codex", seatId, message: sendReceipt.message,
           state: failure ? "blocked" : acceptedRevision ? "accepted" : work.state === "completed" ? "ready"
-            : work.state === "working" ? "working" : "queued",
-          activity: failure || work.state === "working" ? { title: failure ?? "Running the fixture tests", input: "", output: "" } : undefined,
+            : work.state === "working" && observedWork ? "working" : "queued",
+          activity: failure || (work.state === "working" && observedWork) ? { title: failure ?? "Editing and checking the fixture", input: "", output: "" } : undefined,
         } : null,
         result: result ?? null,
+        execution: producer === scriptedProducer ? "scripted" : "native",
         currentRevision: activeResult?.revision ?? null,
         acceptedRevision,
       };
     };
 
     async function produce(variant) {
+      observedWork = false;
       update(agent, "work.started");
-      await writeFile(join(repo, target), variant === 1 ? first : second);
-      if (variant === 2) await writeFile(join(repo, testName), testSecond);
+      const changes = variant === 1 ? fixtureEdit(target, seed, first)
+        : [...fixtureEdit(target, first, second), ...fixtureEdit(testName, testSeed, testSecond)];
+      const patchText = ["*** Begin Patch", ...changes, "*** End Patch", ""].join("\n");
+      const native = await producer({ repo, variant, patchText, target, onActivity: () => { observedWork = true; } });
+      if (producer !== scriptedProducer) {
+        assert.ok(native?.threadId && native?.turnId, "Native session and turn must be identified");
+        assert.deepEqual(native.approvalRequests, [], "Routine edits require no native approval");
+      }
+      const expectedSource = variant === 1 ? first : second;
+      const expectedTest = variant === 1 ? testSeed : testSecond;
+      assert.equal(await readFile(join(repo, target), "utf8"), expectedSource);
+      assert.equal(await readFile(join(repo, testName), "utf8"), expectedTest);
       const revision = await commit(variant === 1 ? "Reject blank quantities" : "Reject missing quantities");
       const tree = await git("rev-parse", revision + "^{tree}");
       const { stdout } = await test();
@@ -113,16 +140,19 @@ export async function startChatFirstFixture({
       const files = await Promise.all(paths.map(async path => ({
         path, patch: await git("diff", "--no-color", "--no-ext-diff", base, revision, "--", path),
       })));
-      const evidence = "Scripted fixture\nRevision: " + revision + "\nTree: " + tree + "\n" + stdout.trim();
+      const execution = native
+        ? "Native Codex test turn: " + native.turnId + " (thread: " + native.threadId + ")"
+        : "Scripted fixture";
+      const evidence = execution + "\nRevision: " + revision + "\nTree: " + tree + "\n" + stdout.trim();
       store.transaction(() => {
         const post = command(agent, "message.posted", { messageId: randomUUID(), workItemId, body: evidence });
         const completion = update(agent, "work.completed", {
           summary: "Quantity fix tested", nextAction: "Review the exact Git result", evidenceKind: "room_text",
           evidenceMessageId: post.data.messageId, evidenceMessageEventId: post.id, evidenceVersion: textVersion(evidence),
-          previousCompletionEventId: item().receipt?.eventId ?? null, producerId: "codex",
+          previousCompletionEventId: item().receipt?.eventId ?? null, producerId: seatId,
         });
         activeResult = { revision, base, tree, files, version: variant, testOutput: stdout.trim(),
-          completionEventId: completion.id, evidenceVersion: item().receipt.evidenceVersion };
+          completionEventId: completion.id, evidenceVersion: item().receipt.evidenceVersion, native };
         results.set(revision, activeResult);
       });
     }
@@ -138,14 +168,15 @@ export async function startChatFirstFixture({
     }
 
     function submit(body) {
-      const { message, operationId } = body ?? {};
+      const { message, operationId, seatId: requestedSeat = seatId } = body ?? {};
+      if (requestedSeat !== seatId) return 403;
       if (typeof message !== "string" || message.trim().length === 0 || message.length > 4000 ||
           typeof operationId !== "string" || !/^[A-Za-z0-9_-]{8,96}$/.test(operationId)) return 400;
       if (sendReceipt) return sendReceipt.operationId === operationId && sendReceipt.message === message ? 200 : 409;
       store.transaction(() => {
         const source = command(owner, "message.posted", { messageId: randomUUID(), body: message }, operationId);
         command(owner, "work.proposed", { workItemId, title, definitionOfDone: "Parser tests pass and the exact Git result is accepted",
-          accountableMemberId: "codex", humanDecisionMakerId: "owner", ownerDecisionRequired: true, mode: "write",
+          accountableMemberId: seatId, humanDecisionMakerId: "owner", ownerDecisionRequired: true, mode: "write",
           sourceMessageId: source.data.messageId });
         update(agent, "work.accepted");
         update(agent, "claim.acquired", { repository: "fixture/parser", ref: "main", paths: [target, testName],
@@ -201,7 +232,8 @@ export async function startChatFirstFixture({
           const body = await requestBody(request);
           const status = url.pathname.endsWith("/send") ? submit(body) : decide(body);
           return respond(response, status, status === 200 ? projection() : {
-            error: status === 409 ? "The task or result changed. Open the current review." : "Invalid fixture request",
+            error: status === 403 ? "This agent is unavailable for this task." : status === 409
+              ? "The task or result changed. Open the current review." : "Invalid fixture request",
           });
         }
         if (request.method !== "GET" || !/^(\/|\/assets\/[A-Za-z0-9_.-]+)$/.test(url.pathname)) {
