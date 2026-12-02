@@ -51,3 +51,5 @@ through a repository issue without republishing confidential material.
 - T3 Code, Copyright (c) 2026 T3 Tools Inc., MIT. The vendor/t3code gitlink uses the Uuriko/t3code fork of pingdotgg/t3code at 58a4e599629d8cb5eaf8e61145ce8c790e4b1236. See [adoption history](ADOPTED.md) and the upstream LICENSE within the pinned tree.
 
 - **cmdk:** The isolated Grouped Find fixture imports unmodified npm `cmdk@1.1.1` (Copyright (c) 2022 Paco Coursey, MIT). The reviewed source pin, package integrity, and complete dependency lock are in [vendor/cmdk](vendor/cmdk/UPSTREAM.md).
+
+- **Buzz sidebar:** The replacement Room shell imports the Apache-2.0 sidebar frame, styles and layout primitives from the pinned [Buzz sidebar cohort](vendor/buzz/sidebar-frame/UPSTREAM.md), including its upstream notices.

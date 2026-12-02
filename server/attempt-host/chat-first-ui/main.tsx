@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ChatView, type ChatTask } from "../chat-ui/ChatView";
 import { GroupedFind, type FindEntry } from "../find-ui/GroupedFind";
 import { ResultView, type ResultSelection, type ResultFeedback, type Result } from "./ResultView";
+import { SidebarFrame } from "../../../vendor/buzz/sidebar-frame/index.ts";
 import "./shell.css";
 
 type FocusedResult = {
@@ -21,15 +22,15 @@ type View = {
 };
 
 type RecordView = { kind: "task" | "message"; title: string; body: string; resultId?: string };
-type Route = { param: "revision" | "result" | "record"; id: string };
+type Route = { param: "page" | "revision" | "result" | "record"; id: string };
 const api = "/api/chat-first";
-const routeParameters = ["result", "record", "revision"] as const;
+const routeParameters = ["result", "record", "revision", "page"] as const;
 
 function readRoute(): Route | null {
   const { searchParams } = new URL(location.href);
   for (const param of routeParameters) {
     const id = searchParams.get(param);
-    if (id) return { param, id };
+    if (id && (param !== "page" || id === "tasks")) return { param, id };
   }
   return null;
 }
@@ -55,6 +56,8 @@ function Room() {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ query: string; entries: FindEntry[] }>();
   const [findError, setFindError] = useState("");
+  const [tasks, setTasks] = useState<FindEntry[] | null>(null);
+  const [tasksError, setTasksError] = useState(false);
   const pendingSend = useRef<{ message: string; operationId: string; seatId?: string } | undefined>(undefined);
   const target = useRef<HTMLElement>(null);
   const restoreNavigation = useRef(false);
@@ -78,6 +81,7 @@ function Room() {
     return () => removeEventListener("popstate", sync);
   }, []);
 
+  const tasksOpen = route?.param === "page";
   const recordId = route?.param === "record" ? route.id : "";
   const reviewPath = route?.param === "revision" ? "?revision=" + encodeURIComponent(route.id)
     : route?.param === "result" ? "?completion=" + encodeURIComponent(route.id) : "";
@@ -121,6 +125,16 @@ function Room() {
       });
     return () => controller.abort();
   }, [recordId]);
+
+  useEffect(() => {
+    if (!tasksOpen) return;
+    const controller = new AbortController();
+    setTasksError(false);
+    void request<{ entries: FindEntry[] }>("/find?kind=Tasks", undefined, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setTasks(data.entries); })
+      .catch(() => { if (!controller.signal.aborted) setTasksError(true); });
+    return () => controller.abort();
+  }, [tasksOpen]);
 
   useEffect(() => {
     if (!findOpen) return;
@@ -210,14 +224,26 @@ function Room() {
   }
 
   return <div className="room-fixture">
+    <div className="room-sidebar">
+      <SidebarFrame label="Parser" header={<div className="room-project">
+        <strong>Parser</strong>
+      </div>}>
+      <nav className="room-navigation" aria-label="Room navigation">
+        <button type="button" aria-current={!route ? "page" : undefined} onPointerDown={snapshotDraft}
+          onClick={() => { snapshotDraft(); open(null); }}>Chat</button>
+        <button type="button" aria-current={tasksOpen || (recordId.startsWith("task:")) ? "page" : undefined}
+          onPointerDown={snapshotDraft} onClick={() => { snapshotDraft(); open({ param: "page", id: "tasks" }); }}>Tasks</button>
+      </nav>
+      </SidebarFrame>
+    </div>
+    <div className="room-workspace">
     <header className="room-top">
-      <div><small>Project Room · {view?.execution === "native" ? "Native test fixture" : "Review fixture"}</small><strong>Parser</strong></div>
-      <div className="room-actions">
-        {route && <button type="button" onClick={() => open(null)}>Chat</button>}
-        <button type="button" onPointerDown={snapshotDraft} onClick={showFind} aria-keyshortcuts="Meta+K Control+K">Find</button>
-      </div>
+      <span className="room-location">{reviewPath ? "Result" : recordId ? (recordId.startsWith("task:") ? "Task" : "Message")
+        : tasksOpen ? "Tasks" : "Chat"}</span>
+      <button className="room-find-trigger" type="button" onPointerDown={snapshotDraft} onClick={showFind}
+        aria-keyshortcuts="Meta+K Control+K">Find <kbd aria-hidden="true">⌘K</kbd></button>
     </header>
-    <main ref={target} tabIndex={-1} className={route ? "result-stage" : "chat-stage"}>
+    <main ref={target} tabIndex={-1} className={reviewPath ? "result-stage" : route ? "task-stage" : "chat-stage"}>
       {error && <p role="alert">{error}</p>}
       {reviewPath ? selected ? <>
         <div className="result-heading">
@@ -229,6 +255,13 @@ function Room() {
           onRequestChanges={(selection, feedback) => decide(selection, "request_changes", feedback)}
           onAccept={selection => decide(selection, "accept")} />
       </> : <p role="status">{unavailable === reviewPath ? "Result unavailable" : "Loading result…"}</p>
+      : tasksOpen ? <section className="room-tasks">
+        <h1>Tasks</h1>
+        {tasksError ? <p role="alert">Tasks unavailable</p> : tasks ? tasks.length ? (
+          <ul>{tasks.map(task => <li key={task.id}><button type="button"
+            onClick={() => open({ param: "record", id: task.id })}>{task.label}</button></li>)}</ul>
+        ) : <p>No tasks yet.</p> : <p role="status">Opening tasks…</p>}
+      </section>
       : recordId ? currentRecord ? <article>
         <h1>{currentRecord.title}</h1>
         <p>{currentRecord.body}</p>
@@ -238,6 +271,7 @@ function Room() {
         onOpen={() => { if (view.result) open({ param: "revision", id: view.result.revision }); }} />
       : <p role="status">Opening the room…</p>}
     </main>
+    </div>
     <GroupedFind entries={found?.query === query && !findError ? found.entries : []} query={query}
       status={findError || (found?.query !== query ? "Searching…" : undefined)}
       onOpen={showFind} onQueryChange={setQuery} open={findOpen} onClose={() => setFindOpen(false)} onSelect={selectEntry} />

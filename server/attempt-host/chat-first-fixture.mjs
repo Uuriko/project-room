@@ -220,7 +220,9 @@ export async function startChatFirstFixture({
       try {
         const url = new URL(request.url, "http://127.0.0.1");
         if (request.method === "GET" && url.pathname === "/api/chat-first/find") {
-          return respond(response, 200, { entries: records.find((url.searchParams.get("q") ?? "").slice(0, 160)) });
+          const kind = url.searchParams.get("kind");
+          const entries = records.find((url.searchParams.get("q") ?? "").slice(0, 160));
+          return respond(response, 200, { entries: kind ? entries.filter(entry => entry.group === kind) : entries });
         }
         if (request.method === "GET" && url.pathname === "/api/chat-first/record") {
           const record = records.readRecord(url.searchParams.get("selector") ?? "");
