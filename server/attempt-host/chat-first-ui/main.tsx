@@ -1,33 +1,44 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChatView, type ChatTask } from "../chat-ui/ChatView";
-import { ReviewView, type ReviewComment } from "../review-ui/ReviewView";
+import { GroupedFind, type FindEntry } from "../find-ui/GroupedFind";
+import { ResultView, type ResultSelection, type ResultFeedback, type Result } from "./ResultView";
 import "./shell.css";
 
-type Result = {
-  revision: string;
-  version: number;
-  files: { path: string; patch: string }[];
-  testOutput: string;
+type FocusedResult = {
+  result: Result;
+  currentCompletionEventId: string;
+  canDecide: boolean;
+  accepted: boolean;
 };
 
 type View = {
   task: ChatTask | null;
-  result: Result | null;
-  acceptedRevision: string | null;
+  result: { revision: string } | null;
   currentRevision: string | null;
   execution: "scripted" | "native";
+  focusedResult: FocusedResult | null;
 };
 
-const currentURLRevision = () => new URL(location.href).searchParams.get("revision");
+type RecordView = { kind: "task" | "message"; title: string; body: string; resultId?: string };
+type Route = { param: "revision" | "result" | "record"; id: string };
 const api = "/api/chat-first";
+const routeParameters = ["result", "record", "revision"] as const;
 
-async function request(path = "", body?: object): Promise<View> {
-  const response = await fetch(api + path, body ? {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  } : undefined);
+function readRoute(): Route | null {
+  const { searchParams } = new URL(location.href);
+  for (const param of routeParameters) {
+    const id = searchParams.get(param);
+    if (id) return { param, id };
+  }
+  return null;
+}
+
+async function request<T>(path = "", body?: object, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(api + path, {
+    signal,
+    ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error);
   return data;
@@ -35,61 +46,129 @@ async function request(path = "", body?: object): Promise<View> {
 
 function Room() {
   const [view, setView] = useState<View>();
-  const [revision, setRevision] = useState(currentURLRevision);
-  const [historical, setHistorical] = useState<Result>();
+  const [route, setRoute] = useState(readRoute);
+  const [review, setReview] = useState<{ path: string; data: FocusedResult }>();
+  const [record, setRecord] = useState<{ id: string; data: RecordView }>();
+  const [unavailable, setUnavailable] = useState("");
   const [error, setError] = useState("");
+  const [findOpen, setFindOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<{ query: string; entries: FindEntry[] }>();
+  const [findError, setFindError] = useState("");
   const pendingSend = useRef<{ message: string; operationId: string; seatId?: string } | undefined>(undefined);
-  const requestOrder = useRef(0);
   const target = useRef<HTMLElement>(null);
-  const restoredFocus = useRef(false);
+  const restoreNavigation = useRef(false);
+  const draftSelection = useRef<{ start: number; end: number; direction: "forward" | "backward" | "none" } | undefined>(undefined);
+
+  function snapshotDraft() {
+    const active = document.activeElement;
+    if (active instanceof HTMLTextAreaElement && target.current?.contains(active)) {
+      draftSelection.current = { start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
+    }
+  }
+
+  function showFind() {
+    snapshotDraft();
+    setFindOpen(true);
+  }
 
   useEffect(() => {
-    const sync = () => setRevision(currentURLRevision());
+    const sync = () => { restoreNavigation.current = true; setError(""); setRoute(readRoute()); };
     addEventListener("popstate", sync);
     return () => removeEventListener("popstate", sync);
   }, []);
 
+  const recordId = route?.param === "record" ? route.id : "";
+  const reviewPath = route?.param === "revision" ? "?revision=" + encodeURIComponent(route.id)
+    : route?.param === "result" ? "?completion=" + encodeURIComponent(route.id) : "";
+
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
-      const sequence = ++requestOrder.current;
       try {
-        const state = await request();
-        if (active && sequence === requestOrder.current) setView(state);
+        const state = await request<View>(reviewPath, undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        setView(state);
+        if (reviewPath && state.focusedResult) {
+          setReview({ path: reviewPath, data: state.focusedResult });
+          setUnavailable(current => current === reviewPath ? "" : current);
+        }
       } catch (cause) {
-        if (active && sequence === requestOrder.current) setError(String(cause));
+        if (controller.signal.aborted) return;
+        if (reviewPath) {
+          setReview(current => current?.path === reviewPath ? undefined : current);
+          setUnavailable(reviewPath);
+        }
+        else setError(cause instanceof Error ? cause.message : "Room unavailable");
       } finally {
-        if (active) timer = setTimeout(refresh, 180);
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 180);
       }
     }
     void refresh();
-    return () => { active = false; clearTimeout(timer); };
-  }, []);
-
-  const isHistorical = !!revision && !!view && revision !== view.result?.revision;
-  useEffect(() => {
-    if (!revision || !isHistorical) return;
-    let active = true;
-    void request("?revision=" + encodeURIComponent(revision)).then(state => {
-      if (active && state.result) setHistorical(state.result);
-    }).catch(cause => { if (active) setError(String(cause)); });
-    return () => { active = false; };
-  }, [revision, isHistorical]);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [reviewPath]);
 
   useEffect(() => {
-    if (restoredFocus.current) target.current?.focus();
-    restoredFocus.current = true;
-  }, [revision]);
+    if (!recordId) return;
+    const controller = new AbortController();
+    void request<RecordView>("/record?selector=" + encodeURIComponent(recordId), undefined, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setRecord({ id: recordId, data }); })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setRecord(current => current?.id === recordId ? undefined : current);
+        setUnavailable(recordId);
+      });
+    return () => controller.abort();
+  }, [recordId]);
 
-  function open(next: string | null, replace = false) {
+  useEffect(() => {
+    if (!findOpen) return;
+    const controller = new AbortController();
+    setFindError("");
+    void request<{ entries: FindEntry[] }>("/find?q=" + encodeURIComponent(query), undefined, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setFound({ query, entries: data.entries }); })
+      .catch(() => { if (!controller.signal.aborted) setFindError("Search unavailable"); });
+    return () => controller.abort();
+  }, [findOpen, query]);
+
+  useEffect(() => {
+    if (!restoreNavigation.current || (!route && !view)) return;
+    restoreNavigation.current = false;
+    if (!route && draftSelection.current) {
+      const draft = target.current?.querySelector("textarea");
+      if (draft) {
+        draft.focus();
+        const { start, end, direction } = draftSelection.current;
+        draft.setSelectionRange(start, end, direction);
+        return;
+      }
+    }
+    target.current?.focus();
+  }, [route, view]);
+
+  function open(next: Route | null, replace = false) {
     const url = new URL(location.href);
-    if (next === null) url.searchParams.delete("revision");
-    else url.searchParams.set("revision", next);
-    if (replace) history.replaceState(null, "", url);
-    else history.pushState(null, "", url);
-    setRevision(next);
+    for (const parameter of routeParameters) url.searchParams.delete(parameter);
+    if (next) url.searchParams.set(next.param, next.id);
+    if (url.href !== location.href) {
+      if (replace) history.replaceState(null, "", url);
+      else history.pushState(null, "", url);
+    }
+    restoreNavigation.current = true;
+    setRoute(next);
+    setUnavailable("");
     setError("");
+  }
+
+  function selectEntry(entry: FindEntry) {
+    setFindOpen(false);
+    if (entry.id === "action:chat") {
+      open(null);
+      return;
+    }
+    if (entry.id.startsWith("result:")) open({ param: "result", id: entry.id.slice("result:".length) });
+    else open({ param: "record", id: entry.id });
   }
 
   async function send(message: string, seatId?: string) {
@@ -97,49 +176,71 @@ function Room() {
       pendingSend.current = { message, seatId, operationId: crypto.randomUUID() };
     }
     try {
-      await request("/send", pendingSend.current);
-      setView(await request());
+      setView(await request<View>("/send", pendingSend.current));
       pendingSend.current = undefined;
       setError("");
     } catch (cause) {
-      setError(String(cause));
+      setError(cause instanceof Error ? cause.message : "Could not send");
       throw cause;
     }
   }
 
-  async function decide(selected: string, decision: "accept" | "request_changes", comments?: readonly ReviewComment[]) {
-    await request("/decision", { revision: selected, decision, comments });
-    setView(await request());
+  const selected = review?.path === reviewPath ? review?.data : undefined;
+  const currentRecord = record?.id === recordId ? record?.data : undefined;
+  const replaced = selected && selected.result.completionEventId !== selected.currentCompletionEventId;
+
+  async function decide(selection: ResultSelection, decision: "accept" | "request_changes", feedback?: ResultFeedback) {
+    const artifact = selected?.result.artifact;
+    const revision = artifact?.kind === "diff" ? artifact.revision : undefined;
+    await request<View>("/decision", {
+      ...selection, revision, decision,
+      comments: feedback?.kind === "line" ? feedback.comments : undefined,
+      note: feedback?.kind === "note" ? feedback.text : undefined,
+    });
+    if (reviewPath) {
+      const state = await request<View>(reviewPath);
+      if (state.focusedResult) setReview({ path: reviewPath, data: state.focusedResult });
+    }
     setError("");
   }
 
-  const result = isHistorical ? historical?.revision === revision ? historical : null : view?.result;
-  const replaced = revision && view?.currentRevision && revision !== view.currentRevision;
+  function latest() {
+    if (route?.param === "revision" && view?.currentRevision) open({ param: "revision", id: view.currentRevision }, true);
+    else if (selected) open({ param: "result", id: selected.currentCompletionEventId }, true);
+  }
 
   return <div className="room-fixture">
     <header className="room-top">
       <div><small>Project Room · {view?.execution === "native" ? "Native test fixture" : "Review fixture"}</small><strong>Parser</strong></div>
-      {revision ? <button type="button" onClick={() => open(null)}>Chat</button> : null}
+      <div className="room-actions">
+        {route && <button type="button" onClick={() => open(null)}>Chat</button>}
+        <button type="button" onPointerDown={snapshotDraft} onClick={showFind} aria-keyshortcuts="Meta+K Control+K">Find</button>
+      </div>
     </header>
-    <main ref={target} tabIndex={-1} className={revision ? "result-stage" : "chat-stage"}>
+    <main ref={target} tabIndex={-1} className={route ? "result-stage" : "chat-stage"}>
       {error && <p role="alert">{error}</p>}
-      {revision && result ? <>
+      {reviewPath ? selected ? <>
         <div className="result-heading">
-          <p>Version {result.version} · Parser tests passed</p>
-          {replaced && <button type="button" onClick={() => open(view!.currentRevision!, true)}>Review latest revision</button>}
-          {view?.acceptedRevision === revision && <p role="status">Accepted version {result.version}</p>}
-          {!replaced && !view?.acceptedRevision && view?.task?.state !== "ready" && <p role="status">Waiting for the replacement</p>}
+          {replaced && <button type="button" onClick={latest}>Review latest revision</button>}
+          {selected.accepted && <p role="status">Accepted version {selected.result.version}</p>}
+          {!replaced && !selected.accepted && !selected.canDecide && <p role="status">Waiting for the replacement</p>}
         </div>
-        <ReviewView key={revision} revision={revision} files={result.files}
-          canDecide={!replaced && view?.task?.state === "ready" && !view.acceptedRevision}
-          onRequestChanges={(selected, comments) => decide(selected, "request_changes", comments)}
-          onAccept={selected => decide(selected, "accept")} />
-        <details className="checks"><summary>Test output</summary><pre>{result.testOutput}</pre></details>
-      </> : revision ? <p role="status">Loading result…</p> : view ? <>
-        <ChatView task={view.task} onSend={send} draftScope="parser-fixture"
-          onOpen={() => { if (view.result) open(view.result.revision); }} />
-      </> : <p role="status">Opening the room…</p>}
+        <ResultView key={selected.result.completionEventId} result={selected.result} canDecide={selected.canDecide}
+          onRequestChanges={(selection, feedback) => decide(selection, "request_changes", feedback)}
+          onAccept={selection => decide(selection, "accept")} />
+      </> : <p role="status">{unavailable === reviewPath ? "Result unavailable" : "Loading result…"}</p>
+      : recordId ? currentRecord ? <article>
+        <h1>{currentRecord.title}</h1>
+        <p>{currentRecord.body}</p>
+        {currentRecord.resultId && <button type="button" onClick={() => open({ param: "result", id: currentRecord.resultId! })}>Review result</button>}
+      </article> : <p role="status">{unavailable === recordId ? "Record unavailable" : "Loading record…"}</p>
+      : view ? <ChatView task={view.task} onSend={send} draftScope="parser-fixture"
+        onOpen={() => { if (view.result) open({ param: "revision", id: view.result.revision }); }} />
+      : <p role="status">Opening the room…</p>}
     </main>
+    <GroupedFind entries={found?.query === query && !findError ? found.entries : []} query={query}
+      status={findError || (found?.query !== query ? "Searching…" : undefined)}
+      onOpen={showFind} onQueryChange={setQuery} open={findOpen} onClose={() => setFindOpen(false)} onSelect={selectEntry} />
   </div>;
 }
 

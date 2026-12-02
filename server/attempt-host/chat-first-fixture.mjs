@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import { RoomStore } from "../store.mjs";
 import { initialRoom } from "../bootstrap.mjs";
 import { textVersion } from "../text-results.mjs";
+import { createFixtureRecords } from "./chat-first-records.mjs";
 
 const run = promisify(execFile);
 const roomId = "fixture-chat-first";
@@ -93,6 +94,7 @@ export async function startChatFirstFixture({
     const update = (key, type, data = {}) => command(key, type, {
       workItemId, expectedRevision: item().revision, ...data,
     });
+    const records = createFixtureRecords({ store, command, roomId, owner, agent, seatId });
     const results = new Map();
     let sendReceipt, activeResult, failure;
     let observedWork = false;
@@ -143,18 +145,13 @@ export async function startChatFirstFixture({
       const execution = native
         ? "Native Codex test turn: " + native.turnId + " (thread: " + native.threadId + ")"
         : "Scripted fixture";
-      const evidence = execution + "\nRevision: " + revision + "\nTree: " + tree + "\n" + stdout.trim();
-      store.transaction(() => {
-        const post = command(agent, "message.posted", { messageId: randomUUID(), workItemId, body: evidence });
-        const completion = update(agent, "work.completed", {
-          summary: "Quantity fix tested", nextAction: "Review the exact Git result", evidenceKind: "room_text",
-          evidenceMessageId: post.data.messageId, evidenceMessageEventId: post.id, evidenceVersion: textVersion(evidence),
-          previousCompletionEventId: item().receipt?.eventId ?? null, producerId: seatId,
-        });
-        activeResult = { revision, base, tree, files, version: variant, testOutput: stdout.trim(),
-          completionEventId: completion.id, evidenceVersion: item().receipt.evidenceVersion, native };
-        results.set(revision, activeResult);
-      });
+      const evidence = [execution, "Base: " + base, "Revision: " + revision, "Tree: " + tree,
+        "Patch set: " + textVersion(JSON.stringify(files)), stdout.trim()].join("\n");
+      const artifact = { kind: "diff", revision, files, testOutput: stdout.trim() };
+      const result = store.transaction(() => records.publish(workItemId, variant, title, evidence, artifact));
+      records.bind(result);
+      activeResult = { ...result, revision, base, tree, files, testOutput: stdout.trim(), native };
+      results.set(revision, activeResult);
     }
 
     function launch(variant) {
@@ -188,10 +185,20 @@ export async function startChatFirstFixture({
     }
 
     function decide(body) {
-      const { revision, decision, comments } = body ?? {};
+      const { revision, decision, comments, completionEventId, evidenceVersion, expectedRevision } = body ?? {};
+      if (body && ["completionEventId", "evidenceVersion", "expectedRevision"].some(key => Object.hasOwn(body, key)) &&
+          (typeof completionEventId !== "string" || !completionEventId || typeof evidenceVersion !== "string" ||
+            !evidenceVersion || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) return 400;
+      if (completionEventId && records.focus(completionEventId)?.result.workItemId !== workItemId) {
+        return records.decideExample(body);
+      }
       if (!["accept", "request_changes"].includes(decision)) return 400;
       if (!activeResult || revision !== activeResult.revision || item()?.state !== "completed") return 409;
+      const exact = records.focus(activeResult.completionEventId);
+      if (completionEventId && (completionEventId !== activeResult.completionEventId ||
+          evidenceVersion !== activeResult.evidenceVersion)) return 409;
       if (item().decision) return decision === "accept" && item().decision.decision === "approved" ? 200 : 409;
+      if (completionEventId && expectedRevision !== exact.result.expectedRevision) return 409;
       if (decision === "request_changes" && (!Array.isArray(comments) || comments.length === 0 ||
           comments.length > 12 || comments.some(comment => typeof comment?.text !== "string" ||
             !comment.text.trim() || comment.text.length > 1000 ||
@@ -204,14 +211,7 @@ export async function startChatFirstFixture({
       const reason = decision === "accept" ? "Accepted the reviewed Git result"
         : comments.map(({ path, side, startLine, endLine, text }) =>
             path + ":" + startLine + "-" + endLine + " (" + side + "): " + text.trim()).join("\n").slice(0, 1800);
-      store.transaction(() => {
-        const post = command(owner, "message.posted", { messageId: randomUUID(), workItemId, body: reason });
-        update(owner, "owner.decision_recorded", {
-          completionEventId: activeResult.completionEventId, evidenceVersion: activeResult.evidenceVersion,
-          decision: decision === "accept" ? "approved" : "changes_requested", reason, sourceMessageId: post.data.messageId,
-        });
-        if (decision === "request_changes") update(agent, "work.blocker_resolved", { resolution: "Fixture received the correction" });
-      });
+      store.transaction(() => records.recordDecision(activeResult, decision, reason));
       if (decision === "request_changes") launch(2);
       return 200;
     }
@@ -219,10 +219,32 @@ export async function startChatFirstFixture({
     server = createServer(async (request, response) => {
       try {
         const url = new URL(request.url, "http://127.0.0.1");
+        if (request.method === "GET" && url.pathname === "/api/chat-first/find") {
+          return respond(response, 200, { entries: records.find((url.searchParams.get("q") ?? "").slice(0, 160)) });
+        }
+        if (request.method === "GET" && url.pathname === "/api/chat-first/record") {
+          const record = records.readRecord(url.searchParams.get("selector") ?? "");
+          return respond(response, record ? 200 : 404, record ?? { error: "Record unavailable" });
+        }
+        if (request.method === "GET" && url.pathname.startsWith("/api/chat-first/preview/")) {
+          const content = records.previewContent(url.pathname.slice("/api/chat-first/preview/".length));
+          if (!content) return respond(response, 404, { error: "Preview unavailable" });
+          response.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          return response.end(content);
+        }
         if (request.method === "GET" && url.pathname === "/api/chat-first") {
           const revision = url.searchParams.get("revision");
           if (revision && !results.has(revision)) return respond(response, 404, { error: "Unknown result" });
-          return respond(response, 200, projection(revision));
+          const completion = url.searchParams.get("completion");
+          const selected = completion ?? (revision ? results.get(revision).completionEventId : null);
+          const focusedResult = selected ? records.focus(selected) : null;
+          if (completion && !focusedResult) return respond(response, 404, { error: "Result unavailable" });
+          return respond(response, 200, { ...projection(revision), focusedResult });
         }
         if (!closing && request.method === "POST" && ["/api/chat-first/send", "/api/chat-first/decision"].includes(url.pathname)) {
           const origin = "http://127.0.0.1:" + server.address().port;
@@ -231,7 +253,7 @@ export async function startChatFirstFixture({
           }
           const body = await requestBody(request);
           const status = url.pathname.endsWith("/send") ? submit(body) : decide(body);
-          return respond(response, status, status === 200 ? projection() : {
+          return respond(response, status, status === 200 ? { ...projection(), focusedResult: null } : {
             error: status === 403 ? "This agent is unavailable for this task." : status === 409
               ? "The task or result changed. Open the current review." : "Invalid fixture request",
           });
