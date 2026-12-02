@@ -47,10 +47,11 @@ test('actual Worker joining caller gets its own deadline after leader timeout', 
   assert.equal((await leader).status, 503);
   assert.equal((await joiner).status, 200); assert.equal(await f.count(), 1);
 });
-test('actual Worker health summary accepts slow successful job RPC without changing liveness semantics', async t => {
+test('actual Worker health is liveness and does not call the Durable Object', async t => {
   const f = await fixture(t, { delay: 1200 }); const response = await f.fetch('/api/health');
   assert.equal(response.status, 200); const body = await response.json();
-  assert.equal(body.liveness, 'ok'); assert.equal(body.jobs.status, 'ok'); assert.equal(await f.count(), 1);
+  assert.equal(body.status, 'ok'); assert.equal(body.liveness, 'ok'); assert.equal(body.jobs.status, 'unknown');
+  assert.equal(await f.count(), 0);
 });
 
 function assertObservation(row) {

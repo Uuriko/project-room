@@ -22,21 +22,44 @@ test('actual DO failed backup retries at slowcron boundary and successful daily 
   assert.equal(retry.health.jobs.find(row => row.name === 'room-backup').consecutiveFailures, 0);
   const success = await (await call('/test/run')).json(); assert.equal(success.puts, retry.puts);
 });
-test('actual Worker health distinguishes live process from failed stale and timed-out jobs, including HEAD', async t => {
+test('actual Worker health stays live without reading job state, including HEAD', async t => {
   const call = await setup(t);
   for (const mode of ['normal', 'failing', 'stale', 'error', 'timeout']) {
     await call('/test/mode?mode=' + mode);
     const started = Date.now(), response = await call('/api/health');
     assert.equal(response.status, 200);
-    const body = await response.json(); assert.equal(body.liveness, 'ok');
-    assert.equal(body.status, mode === 'normal' ? 'ok' : 'degraded');
-    assert.equal(body.jobs.status, mode === 'normal' ? 'ok' : mode);
-    if (mode === 'timeout') assert.ok(Date.now() - started < HEALTH_PROBE_TIMEOUT_MS + 400, 'bounded response before delayed DO result');
-    const head = await call('/api/health', 'HEAD'); assert.equal(head.status, 200); assert.equal(await head.text(), '');
+    const body = await response.json();
+    assert.equal(body.liveness, 'ok');
+    assert.equal(body.status, 'ok');
+    assert.equal(body.jobs.status, 'unknown');
+    if (mode === 'timeout') assert.ok(Date.now() - started < HEALTH_PROBE_TIMEOUT_MS + 400, 'liveness does not wait on the Durable Object');
+    const head = await call('/api/health', 'HEAD');
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    if (mode === 'timeout' || mode === 'error') continue;
+    const jobs = await call('/api/health/jobs');
+    const jobsBody = await jobs.json();
+    if (mode === 'normal') {
+      assert.equal(jobs.status, 200);
+      assert.equal(jobsBody.status, 'ok');
+    } else {
+      assert.equal(jobs.status, 503);
+      assert.equal(jobsBody.status, mode);
+    }
   }
 });
-test('actual Worker missing required backup binding reports degraded while remaining live', async t => {
-  const call = await setup(t, false); await call('/test/mode?mode=normal');
-  const response = await call('/api/health'), body = await response.json();
-  assert.equal(response.status, 200); assert.equal(body.status, 'degraded'); assert.equal(body.liveness, 'ok'); assert.equal(body.jobs.status, 'failing');
+test('actual Worker missing required backup binding stays live; job health still names the failure', async t => {
+  const call = await setup(t, false);
+  await call('/test/mode?mode=normal');
+  const response = await call('/api/health');
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.status, 'ok');
+  assert.equal(body.liveness, 'ok');
+  assert.equal(body.jobs.status, 'unknown');
+  const jobs = await (await call('/api/health/jobs')).json();
+  assert.equal(jobs.status, 'failing');
+  const backup = jobs.jobs.find(row => row.name === 'room-backup');
+  assert.equal(backup.required, true);
+  assert.equal(backup.status, 'disabled');
 });

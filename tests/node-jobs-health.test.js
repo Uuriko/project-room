@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RoomStore } from "../server/store.mjs";
 import { createRoomServer } from "../server/http.mjs";
-import { BUDGET_EXHAUSTED_NO_PROGRESS, HOUR_MS, JOB_BUDGET_MS, JOBS, budgetExhaustedWithoutProgress, startNodeScheduler, wireNodeJobs } from "../server/jobs.mjs";
+import { BUDGET_EXHAUSTED_NO_PROGRESS, JOB_BUDGET_MS, JOBS, SAFETY_NET_MS, budgetExhaustedWithoutProgress, startNodeScheduler, wireNodeJobs } from "../server/jobs.mjs";
 import { initialRoom } from "../server/bootstrap.mjs";
 
 function storeFor(t) {
@@ -68,12 +68,12 @@ test("node scheduler retention job rotates to the next table on each tick", asyn
   assert.equal(first.deleted, 1);
   assert.equal(count("web_fetch_log"), 0);
   assert.equal(count("web_research_log"), 1, "the second table waits for the next tick");
-  clock += HOUR_MS;
+  clock += SAFETY_NET_MS;
   const second = await retentionRun();
   assert.equal(second.table, "web_research_log", "the rotated index survives to the next tick");
   assert.equal(second.deleted, 1);
   assert.equal(count("web_research_log"), 0);
-  clock += HOUR_MS;
+  clock += SAFETY_NET_MS;
   const third = await retentionRun();
   assert.equal(third.table, "web_fetch_log", "the rotation wraps around");
 });

@@ -162,7 +162,9 @@ export function deploymentHealth(health, jobResponse, now = Date.now()) {
         && safeNumber(job.staleAfterSeconds) && job.staleAfterSeconds > 0
         && (job.secondsSinceSuccess === null || job.secondsSinceSuccess > job.staleAfterSeconds))
       && view.status === "stale" && jobResponse.status === 503
-      && body.liveness === "ok" && body.status === "degraded" && body.jobs?.status === "stale";
+      && body.liveness === "ok"
+      && ((body.status === "degraded" && body.jobs?.status === "stale")
+        || (body.status === "ok" && body.jobs?.status === "unknown"));
     return { ...fail("job_stale"), retryableStale: coherent };
   }
   const degraded = active.filter(job => job.status === "degraded");
@@ -173,7 +175,13 @@ export function deploymentHealth(health, jobResponse, now = Date.now()) {
   // Older rollback targets have neither field. A partial new envelope cannot
   // use that compatibility path, and legacy liveness never masks bad jobs.
   const legacy = !Object.hasOwn(body, "liveness") && !Object.hasOwn(body, "jobs");
-  if (legacy ? body.status !== "ok" : body.liveness !== "ok" || body.jobs?.status !== expected || body.status !== expected) return fail("inconsistent_health");
+  // /api/health no longer reads the Durable Object. jobs.status unknown means
+  // liveness only; /api/health/jobs is the verdict. Older workers still mirror it.
+  const probed = body.jobs?.status && body.jobs.status !== "unknown";
+  const healthAgrees = legacy
+    ? body.status === "ok"
+    : body.liveness === "ok" && (probed ? body.jobs.status === expected && body.status === expected : body.status === "ok");
+  if (!healthAgrees) return fail("inconsistent_health");
   return { ...result, pass: true, reason: "verified", legacy, degradedJobs: degraded.map(job => ({ name: names.has(job.name) ? job.name : "job", reason: "github_rate_limited" })) };
 }
 

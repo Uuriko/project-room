@@ -1,11 +1,8 @@
 // Version door check. Zero dependencies.
 //
-// /api/version is answered inside the Durable Object; /api/version/worker is
-// answered from Worker module scope (cloudflare/room.mjs). After a deploy the
-// Worker flips at once while an already-running DO instance can keep serving
-// the previous revision for up to about a minute (observed twice: worker on
-// a21c2364, /api/version still on cbd4ee5e). Reading one door and calling it
-// "what is live" is therefore wrong during that window. This reads both.
+// /api/version and /api/version/worker are both answered from Worker module
+// scope (cloudflare/room.mjs) and do not read the Durable Object. Two doors
+// can still differ while a rollout is in progress, so this reads both.
 //
 // States for a target sha:
 //   converged     both doors report sha

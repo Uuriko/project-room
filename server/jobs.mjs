@@ -3,7 +3,7 @@
 // the budget, and how to find the next due time. A job with nothing waiting
 // stays disabled so an idle room does not wake for it.
 import { telegramConfig } from "./channel-adapters/telegram-config.mjs";
-import { staleSweepDueAt, syncClaimPullRequests, publicNamespaceSqlExclusion } from "./claim-pr-sync.mjs";
+import { openPullNextDue, staleSweepDueAt, syncClaimPullRequests, unlinkedClaimWaiting } from "./claim-pr-sync.mjs";
 import { discoverUnlinkedPulls, linkDeployToSettledClaims } from "./claim-autolink.mjs";
 import { SOURCE_REVISION } from "./version.mjs";
 import { RETENTION_TABLES, runLiveStoreRetention } from "./retention-run.mjs";
@@ -34,11 +34,15 @@ export const MINUTE_MS = 60 * 1000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
 // Worker cron is only a safety net. It re-arms a missing alarm; it does not
-// poll every minute. Idle rooms wake twice an hour from this cron.
-export const SAFETY_NET_CRON = "*/30 * * * *";
-export const SAFETY_NET_MS = 30 * MINUTE_MS;
+// poll every minute. Idle rooms wake once every two hours from this cron.
+export const SAFETY_NET_CRON = "17 */2 * * *";
+export const SAFETY_NET_MS = 2 * HOUR_MS;
+// Linked-PR and land polls are agent-facing background loops. Five minutes
+// still settles a pull inside one working pause; a one-minute tick was
+// reading the claim registry all day.
+export const AGENT_POLL_MS = 5 * MINUTE_MS;
 export const ALARM_RETRY_MS = MINUTE_MS;
-// Slow jobs ride the */30 safety-net cron, whose phase can land a few
+// Slow jobs ride the two-hour safety-net cron, whose phase can land a few
 // seconds before the job's own anchor. Without slack the job waits a
 // whole extra cron period; 60s absorbs that cron-vs-anchor phase race.
 export const SLOW_JOB_DUE_SLACK_MS = 60 * 1000;
@@ -121,34 +125,35 @@ function webhookNextDue(store) {
 }
 
 function landDueAt(store, now) {
-  const open = read(store, `SELECT MIN(COALESCE(next_poll_at, 0)) AS due, COUNT(*) AS n
-    FROM land_queue WHERE merged_sha IS NULL AND closed = 0`);
-  if (!open?.n) return null;
-  const limited = read(store, "SELECT MAX(rate_limited_until) AS until FROM land_queue");
+  const open = read(store, `SELECT COALESCE(next_poll_at, 0) AS due
+    FROM land_queue WHERE merged_sha IS NULL AND closed = 0
+    ORDER BY COALESCE(next_poll_at, 0) LIMIT 1`);
+  if (!open) return null;
+  const limited = read(store, `SELECT rate_limited_until AS until FROM land_queue
+    WHERE rate_limited_until IS NOT NULL ORDER BY rate_limited_until DESC LIMIT 1`);
   if (limited?.until != null && Number(limited.until) > now) return Number(limited.until);
   return Number(open.due);
 }
 
+// Repeated alarm arms and job-health views ask the same question. The answer
+// changes only when a claim is written (the registry bumps claimDueGeneration).
+const claimProbeCache = new WeakMap();
+function claimProbe(store, key, compute) {
+  const generation = store?.db?.claimDueGeneration ?? 0;
+  let entry = claimProbeCache.get(store);
+  if (!entry || entry.generation !== generation) {
+    entry = { generation, values: new Map() };
+    claimProbeCache.set(store, entry);
+  }
+  if (!entry.values.has(key)) entry.values.set(key, compute());
+  return entry.values.get(key);
+}
+
 function claimDueAt(store, now) {
-  const exclusion = publicNamespaceSqlExclusion(store);
-  const row = read(store, `SELECT MIN(COALESCE(
-      json_extract(item_json, '$.data.pullRequest.nextPollAt'),
-      json_extract(item_json, '$.pullRequest.nextPollAt'),
-      0
-    )) AS due, COUNT(*) AS n
-    FROM work_claims
-    WHERE (
-      json_extract(item_json, '$.data.state') IN ('claimed', 'in_progress', 'blocked')
-      AND typeof(json_extract(item_json, '$.data.pullRequest.url')) = 'text'
-      AND json_extract(item_json, '$.data.pullRequest.outcome') IS NULL${exclusion}
-    ) OR (
-      json_extract(item_json, '$.state') IN ('claimed', 'in_progress', 'blocked')
-      AND typeof(json_extract(item_json, '$.pullRequest.url')) = 'text'
-      AND json_extract(item_json, '$.pullRequest.outcome') IS NULL${exclusion}
-    )`);
-  if (!row?.n) return null;
-  const due = Number(row.due);
-  return Number.isFinite(due) ? due : now;
+  return claimProbe(store, "open-pull", () => {
+    const due = openPullNextDue(store);
+    return due == null ? null : (Number.isFinite(due) ? due : now);
+  });
 }
 
 // plan-pr-autolink: the discovery poll runs when a live claim declares a
@@ -156,28 +161,7 @@ function claimDueAt(store, now) {
 // fresh for that repo (webhookDeliveryStale in claim-autolink.mjs); this
 // only decides whether the job wakes at all.
 function autolinkDueAt(store, now) {
-  const exclusion = publicNamespaceSqlExclusion(store);
-  const row = read(store, `SELECT COUNT(*) AS n
-    FROM work_claims
-    WHERE (
-      json_extract(item_json, '$.data.state') IN ('claimed', 'in_progress', 'blocked')
-      AND typeof(json_extract(item_json, '$.data.repo')) = 'text'
-      AND (
-        json_extract(item_json, '$.data.pullRequests') IS NULL
-        OR json_array_length(json_extract(item_json, '$.data.pullRequests')) = 0
-      )
-      AND json_extract(item_json, '$.data.pullRequest.url') IS NULL${exclusion}
-    ) OR (
-      json_extract(item_json, '$.state') IN ('claimed', 'in_progress', 'blocked')
-      AND typeof(json_extract(item_json, '$.repo')) = 'text'
-      AND (
-        json_extract(item_json, '$.pullRequests') IS NULL
-        OR json_array_length(json_extract(item_json, '$.pullRequests')) = 0
-      )
-      AND json_extract(item_json, '$.pullRequest.url') IS NULL${exclusion}
-    )`);
-  if (!row?.n) return null;
-  return now;
+  return claimProbe(store, "unlinked", () => unlinkedClaimWaiting(store)) ? now : null;
 }
 
 // The claim-prs job wakes for any of its three probes, so its next due
@@ -472,7 +456,7 @@ export const JOBS = Object.freeze([
   }),
   defineJob({
     name: "land-queue",
-    cadenceMs: MINUTE_MS,
+    cadenceMs: AGENT_POLL_MS,
     runtimes: Object.freeze(["worker", "node"]),
     enabled(_env, store) {
       // Without the store the caller cannot see an open item, so the tick
@@ -490,7 +474,7 @@ export const JOBS = Object.freeze([
   }),
   defineJob({
     name: "claim-prs",
-    cadenceMs: MINUTE_MS,
+    cadenceMs: AGENT_POLL_MS,
     runtimes: Object.freeze(["worker", "node"]),
     enabled(_env, store) {
       if (!store) return true;
@@ -517,7 +501,7 @@ export const JOBS = Object.freeze([
   }),
   defineJob({
     name: "retention",
-    cadenceMs: HOUR_MS,
+    cadenceMs: SAFETY_NET_MS,
     slow: true,
     runtimes: Object.freeze(["worker", "node"]),
     enabled: () => true,
@@ -529,7 +513,7 @@ export const JOBS = Object.freeze([
   }),
   defineJob({
     name: "integrity",
-    cadenceMs: HOUR_MS,
+    cadenceMs: SAFETY_NET_MS,
     slow: true,
     runtimes: Object.freeze(["worker", "node"]),
     enabled: () => true,
@@ -970,7 +954,7 @@ export const JOBS = Object.freeze([
   }),
   defineJob({
     name: "store-growth",
-    cadenceMs: HOUR_MS,
+    cadenceMs: SAFETY_NET_MS,
     slow: true,
     runtimes: Object.freeze(["worker", "node"]),
     enabled: () => true,

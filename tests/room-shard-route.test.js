@@ -45,7 +45,7 @@ test("wrangler adds RoomShard without turning the flag on or retagging ProjectRo
   assert.equal(production.durable_objects.bindings[1].name, "ROOM_SHARD");
   assert.equal(production.durable_objects.bindings[1].class_name, "RoomShard");
   assert.equal(production.durable_objects.bindings[1].script_name, undefined);
-  assert.deepEqual(production.triggers.crons, ["*/30 * * * *"]);
+  assert.deepEqual(production.triggers.crons, ["17 */2 * * *"]);
   const staging = release.env.staging;
   assert.equal(staging.durable_objects.bindings[0].class_name, "ProjectRoom");
   assert.equal(staging.durable_objects.bindings[0].script_name, undefined);

@@ -85,14 +85,17 @@ async function snapshotResponse(response) {
   };
 }
 
-export function workerLivenessResponse(request, { mode, deployment, emailVerification, jobsStatus = "unknown" }) {
+export function workerLivenessResponse(request, { mode, deployment, emailVerification, jobsStatus = "unknown", probed = true }) {
   // emailVerification is part of the documented /api/health contract
   // (docs/openapi.yaml): the Node handler reports it so a deploy that lost
   // its mail secret cannot silently relax every email gate. #3272: the Worker
   // liveness answer describes this Worker only. An entry Worker may bind a
   // different Worker's Durable Object; /api/ready reports that authority's policy.
+  // probed:false is the public /api/health path. It does not read the Durable
+  // Object, so it reports worker liveness only. Job detail stays on
+  // /api/health/jobs, which is the surface that still asks the object.
   const jobStatus = ["ok", "stale", "failing", "degraded", "timeout", "error"].includes(jobsStatus) ? jobsStatus : "unknown";
-  const body = { status: jobStatus === "ok" ? "ok" : "degraded", liveness: "ok", jobs: { status: jobStatus }, mode, ...(deployment ? { deployment } : {}), ...(emailVerification ? { emailVerification, emailVerificationScope: "worker" } : {}) };
+  const body = { status: probed && jobStatus !== "ok" ? "degraded" : "ok", liveness: "ok", jobs: { status: jobStatus }, mode, ...(deployment ? { deployment } : {}), ...(emailVerification ? { emailVerification, emailVerificationScope: "worker" } : {}) };
   return new Response(request.method === "HEAD" ? null : JSON.stringify(body), {
     status: 200,
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }

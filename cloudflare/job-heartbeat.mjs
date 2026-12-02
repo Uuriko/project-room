@@ -26,7 +26,7 @@ export const OVERDUE_DEGRADE_TICKS = 3;
 // so the two can never drift apart.
 export const CRON_JOB_BUDGET_MS = JOB_BUDGET_MS;
 
-// Worker jobs, in registry order. The safety-net cron is every 30 minutes;
+// Worker jobs, in registry order. The safety-net cron is every two hours;
 // due work runs from the Durable Object alarm instead.
 export const CRON_JOBS = Object.freeze(REGISTRY.filter(job => job.runtimes.includes("worker")).map(job => Object.freeze({
   name: job.name,

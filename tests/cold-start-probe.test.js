@@ -57,7 +57,7 @@ test("cold-start probe gates on the worker route and reports the DO route separa
     // elapsed time must be reported, not folded into the gated result.
     // Margins are wide on purpose: this test runs under parallel load on
     // shared machines, so it asserts the split, not scheduler precision.
-    if (req.url === "/api/version") return setTimeout(() => versionBody(res), 600);
+    if (req.url === "/api/ready") return setTimeout(() => versionBody(res), 600);
     return versionBody(res);
   });
   const { stdout } = await run(process.execPath, ["scripts/cold-start-probe.mjs", "--base", base, "--max-ms", "250"]);
@@ -67,18 +67,18 @@ test("cold-start probe gates on the worker route and reports the DO route separa
   assert.equal(report.workerCold.gated, true);
   assert.equal(report.workerCold.budgetMs, 250);
   assert.ok(report.workerCold.elapsedMs < 250);
-  assert.equal(report.doCold.url, `${base}/api/version`);
+  assert.equal(report.doCold.url, `${base}/api/ready`);
   assert.equal(report.doCold.gated, false);
   assert.equal(report.doCold.budgetMs, null);
   assert.equal(report.doCold.answered, true);
   assert.ok(report.doCold.elapsedMs >= 500, `DO measurement keeps its own elapsed time, got ${report.doCold.elapsedMs}`);
-  assert.deepEqual(seenPaths, ["/api/version/worker", "/api/version"], "worker probe runs first, DO probe is the first DO-touching request");
+  assert.deepEqual(seenPaths, ["/api/version/worker", "/api/ready"], "worker probe runs first, DO probe is the first DO-touching request");
   assert.deepEqual(report.incidentSignals, { error1101WorkerJsException: 0, error1102WorkerCpuLimitExceeded: 0 });
 });
 
 test("cold-start probe counts 1101 and 1102 as separate incident signals", async t => {
   const base = await withServer(t, (req, res) => {
-    if (req.url === "/api/version") {
+    if (req.url === "/api/ready") {
       res.writeHead(500, { "content-type": "text/html" });
       return res.end("<title>Error 1101</title> Worker threw an exception");
     }

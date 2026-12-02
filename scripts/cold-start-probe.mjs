@@ -9,14 +9,13 @@
 //     Object), so this measures the Worker isolate cold start only. This is
 //     the only measurement the --max-ms budget gates on.
 //
-//   REPORTED, NOT GATED — Durable Object cold start. GET /api/version is
-//     answered inside the Durable Object (Node bridge + handler), so it
-//     measures DO cold start on top of a warm Worker. It runs second, so it
-//     is still the first DO-touching request after deploy. Its elapsed time
-//     is reported distinctly as `doCold` with no budget folded in: a slow
-//     DO cold start does not fail this script. Before this split the single
-//     probe defaulted to /api/version, so the staging "cold start" gate
-//     silently measured Worker + DO together and flaked on DO-cold time.
+//   REPORTED, NOT GATED — Durable Object cold start. GET /api/ready is the
+//     storage probe on the Durable Object, so it measures DO cold start on
+//     top of a warm Worker. /api/version is answered by the Worker and is
+//     not this measurement. The ready probe runs second, so it is still the
+//     first DO-touching request after deploy. Its elapsed time is reported
+//     distinctly as `doCold` with no budget folded in: a slow DO cold start
+//     does not fail this script.
 //
 // Incident signals are counted separately per measurement and in total:
 // Cloudflare 1101 means the Worker threw a JavaScript exception, while
@@ -25,9 +24,9 @@
 // merged into one error count. A signal is counted only when the response
 // body names the code explicitly; an HTTP status alone proves neither.
 //
-// Usage: node scripts/cold-start-probe.mjs --base URL [--path /api/version/worker] [--do-path /api/version] [--max-ms 2000]
+// Usage: node scripts/cold-start-probe.mjs --base URL [--path /api/version/worker] [--do-path /api/ready] [--max-ms 2000]
 //   --path     gated Worker-only path (default /api/version/worker)
-//   --do-path  separate DO path (default /api/version); "none" skips it
+//   --do-path  separate DO path (default /api/ready); "none" skips it
 //   --max-ms   budget for the gated Worker measurement only (default 2000)
 import { appendFileSync } from "node:fs";
 
@@ -38,11 +37,11 @@ const flag = name => {
 };
 const base = flag("--base");
 const path = flag("--path") || "/api/version/worker";
-const doPath = flag("--do-path") || "/api/version";
+const doPath = flag("--do-path") || "/api/ready";
 const maxMs = Number(flag("--max-ms") ?? 2000);
 
 if (!base || !Number.isFinite(maxMs) || maxMs <= 0) {
-  process.stderr.write("Usage: node scripts/cold-start-probe.mjs --base URL [--path /api/version/worker] [--do-path /api/version] [--max-ms 2000]\n");
+  process.stderr.write("Usage: node scripts/cold-start-probe.mjs --base URL [--path /api/version/worker] [--do-path /api/ready] [--max-ms 2000]\n");
   process.exit(1);
 }
 
@@ -79,10 +78,12 @@ async function probe(probePath) {
   }
   const elapsedMs = Math.round(performance.now() - started);
   let revision = null;
+  let ready = false;
   if (status === 200) {
     try {
       const parsed = JSON.parse(body);
       if (typeof parsed.sourceRevision === "string" && /^[a-f0-9]{40}$/i.test(parsed.sourceRevision)) revision = parsed.sourceRevision.toLowerCase();
+      ready = parsed.status === "ready";
     } catch { /* reported as a failed probe */ }
   }
   return {
@@ -90,7 +91,7 @@ async function probe(probePath) {
     status,
     elapsedMs,
     sourceRevision: revision,
-    answered: status === 200 && Boolean(revision) && !error,
+    answered: status === 200 && (Boolean(revision) || ready) && !error,
     incidentSignals: incidentSignals(body),
     ...(error ? { error } : {})
   };
@@ -131,7 +132,7 @@ const report = {
         ...doCold,
         budgetMs: null,
         gated: false,
-        measures: "Durable Object cold start (constructor + Node bridge + handler) via /api/version, on top of a warm Worker; reported separately and not folded into the Worker budget"
+        measures: "Durable Object cold start via /api/ready, on top of a warm Worker; reported separately and not folded into the Worker budget"
       }
     : null,
   incidentSignals: incidentSignalsTotal,
