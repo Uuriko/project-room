@@ -271,13 +271,16 @@ exec /usr/local/bin/codex app-server --listen stdio://
       wire.exit.then(exit => { throw Error("Native app-server exited before fixture completion: " + JSON.stringify(exit) + "\n" + wire.errorText); }),
     ]);
   } finally {
-    if (wire) {
-      wire.close();
-      await wire.exit.catch(() => {});
-      report(mode, "cgroup-stopped-and-removed");
+    try {
+      if (wire) {
+        await wire.close();
+        await wire.exit.catch(() => {});
+        report(mode, "cgroup-stopped-and-removed");
+      }
+    } finally {
+      store.close();
+      if (server?.listening) await new Promise(resolve => server.close(resolve));
+      await model.close();
     }
-    store.close();
-    if (server?.listening) await new Promise(resolve => server.close(resolve));
-    await model.close();
   }
 }

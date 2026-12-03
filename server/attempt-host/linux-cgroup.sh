@@ -95,6 +95,7 @@ case "$operation" in
     printf '1\n' > "$group/cgroup.freeze"
     printf '1\n' > "$group/cgroup.kill"
     await_value populated 0
+    await_value frozen 1
     ;;
   state)
     [ "$#" -eq 0 ] || fail "unexpected state arguments"

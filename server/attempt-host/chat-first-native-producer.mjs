@@ -171,23 +171,25 @@ export function createNativeProducer({ modelSource, delegatedRoot, helper }) {
     } finally {
       try {
         if (wire) {
-          wire.close();
+          await wire.close();
           await wire.exit;
         }
       } finally {
-        try {
-          await model?.close();
-          for (const [path, { uid: ownerId, gid: groupId }] of originalOwners) {
-            try {
-              chownSync(path, ownerId, groupId);
-            } catch (error) {
-              if (error.code !== "ENOENT") throw error;
-            }
+        await model?.close();
+      }
+      // A failed drain leaves this checkout and worker in place for inspection.
+      // Reowning files cannot revoke a descriptor already open in a child.
+      try {
+        for (const [path, { uid: ownerId, gid: groupId }] of originalOwners) {
+          try {
+            chownSync(path, ownerId, groupId);
+          } catch (error) {
+            if (error.code !== "ENOENT") throw error;
           }
-        } finally {
-          if (workerCreated) execFileSync("deluser", [worker], { stdio: "pipe" });
-          rmSync(area, { recursive: true, force: true });
         }
+      } finally {
+        if (workerCreated) execFileSync("deluser", [worker], { stdio: "pipe" });
+        rmSync(area, { recursive: true, force: true });
       }
     }
     console.log(JSON.stringify({ event: "chat-first-native-produced", variant, ...receipt, uid, activity,
