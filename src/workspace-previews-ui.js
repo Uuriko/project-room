@@ -67,6 +67,18 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
           <pre data-workspace-output tabindex="0"></pre>
         </section>
         <section id="workspace-panel-preview" role="tabpanel" aria-labelledby="workspace-tab-preview" hidden>
+          <div class="workspace-preview-tools">
+            <div role="group" aria-label="Preview width">
+              <button type="button" class="button ghost" data-frame-width="fit" aria-pressed="true">Fit</button>
+              <button type="button" class="button ghost" data-frame-width="phone" aria-pressed="false">Phone</button>
+            </div>
+            <button type="button" class="button ghost" data-pin-mode aria-pressed="false">Pin a point</button>
+            <button type="button" class="button ghost" data-remove-pin hidden>Remove point</button>
+            <span data-pin-description class="form-hint" role="status"></span>
+          </div>
+          <div class="workspace-frame-box">
+            <div data-pin-surface hidden></div>
+          </div>
         </section>
       </section>
     </div>`;
@@ -141,6 +153,61 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     if (noteKey) notes.set(noteKey, noteInput.value);
     linkStatus.textContent = ""; linkFallback.hidden = true; linkFallback.value = "";
   });
+  const frameBox = previewPanel.querySelector(".workspace-frame-box");
+  const widthOptions = [...previewPanel.querySelectorAll("[data-frame-width]")];
+  const pinMode = previewPanel.querySelector("[data-pin-mode]");
+  const pinSurface = previewPanel.querySelector("[data-pin-surface]");
+  const removePin = previewPanel.querySelector("[data-remove-pin]");
+  const pinDescription = previewPanel.querySelector("[data-pin-description]");
+  let point = "";
+  function setPinMode(armed) {
+    pinSurface.hidden = !armed;
+    pinMode.setAttribute("aria-pressed", String(armed));
+    pinDescription.textContent = armed ? "Click a point in the preview, or press Escape to cancel." : point;
+  }
+  function clearPoint() {
+    point = "";
+    removePin.hidden = true;
+    setPinMode(false);
+    linkFallback.hidden = true;
+    linkFallback.value = "";
+    linkStatus.textContent = "";
+  }
+  for (const option of widthOptions) option.addEventListener("click", () => {
+    const width = option.dataset.frameWidth;
+    if (frameBox.dataset.width === width) return;
+    clearPoint();
+    frameBox.dataset.width = width;
+    for (const button of widthOptions) button.setAttribute("aria-pressed", String(button === option));
+  });
+  frameBox.dataset.width = "fit";
+  pinMode.addEventListener("click", () => setPinMode(pinSurface.hidden));
+  removePin.addEventListener("click", () => { clearPoint(); pinMode.focus(); });
+  dialog.addEventListener("cancel", event => {
+    if (!pinSurface.hidden) {
+      event.preventDefault();
+      setPinMode(false);
+      pinMode.focus();
+    }
+  });
+  pinSurface.addEventListener("click", event => {
+    if (pinSurface.hidden || !frame || !frameDigest) return;
+    const rect = pinSurface.getBoundingClientRect();
+    if (!rect.width || !rect.height || !frame.clientWidth || !frame.clientHeight) return;
+    const percent = fraction => (100 * Math.max(0, Math.min(1, fraction))).toFixed(1);
+    const x = percent((event.clientX - rect.left) / rect.width);
+    const y = percent((event.clientY - rect.top) / rect.height);
+    point = `Preview point: ${x}% from left, ${y}% from top of the ${frame.clientWidth} × ${frame.clientHeight} CSS px viewport.`;
+    removePin.hidden = false;
+    linkStatus.textContent = "";
+    linkFallback.hidden = true;
+    linkFallback.value = "";
+    setPinMode(false);
+    noteInput.focus({ preventScroll: true });
+  });
+  function instruction() {
+    return [activePanel === "preview" && point, noteInput.value.trim()].filter(Boolean).join("\n");
+  }
   function refreshDiscussion() {
     if (!dialog.open) return;
     // A conversation can remain authorized after its artifact expires or changes.
@@ -164,6 +231,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
 
   function choosePanel(name) {
     if (activePanel !== name) {
+      setPinMode(false);
       linkFallback.hidden = true;
       linkStatus.textContent = "";
     }
@@ -176,21 +244,29 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     }
   }
   function showPreview(current, session) {
-    if (activePanel !== "preview" || !current || !session || frameDigest === current.digest) return;
+    if (activePanel !== "preview" || !current || !session) return;
+    const publication = JSON.stringify([changesIdentity(current), current.digest]);
+    if (frameDigest === publication) return;
+    clearPoint();
+    pinMode.disabled = true;
     const query = new URLSearchParams({ id: current.id, frame: String(current.revision) });
     if (session.authMode === "account") {
       query.set("auth", "account");
       query.set("binding", session.sessionBinding);
     }
-    if (!frame) {
-      frame = document.createElement("iframe");
-      frame.title = uiText("workspace.preview.frameTitle");
-      frame.setAttribute("sandbox", "allow-scripts");
-      frame.referrerPolicy = "no-referrer";
-    }
+    frame?.remove();
+    frame = document.createElement("iframe");
+    frame.title = uiText("workspace.preview.frameTitle");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.referrerPolicy = "no-referrer";
+    frameDigest = publication;
+    frame.addEventListener("load", event => {
+      if (event.currentTarget !== frame) return;
+      clearPoint();
+      pinMode.disabled = false;
+    });
     frame.src = client.path(`/workspace-previews?${query}`);
-    if (!frame.isConnected) previewPanel.append(frame);
-    frameDigest = current.digest;
+    frameBox.prepend(frame);
   }
   async function loadOutput() {
     const current = items.find(item => item.id === selected);
@@ -308,6 +384,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
   }
   const owns = (ticket, session) => dialog.open && generation === ticket && client.session === session;
   function clearPreview() {
+    clearPoint();
     noteLabel.hidden = true; noteKey = null; noteInput.value = "";
     discussionAside.hidden = true; discussionMessages.replaceChildren();
     frameDigest = null; changeGeneration++; outputGeneration++;
@@ -453,7 +530,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     if (!snapshot) return;
     const { current, session, link } = snapshot;
     const returnLink = threadDraft?.discussion()?.link;
-    const note = noteInput.value.trim();
+    const note = instruction();
     const copiedText = forAgent ? [
       uiText("workspace.share.agentText", { link, head: current.head }),
       note && uiText("workspace.versionInstruction", { note }),
@@ -464,7 +541,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     ].filter(Boolean).join("\n\n") : link;
     const result = await clipboard.copy(copiedText);
     if (!dialog.open || client.session !== session || shareSelection()?.link !== link
-      || (forAgent && (noteInput.value.trim() !== note || threadDraft?.discussion()?.link !== returnLink))) return;
+      || (forAgent && (instruction() !== note || threadDraft?.discussion()?.link !== returnLink))) return;
     linkFallback.hidden = result === "copied";
     if (result === "copied") linkStatus.textContent = uiText(forAgent ? "workspace.share.agentCopied" : "workspace.share.copied");
     else {
@@ -517,7 +594,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
       if (replacement) items.push(replacement);
       showUnavailable(replacement);
     };
-    const note = noteInput.value.trim();
+    const note = instruction();
     addToThread.disabled = true;
     try {
       const query = new URLSearchParams({ id: current.id });
@@ -529,7 +606,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         invalidate(item?.id === current.id && !item.recipientId ? item : null);
         return;
       }
-      if (note !== noteInput.value.trim()) return;
+      if (note !== instruction()) return;
       if (!destination.append(link, note)) {
         linkStatus.textContent = uiText("workspace.share.threadUnavailable"); return;
       }
