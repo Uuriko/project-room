@@ -87,9 +87,10 @@ it("disambiguates namesakes and restores the scoped selected seat and draft", ()
   })[key] ?? null);
   vi.stubGlobal("sessionStorage", { getItem });
   const markup = renderToStaticMarkup(<ChatView {...actions} task={null} agents={agents} draftScope="private-room" />);
-  expect(markup).toContain("Codex · MacBook Air");
-  expect(markup).toContain('value="codex-linux" selected=""');
-  expect(markup).toContain("Codex · Linux fixture");
+  expect(markup).not.toContain("Codex · MacBook Air");
+  expect(markup).toContain('aria-label="Change agent: Codex · Linux fixture"');
+  expect(markup).toContain('aria-expanded="false"');
+  expect(markup).toContain('aria-label="Send to Codex · Linux fixture"');
   expect(markup).toContain("Linux draft only");
 });
 

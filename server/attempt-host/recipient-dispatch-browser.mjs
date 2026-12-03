@@ -5,6 +5,7 @@ import { scriptedProducer, startChatFirstFixture } from "./chat-first-fixture.mj
 
 const api = "/api/chat-first";
 const demoSeat = "codex";
+const demoLabel = "Codex · Demo";
 const namesakeSeat = "codex-namesake";
 const namesakeHost = "Linux fixture";
 const namesakeLabel = "Codex · " + namesakeHost;
@@ -40,9 +41,19 @@ async function openRoom(t) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(10_000);
   await page.goto(fixture.origin);
-  const recipient = page.getByLabel("Recipient", { exact: true });
-  await recipient.waitFor();
-  return { fixture, page, recipient, calls };
+  await recipientTrigger(page).waitFor();
+  return { fixture, page, calls };
+}
+
+function recipientTrigger(page, name = "Choose an agent") {
+  return page.getByRole("button", { name, exact: true });
+}
+
+async function chooseRecipient(page, label, triggerName) {
+  const picker = page.getByRole("dialog", { name: "Choose an agent", exact: true });
+  await recipientTrigger(page, triggerName).click();
+  await picker.getByRole("button", { name: label, exact: true }).click();
+  await picker.waitFor({ state: "hidden" });
 }
 
 async function state(page, origin) {
@@ -66,18 +77,18 @@ async function submitFromComposer(page, label) {
 }
 
 test("removing the selected namesake keeps its draft and requires an explicit new recipient", { timeout: 60_000 }, async t => {
-  const { fixture, page, recipient, calls } = await openRoom(t);
-  assert.equal(await recipient.inputValue(), "", "two namesakes require an explicit initial choice");
-  await recipient.selectOption({ label: "Codex · Demo" });
+  const { fixture, page, calls } = await openRoom(t);
+  await chooseRecipient(page, demoLabel);
   await page.getByRole("textbox", { name: "Message to Codex · Demo", exact: true }).fill(requestText);
-  await recipient.selectOption({ label: namesakeLabel });
-  assert.equal(await recipient.inputValue(), namesakeSeat);
+  await chooseRecipient(page, namesakeLabel, "Change agent: " + demoLabel);
+  await recipientTrigger(page, "Change agent: " + namesakeLabel).waitFor();
   const unavailableDraft = "Check the schema on the Linux checkout.";
   await page.getByRole("textbox", { name: "Message to " + namesakeLabel, exact: true }).fill(unavailableDraft);
 
   fixture.removeAgent(namesakeSeat);
   await page.getByText(/recipient is unavailable/i).waitFor();
-  assert.equal(await recipient.inputValue(), namesakeSeat, "the missing selection must not transfer to Demo");
+  const unavailableTrigger = "Previous recipient unavailable";
+  await recipientTrigger(page, unavailableTrigger).waitFor();
   assert.equal(await page.getByRole("textbox", { name: /^Message to / }).inputValue(), unavailableDraft);
   assert.ok(await page.getByRole("button", { name: /^Send to / }).isDisabled());
 
@@ -94,11 +105,11 @@ test("removing the selected namesake keeps its draft and requires an explicit ne
 
   await page.reload();
   await page.getByText(/recipient is unavailable/i).waitFor();
-  assert.equal(await recipient.inputValue(), namesakeSeat);
+  await recipientTrigger(page, unavailableTrigger).waitFor();
   assert.equal(await page.getByRole("textbox", { name: /^Message to / }).inputValue(), unavailableDraft);
   assert.ok(await page.getByRole("button", { name: /^Send to / }).isDisabled());
 
-  await recipient.selectOption({ label: "Codex · Demo" });
+  await chooseRecipient(page, demoLabel, unavailableTrigger);
   assert.equal(await page.getByRole("textbox", { name: /^Message to Codex(?: · Demo)?$/ }).inputValue(), requestText);
   const sent = await submitFromComposer(page, /^Send to Codex(?: · Demo)?$/);
   assert.equal(sent.seatId, demoSeat);
@@ -108,9 +119,9 @@ test("removing the selected namesake keeps its draft and requires an explicit ne
 });
 
 test("the chosen namesake runs both revisions and exact assignment replay cannot switch seats", { timeout: 60_000 }, async t => {
-  const { fixture, page, recipient, calls } = await openRoom(t);
-  await recipient.selectOption({ label: "Codex · Demo" });
-  await recipient.selectOption({ label: namesakeLabel });
+  const { fixture, page, calls } = await openRoom(t);
+  await chooseRecipient(page, demoLabel);
+  await chooseRecipient(page, namesakeLabel, "Change agent: " + demoLabel);
   await page.getByText("Room · fixture/parser @ main", { exact: true }).waitFor();
   await page.getByRole("textbox", { name: "Message to " + namesakeLabel, exact: true }).fill(requestText);
   const entered = Promise.withResolvers();
@@ -123,8 +134,8 @@ test("the chosen namesake runs both revisions and exact assignment replay cannot
   const submitted = submitFromComposer(page, "Send to " + namesakeLabel);
   try {
     await entered.promise;
-    assert.ok(await recipient.isDisabled(), "a pending send locks the selected recipient");
-    assert.equal(await recipient.inputValue(), namesakeSeat);
+    assert.ok(await recipientTrigger(page, "Change agent: " + namesakeLabel).isDisabled(),
+      "a pending send locks the selected recipient");
   } finally {
     release.resolve();
   }
