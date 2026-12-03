@@ -2,10 +2,10 @@
 
 Source [Block Buzz App](https://github.com/block/buzz-app/tree/352f46e77e4eb0682fe2c29b7139f823f2effc74), pin `352f46e77e4eb0682fe2c29b7139f823f2effc74`. The upstream Apache License 2.0 and NOTICE are included.
 
-| Local file | Upstream path |
-| --- | --- |
-| `Composer.tsx` | `src/shared/design-system/ui/Composer.tsx` |
-| `composer.css` | `src/shared/design-system/styles/composer.css` |
+| Local file | Upstream path | Original Git blob |
+| --- | --- | --- |
+| `Composer.tsx` | `src/shared/design-system/ui/Composer.tsx` | `10c26af979a0c952b1e3f31231b0ee196ca7f000` |
+| `composer.css` | `src/shared/design-system/styles/composer.css` | `17ee7e9464cdd7f70bcf609a89a4bc6589a46290` |
 
 The frame retains the upstream textarea, context slot, tools and trailing tool slots, submission conditions, status and error regions, and their source ordering. The native submit button implements the single toolbar/ghost variant of Buzz’s `src/shared/design-system/ui/IconButton.tsx` and `src/shared/design-system/styles/components.css`. The rest of the Buzz button system requires Base UI and the app’s icon barrel.
 
