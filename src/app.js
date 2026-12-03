@@ -3293,7 +3293,8 @@ function requestRunLabel(id) {
   const run = requestRuns[id];
   if (!run || state?.replyRequests?.[id]?.status !== "open") return "";
   const status = run.state === "working" && Date.now() - run.updatedAt > 120000 ? "unknown" : run.state;
-  return ({ working: "Agent working", result_ready: "Result saved · delivery pending",
+  // A host reservation can exist before the provider starts its first turn.
+  return ({ working: "Host picked up request", result_ready: "Result saved · delivery pending",
     needs_attention: "Host needs attention · original attempt retained", unknown: "Host connection lost · original attempt retained" })[status] ?? "";
 }
 async function refreshRequestRuns({ force = false } = {}) {

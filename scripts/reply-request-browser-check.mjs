@@ -295,19 +295,41 @@ test("unconfirmed receipt locks the exact request; ordinary drafts remain separa
 });
 
 
-test("original conversation shows host progress and recovery without changing the request", { timeout: 60000 }, async t => {
-  const f = await setup(t), requestMessageId = "host-visible";
-  f.request(requestMessageId, "producer");
-  const request = f.state().replyRequests[requestMessageId];
-  const input = { requestMessageId, attemptId: "visible-host", action: "claim",
-    expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
-  f.store.requestRuns.apply(f.keys.producer, "commons", input);
-  const owner = await f.login("owner"), row = (await record(owner, requestMessageId));
-  await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent === "Agent working", requestMessageId);
-  assert.equal(f.state().replyRequests[requestMessageId].revision, request.revision);
-  f.store.requestRuns.apply(f.keys.producer, "commons", { ...input, action: "needs_attention" });
+test("original conversation distinguishes host pickup from results and recovery", { timeout: 60000 }, async t => {
+  const f = await setup(t);
+  const claim = requestMessageId => {
+    f.request(requestMessageId, "producer");
+    const request = f.state().replyRequests[requestMessageId];
+    return { requestMessageId, attemptId: `${requestMessageId}-attempt`, action: "claim",
+      expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
+  };
+  const fresh = claim("host-visible"), stale = claim("host-stale"), ready = claim("host-ready");
+  const report = (input, action = input.action) => f.store.requestRuns.apply(f.keys.producer, "commons", { ...input, action });
+  const now = f.store.now;
+  try {
+    f.store.now = () => now() - 120001;
+    report(stale);
+  } finally {
+    f.store.now = now;
+  }
+  report(fresh);
+  report(ready);
+  report(ready, "result_ready");
+
+  const owner = await f.login("owner");
+  const status = async (id, expected) => {
+    const row = await record(owner, id);
+    await owner.waitForFunction(({ id, expected }) => document.querySelector(`[data-request-run="${id}"]`)?.textContent === expected,
+      { id, expected }, { timeout: 15000 });
+    return row;
+  };
+  const row = await status(fresh.requestMessageId, "Host picked up request");
+  await status(stale.requestMessageId, "Host connection lost · original attempt retained");
+  await status(ready.requestMessageId, "Result saved · delivery pending");
+  assert.equal(f.state().replyRequests[fresh.requestMessageId].revision, fresh.expectedRequestRevision);
+  report(fresh, "needs_attention");
   // The operational poll does not require a new room event or a page reload.
-  await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent.includes("Host needs attention"), requestMessageId, { timeout: 15000 });
+  await status(fresh.requestMessageId, "Host needs attention · original attempt retained");
   assert.equal(await row.locator('[data-message-action="request-cancelled"]').count(), 1);
   assert.deepEqual(f.errors, []);
 });
@@ -415,6 +437,9 @@ test("host answer survives closing the requester and returning in an independent
   await (await record(returning, answer.id)).waitFor();
   assert.match(await (await record(returning, answer.id)).textContent(), /One shared answer survives return/);
   assert.equal(f.state().replyRequests[id].status, "answered");
+  const completed = await record(returning, id);
+  assert.equal(await completed.locator("[data-request-run]").textContent(), "");
+  assert.equal(await completed.getByText("Answered", { exact: true }).count(), 1);
   const retry = await runRequestOnce(args);
   assert.equal(retry.hostExecuted, false);
   assert.equal(executions, 1);
