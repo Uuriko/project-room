@@ -55,4 +55,4 @@ through a repository issue without republishing confidential material.
 - **Buzz sidebar:** The replacement Room shell imports the Apache-2.0 sidebar frame, styles and layout primitives from the pinned [Buzz sidebar cohort](vendor/buzz/sidebar-frame/UPSTREAM.md), including its upstream notices.
 
 - **Buzz composer:** The draft and send surface adopts the pinned Apache-2.0 [Buzz composer](vendor/buzz/composer/UPSTREAM.md). Room preserves its own draft storage and sends through its existing operation.
-- The signed-in timeline uses Block Buzz App’s Apache-2.0 reply tree, scroll correction, and reading anchor. [Source and notices](vendor/buzz/reading-position/UPSTREAM.md)
+- The signed-in timeline uses Block Buzz App’s Apache-2.0 reply tree, scroll correction, and reading anchor. [Source directories](vendor/buzz)

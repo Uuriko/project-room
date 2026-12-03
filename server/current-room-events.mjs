@@ -191,7 +191,7 @@ export function readCurrentEventWindow(store,roomId,viewerId,{after=0,limit=100,
    let exhausted=false;
    const displayName=id=>{
     if(names.has(id))return names.get(id);
-    if(exhausted||names.size>=MAX_CANONICAL_LABELS)return undefined;
+    if (exhausted || names.size >= MAX_CANONICAL_LABELS) return undefined;
     try {
      const member=readCurrentRecord(db,roomId,'members',id,b);
      if(member!==undefined&&member.id!==id)unavailable();
