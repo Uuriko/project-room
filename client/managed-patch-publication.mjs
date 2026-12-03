@@ -29,7 +29,7 @@ function committedInput(result, attachmentId) {
 // This publisher handles a saved host output. An explicit assigned-work
 // revision authorizes its scope; an ordinary request reply stays a reply.
 export async function publishManagedPatch({ connection, requestMessageId, expectedRevision, journalDirectory,
-  result, fetchImpl, signal }) {
+  result, requestBasis, fetchImpl, signal }) {
   if (![connection?.roomId, connection?.memberId, requestMessageId].every(validId) ||
     !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 || !isAbsolute(journalDirectory ?? ""))
     throw new Error("Choose an exact assigned request, work revision, and absolute private journal directory");
@@ -55,8 +55,12 @@ export async function publishManagedPatch({ connection, requestMessageId, expect
       requesterId === recipientId || recipientId !== connection.memberId)
       throw problem("patch_request_mismatch", "Choose a private request linked to assigned work");
     const binding = { roomCreatedEventId: request.roomCreatedEventId, openingEventId, workItemId, requesterId };
-    if (saved && !isDeepStrictEqual(saved.binding, binding))
+    if (saved && (!isDeepStrictEqual(saved.binding, binding) ||
+      !isDeepStrictEqual(saved.requestBasis ?? null, requestBasis ?? null)))
       throw problem("patch_request_mismatch", "The saved publication belongs to another request or Room instance");
+    if (requestBasis && (requestBasis.roomCreatedEventId !== binding.roomCreatedEventId ||
+      requestBasis.openingEventId !== openingEventId || requestBasis.workItemId !== workItemId))
+      throw problem("patch_request_mismatch", "The native publication basis does not match this request");
     const input = result === undefined ? null : committedInput(result, attachmentId);
     if (saved && input && (input.body !== saved.body || input.evidenceVersion !== saved.evidenceVersion))
       throw problem("patch_input_changed", "A saved publication uses different evidence");
@@ -68,7 +72,10 @@ export async function publishManagedPatch({ connection, requestMessageId, expect
       if (currentRequest.roomCreatedEventId !== binding.roomCreatedEventId ||
         opening.openingEventId !== binding.openingEventId || opening.requesterId !== requesterId ||
         opening.recipientId !== recipientId || opening.workItemId !== workItemId ||
-        !["open", "answered"].includes(opening.status))
+        !["open", "answered"].includes(opening.status) ||
+        requestBasis && (opening.status !== "open" || opening.revision !== requestBasis.expectedRequestRevision ||
+          opening.contextEventId !== requestBasis.contextEventId || !currentRequest.current.requesterAvailable ||
+          !currentRequest.current.recipientAvailable || !currentRequest.current.actions.reply))
         throw problem("patch_request_changed", "The addressed request is no longer available for publication");
       const work = await client.workResult(workItemId, options);
       if (work.viewerId !== recipientId || work.current.workRevision !== expectedRevision ||
@@ -103,7 +110,7 @@ export async function publishManagedPatch({ connection, requestMessageId, expect
     }
     const previousCompletionEventId = await requireLiveBasis(request);
     if (!saved) {
-      saved = { binding, previousCompletionEventId, ...input };
+      saved = { binding, previousCompletionEventId, ...(requestBasis && { requestBasis }), ...input };
       atomicPrivateJson(filename, saved, { maxBytes: journalLimit });
     }
     const pin = parseReportedPatchAttachment(saved.body);
@@ -128,8 +135,11 @@ export async function publishManagedPatch({ connection, requestMessageId, expect
       throw new Error("Stored file does not match the saved patch");
 
     await requireLiveBasis();
+    // The native runner still owes a formal answer on its original basis.
+    // A work-linked DM carries the evidence without creating a clarification.
     const notice = { id: messageId, type: T.MESSAGE_POSTED,
-      data: { messageId, workItemId, replyToId: requestMessageId, toMemberId: requesterId, body: saved.body } };
+      data: { messageId, workItemId, ...(requestBasis ? {} : { replyToId: requestMessageId }),
+        toMemberId: requesterId, body: saved.body } };
     const posted = await client.command(notice, options);
     if (!confirmsAgentCommand(posted, notice, connection)) throw new Error("Room did not confirm the evidence message");
     if (stored.state === "staged") await client.commitResultFile(attachmentId, messageId, options);
@@ -142,6 +152,7 @@ export async function publishManagedPatch({ connection, requestMessageId, expect
       draft.current.completionEventId !== saved.previousCompletionEventId || text?.messageEventId !== posted.event.id ||
       text.body !== saved.body || text.postedById !== recipientId)
       throw problem("patch_work_changed", "The Room evidence no longer matches the saved revision");
+    if (requestBasis) await requireLiveBasis();
     const completed = await client.workAction("room_submit_text_result", { requestId: operationId, workItemId,
       expectedRevision, evidenceMessageId: messageId, evidenceMessageEventId: text.messageEventId,
       evidenceVersion: saved.evidenceVersion, previousCompletionEventId: saved.previousCompletionEventId,

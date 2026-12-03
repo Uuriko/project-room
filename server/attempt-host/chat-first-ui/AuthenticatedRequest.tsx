@@ -22,7 +22,7 @@ type Opening = { body: string; authorId: string; toMemberId: string; deletedAt?:
 const controlStates = new Set(["available", "requested", "interrupted", "unconfirmed"]);
 const closedLabels = { answered: "Answered", declined: "Declined", cancelled: "Request closed" };
 const runLabels = { needs_attention: "Host needs attention", unknown: "Host stopped reporting · outcome unknown",
-  result_ready: "Result saved · delivery pending" };
+  result_ready: "Saved on host · delivery pending" };
 
 function readControl(value: ChatStopControl | undefined): ChatStopControl | undefined {
   return value && typeof value.id === "string" && value.id && controlStates.has(value.state) ? value : undefined;
