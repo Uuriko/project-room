@@ -1,7 +1,7 @@
 import { validateCharterContext } from "../src/room-charter.js";
 import { createHash } from "node:crypto";
 import { validId, MAX_MESSAGE_BODY_CHARS, MAX_MESSAGE_COMMAND_BYTES } from "../src/events.js";
-import { replyPostMode, ANSWER_CREDENTIALS, MAX_REPLY_RESPONSE_CHARS, MAX_REPLY_RESPONSE_COMMAND_BYTES, REPLY_PROGRESS_STATES } from "../src/reply-requests.js";
+import { replyPostMode, validReviewTarget, ANSWER_CREDENTIALS, MAX_REPLY_RESPONSE_CHARS, MAX_REPLY_RESPONSE_COMMAND_BYTES, REPLY_PROGRESS_STATES } from "../src/reply-requests.js";
 import { conforms, confirmsAgentCommand } from "./work-actions.mjs";
 import { agentErrorAx } from "../src/agent-error.mjs";
 import { CONTENT_TRUST } from "../server/content-trust.mjs";
@@ -170,6 +170,13 @@ function withoutUntrusted(value) {
   return rest;
 }
 const assert = value => { if (!value) invalid(); };
+function validateReviewTarget(preparation, request, viewerId) {
+  // The receiver prepares the artifact after its own authenticated read.
+  assert(!Object.hasOwn(preparation, "reviewedResult"));
+  if (!Object.hasOwn(preparation, "reviewTarget")) return;
+  const target = preparation.reviewTarget;
+  assert(viewerId === request.recipientId && validReviewTarget(target) && target.workItemId === request.workItemId);
+}
 const requestFields = "id openingEventId requesterId recipientId workItemId status revision contextEventId terminalEventId createdAt closedAt".split(" ");
 // A listed request may also carry `progress` (the recipient's last report) and
 // `lifecycle` (its derived state). Both are optional and shape-checked; any
@@ -412,6 +419,7 @@ export function validateReplyRead(result, { name, args, roomId }) {
         && integer(prepared.work.revision) && typeof prepared.work.title === "string"
         && typeof prepared.work.definitionOfDone === "string");
       assert(request.workItemId !== null || prepared.work === null);
+      validateReviewTarget(prepared, request, result.viewerId);
     }
     validatePreviousExchangesView(result, args);
     const opened = page.items.find(row => row.kind === "opened");
@@ -577,6 +585,7 @@ function validateCurrentReplyRead(result,{name,args,roomId}) {
   try{validateCharterContext(preparation.instructions);}catch{invalid();}
   assert(preparation.instructions.revision===current.instructionsRevision&&Array.isArray(preparation.previousExchanges)
     &&(preparation.work===null||preparation.work?.id===request.workItemId&&integer(preparation.work.revision)&&typeof preparation.work.title==='string'));
+  validateReviewTarget(preparation, request, result.viewerId);
   assert(preparation.previousExchanges.length<=8);
   validatePreviousExchangeMessages(preparation.previousExchanges, result.viewerId);
   // Keep action templates byte-exact with the independently checked current basis.

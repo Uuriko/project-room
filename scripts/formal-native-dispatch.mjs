@@ -31,7 +31,7 @@ function close(server) {
   return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 
-async function startModel(marker) {
+async function startModel(marker, inspectInput) {
   let calls = 0;
   const answer = `Offline native answer for ${marker}.`;
   const server = createServer(async (request, response) => {
@@ -55,6 +55,7 @@ async function startModel(marker) {
       assert.equal(body.model, modelName);
       assert.equal(body.stream, true);
       assert.ok(JSON.stringify(body.input).includes(marker), "native model received exact request text");
+      inspectInput?.(body.input);
       assert.equal(++calls, 1, "one provider call per routed turn");
       const id = `offline-${marker}`;
       const frames = [
@@ -77,12 +78,12 @@ async function startModel(marker) {
 
 // A secondary factory may supply its own execute and observation methods.
 // It receives fixture paths and callbacks, without the Room connection.
-export async function createRestrictedCodexAdapter({ directory, executable, marker, beforeTurn, beforeAdmission, launch }) {
+export async function createRestrictedCodexAdapter({ directory, executable, marker, beforeTurn, beforeAdmission, launch, inspectInput }) {
   assert.equal(process.platform, "darwin", "this runner needs the macOS loopback-only Seatbelt profile");
   const cwd = join(directory, "checkout"), codexHome = join(directory, "codex-home");
   mkdirSync(cwd, { mode: 0o700 });
   mkdirSync(codexHome, { mode: 0o700 });
-  const offline = await startModel(marker);
+  const offline = await startModel(marker, inspectInput);
   const port = offline.port;
   const profile = `(version 1) (allow default) (deny network*) (allow network-outbound (remote ip "localhost:${port}"))`;
   const provider = `{name="Room offline qualification",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}`;

@@ -10,3 +10,5 @@ const files = [
 export const requestPreviewAssets = new Map(files.map(([suffix, file, type]) => [
   `/request-preview/${suffix}`, [`web/request-preview/${file}`, type],
 ]));
+
+export const requestPreviewRedirects = new Map([["/request-preview", "/request-preview/"]]);

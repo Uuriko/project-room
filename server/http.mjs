@@ -32,7 +32,7 @@ import { readRoomAuthorityView } from "./room-authority-view.mjs";
 import { OutsideAgents } from "./outside-agents.mjs";
 import { GmailMailbox } from './gmail-mailbox.mjs';
 import { publicAssetPaths, generatedAgentPages } from "./public-assets.mjs";
-import { requestPreviewAssets } from "./request-preview-assets.mjs";
+import { requestPreviewAssets, requestPreviewRedirects } from "./request-preview-assets.mjs";
 import { vapidFromEnv } from "./push-subscriptions.mjs";
 import { createServer } from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -2838,11 +2838,12 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         return res.end();
       }
       const readAsset = req.method === "GET" || req.method === "HEAD";
-      if (requestPreviewEnabled && readAsset && url.pathname === "/request-preview" && requestedPathname !== "/request-preview/") {
-        res.writeHead(308, { Location: `/request-preview/${url.search}`, "Cache-Control": "no-store" });
+      const previewAsset = requestPreviewEnabled ? requestPreviewAssets.get(requestedPathname) : undefined;
+      const previewRedirect = requestPreviewEnabled && readAsset && !previewAsset ? requestPreviewRedirects.get(url.pathname) : undefined;
+      if (previewRedirect) {
+        res.writeHead(308, { Location: `${previewRedirect}${url.search}`, "Cache-Control": "no-store" });
         return res.end();
       }
-      const previewAsset = requestPreviewEnabled ? requestPreviewAssets.get(requestedPathname) : undefined;
       const matchedAsset = previewAsset ?? assets.get(url.pathname);
       if (matchedAsset && readAsset) {
         const [path, type] = matchedAsset;

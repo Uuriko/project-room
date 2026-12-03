@@ -7,7 +7,8 @@ import { createMessageReducers, isRedactedBody } from "./message-reducers.js";
 import { assertMemberDisplayNameAvailable } from "./display-name-guard.js";
 import { proposalContext } from "./work-packet.js";
 import { CHARTER_TYPE, charterFromEvent } from "./room-charter.js";
-import { REPLY_CANCELLED, cancelReplyRequest, REPLY_PROGRESSED, progressReplyRequest } from "./reply-requests.js";
+import { REPLY_CANCELLED, cancelReplyRequest, REPLY_PROGRESSED, progressReplyRequest, REPLY_POLICY_VERSION,
+  validReviewTarget } from "./reply-requests.js";
 import { WORK_HELP_UPDATED, helpFromEvent } from "./work-help.js";
 import { HELP_OFFER_OPENED, HELP_OFFER_UPDATED, helpOfferFromEvent } from "./help-offers.js";
 import { SESSION_EVENT_TYPES, ensureWorkControlDefaults } from "./work-item-session.js";
@@ -812,6 +813,11 @@ function validateEnvelope(incoming) {
   }
   if (!incoming.data || Array.isArray(incoming.data) || typeof incoming.data !== "object") throw new Error("Event data must be an object");
   for (const [key, value] of Object.entries(incoming.data)) {
+    if (key === "reviewTarget") {
+      if (incoming.type !== EVENT_TYPES.MESSAGE_POSTED || incoming.data.requestKind !== "reply" ||
+        incoming.data.requestPolicyVersion !== REPLY_POLICY_VERSION || !validReviewTarget(value)) throw new Error("Invalid reviewTarget");
+      continue;
+    }
     if (value === null) continue;
     if (key.endsWith("Id") && !validId(value)) throw new Error(`Invalid ${key}`);
     if (typeof value === "string") {

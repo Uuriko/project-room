@@ -24,6 +24,19 @@ const text = (value, maximum = 4096) => typeof value === "string" && value.lengt
 const revision = value => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER;
 const requireValid = (valid, message) => { if (!valid) throw new Error(message); };
 
+export function validReviewTarget(target) {
+  return target && typeof target === "object" && !Array.isArray(target) && Object.keys(target).length === 4
+    && id(target.workItemId) && id(target.completionEventId) && id(target.evidenceMessageId)
+    && typeof target.evidenceVersion === "string" && /^sha256:[a-f0-9]{64}$/.test(target.evidenceVersion);
+}
+
+export function checkedReviewTarget(command) {
+  return command.ifWorkResult ? {
+    workItemId: command.data.workItemId, completionEventId: command.causationId,
+    evidenceVersion: command.ifWorkResult.evidenceVersion, evidenceMessageId: command.data.replyToId,
+  } : undefined;
+}
+
 export function validReceiverRouteScope(scope) {
   if (!scope || typeof scope !== "object" || Array.isArray(scope)
     || Object.keys(scope).some(key => !["requesters", "workItems", "requests", "allowStandaloneRequests"].includes(key))
@@ -121,13 +134,19 @@ export function replyDraftData(mode, { body, toMemberId, replyToId, messageId, c
 export async function confirmsReplyCommand(receipt, command, roomId, memberId) {
   const event = receipt?.event, expected = { ...command.data };
   if (command.type === "message.posted") expected.requestPolicyVersion = REPLY_POLICY_VERSION;
+  const data = { ...event?.data };
+  const target = checkedReviewTarget(command);
+  if (target && own(data, "reviewTarget")) {
+    if (!validReviewTarget(data.reviewTarget) || !Object.keys(target).every(key => data.reviewTarget[key] === target[key])) return false;
+    delete data.reviewTarget;
+  } else if (target && !receipt?.duplicate) return false;
   if (command.type === "message.posted" && own(command.data, "responseToRequestId") && own(event?.data ?? {}, "answerCredential")
     && ANSWER_CREDENTIALS.includes(event.data.answerCredential)) expected.answerCredential = event.data.answerCredential;
   if (!Number.isSafeInteger(receipt?.sequence) || receipt.sequence < 1 || typeof receipt.duplicate !== "boolean"
     || !id(event?.id) || event.type !== command.type || event.roomId !== roomId || event.actorId !== memberId
     || event.causationId !== (command.causationId ?? null) || !event.data
-    || Object.keys(event.data).length !== Object.keys(expected).length
-    || !Object.keys(expected).every(key => own(event.data, key) && event.data[key] === expected[key])) return false;
+    || Object.keys(data).length !== Object.keys(expected).length
+    || !Object.keys(expected).every(key => own(data, key) && data[key] === expected[key])) return false;
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${memberId}:${command.id}`));
   return event.idempotencyKey === [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -174,10 +193,17 @@ export function prepareReplyPost(state, incoming) {
   // already permits it, so leaving it out here refused every reply request and
   // every answer with "Unexpected reply request fields".
   // PRIV-1: rewritten reply-request posts carry redacted:true and a null body.
-  const allowed = ["messageId", "body", "channelId", "workItemId", "replyToId", "toMemberId", "requestPolicyVersion", "redacted", "answerCredential", ...REPLY_FIELDS];
+  const allowed = ["messageId", "body", "channelId", "workItemId", "replyToId", "toMemberId", "requestPolicyVersion", "redacted",
+    "answerCredential", "reviewTarget", ...REPLY_FIELDS];
   requireValid(Object.keys(data).every(key => allowed.includes(key)), "Unexpected reply request fields");
   requireValid(!own(data, "answerCredential") || mode === "respond" && ANSWER_CREDENTIALS.includes(data.answerCredential),
     "Invalid answer credential");
+  if (own(data, "reviewTarget")) {
+    const target = data.reviewTarget;
+    requireValid(mode === "open" && validReviewTarget(target) && target.workItemId === data.workItemId &&
+      target.completionEventId === incoming.causationId && target.evidenceMessageId === data.replyToId,
+    "Invalid checked result reference");
+  }
   if (mode === "open") {
     requireValid(data.toMemberId !== incoming.actorId, "A reply request needs another participant");
   } else {

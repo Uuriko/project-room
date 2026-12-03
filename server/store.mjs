@@ -171,7 +171,7 @@ import { verifyTextCompletion, selectedWorkResult } from "./text-results.mjs";
 import { verifyCompletionEvidence, EvidenceError } from "./signed-evidence.mjs"; // Integration map slice 5: signed external evidence for work.completed.
 import { evaluateReceipt } from "./jev-receipts.mjs"; // Jev-harness receipt gate (docs/JEV-GATES.md): pure scorer, no imports of its own.
 import { charterContext, charterFromEvent } from "../src/room-charter.js";
-import { REPLY_FIELDS, REPLY_POLICY_VERSION, MAX_REPLY_RESPONSE_COMMAND_BYTES, replyPostMode } from "../src/reply-requests.js";
+import { REPLY_FIELDS, REPLY_POLICY_VERSION, MAX_REPLY_RESPONSE_COMMAND_BYTES, replyPostMode, checkedReviewTarget } from "../src/reply-requests.js";
 import { ReplyRequests } from "./reply-requests.mjs";
 import { validateHelpData, WORK_HELP_UPDATED } from "../src/work-help.js";
 import { auditWorkHelp } from "./work-help.mjs";
@@ -7601,6 +7601,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
             ...(command.type === T.MEMBER_ADDED ? { displayNamePolicyVersion: DISPLAY_NAME_POLICY_VERSION } : {}),
           }
           : requestMode ? { ...command.data, requestPolicyVersion: REPLY_POLICY_VERSION,
+            ...(command.ifWorkResult ? { reviewTarget: checkedReviewTarget(command) } : {}),
             // Server-derived (callers cannot send it): the credential route this
             // response arrived on. See ANSWER_CREDENTIALS in src/reply-requests.js.
             ...(requestMode === "respond" ? { answerCredential: auth.kind === "session" && auth.credentialScope === "account-session"

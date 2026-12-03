@@ -1,4 +1,4 @@
-import {readCurrentReplies,selectedRequestWakeDelivery} from './current-reply-reader.mjs';
+import {readCurrentReplies,selectedRequestReviewTarget,selectedRequestWakeDelivery} from './current-reply-reader.mjs';
 import {isCurrentRoom} from './current-room-repository.mjs';
 import { messageRepository } from "./message-repository.mjs";
 import { randomUUID } from "node:crypto";
@@ -318,6 +318,9 @@ export class ReplyRequests {
         // Current preparation shares this authenticated read transaction. It is
         // intentionally distinct from the frozen conversation page and answer basis.
         const instructions = charterContext(state.room);
+        const reviewTarget = selectedRequestReviewTarget(this.store.db, {
+          roomId, request, viewerId: auth.member.id, opening: byMessage.get(request.id),
+        });
         result.preparation = {
           version: 1, evaluatedThrough: room.sequence,
           room: { id: state.room.id, title: state.room.title,
@@ -326,6 +329,7 @@ export class ReplyRequests {
           previousExchanges: previousExchanges(request, state, rows, byMessage, owners, withBody, floor),
           work: request.workItemId && Object.hasOwn(state.workItems, request.workItemId)
             ? currentWorkRecord(state.workItems[request.workItemId]) : null,
+          ...(reviewTarget ? { reviewTarget } : {}),
           omitted: ["other_work", "other_messages", "private_inbox", "external_resources"],
           externalExecution: false
         };

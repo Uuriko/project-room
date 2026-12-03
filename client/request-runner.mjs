@@ -116,17 +116,43 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
   }
   checkExecution(context.request);
   const messages = [...context.page.items];
+  const target = context.preparation?.reviewTarget;
   let pages = 1;
   while (context.page.hasMore) {
     if (++pages > 10) throw new Error("Request exceeds the automatic preparation limit; inspect it directly");
     context = await client.replyContext(requestMessageId, { cursor: context.page.nextCursor, limit: 50, signal });
     if (context.viewerId !== connection.memberId || context.request.recipientId !== connection.memberId)
       throw new Error("Request identity changed while preparing");
+    const nextTarget = context.preparation?.reviewTarget;
+    if (Boolean(target) !== Boolean(nextTarget) ||
+      target && Object.entries(target).some(([key, value]) => nextTarget[key] !== value))
+      throw new Error("Reviewed result changed while preparing the request");
     messages.push(...context.page.items);
   }
   checkSelection(context.request);
   if (!context.current.answerBasis || !context.preparation) throw new Error("Request is not ready or service lacks prepared context");
-  if (context.preparation.work && context.request.workItemId) {
+  if (target) {
+    const opening = messages.find(message => message.eventId === context.request.openingEventId);
+    if (opening?.message?.replyToId !== target.evidenceMessageId)
+      throw new Error("Reviewed result does not match the request opening");
+    const selected = await client.workResult(target.workItemId, { completionEventId: target.completionEventId, signal });
+    const { result, selection } = selected;
+    const expectedStatus = selected.current.completionEventId === target.completionEventId ? "current" : "historical";
+    if (selected.viewerId !== connection.memberId || selection.status !== expectedStatus ||
+      result.kind !== "room_text" || result.receipt.eventId !== target.completionEventId ||
+      result.receipt.evidenceVersion !== target.evidenceVersion || result.text.evidenceVersion !== target.evidenceVersion ||
+      result.text.messageId !== target.evidenceMessageId || result.text.postedById !== connection.memberId ||
+      typeof result.text.body !== "string")
+      throw new Error("Exact reviewed result is unavailable");
+    // The current work projection could describe a later submission. Carry
+    // only the work identity and the reviewed completion's verified text.
+    const { version, evaluatedThrough, room, instructions, previousExchanges, omitted, externalExecution } = context.preparation;
+    context = { ...context, preparation: {
+      version, evaluatedThrough, room, instructions, previousExchanges, omitted, externalExecution,
+      work: { id: target.workItemId }, reviewTarget: target,
+      reviewedResult: { ...target, body: result.text.body, selectionStatus: selection.status, trust: "untrusted-room-data" },
+    } };
+  } else if (context.preparation.work && context.request.workItemId) {
     const selected = await client.workContext(context.request.workItemId, { signal });
     if (selected.viewer.id !== connection.memberId || selected.roomId !== connection.roomId
       || selected.work.id !== context.request.workItemId) throw new Error("Linked work context identity changed");
