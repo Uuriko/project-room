@@ -143,6 +143,26 @@ button { cursor: pointer; }
 .room-live-layout .room-live-request { height: 100%; margin: 0; max-width: none; width: auto; padding: 0; }
 .room-request-content { padding-block: 1.25rem; }
 .room-request-answer { border-top: 1px solid var(--chrome-line); padding-top: .7rem; }
+.room-result-link {
+  border: 1px solid var(--chrome-line);
+  border-radius: .4rem;
+  min-height: 2.75rem;
+  padding: .35rem .65rem;
+  background: transparent;
+  color: inherit;
+}
+.room-result-link:hover { background: var(--chrome-active); }
+.room-linked-document > h2 { width: fit-content; margin: 0; font-size: 1.35rem; line-height: 1.3; overflow-wrap: anywhere; }
+.room-linked-document > h2:focus-visible { outline: 2px solid #8ea9cc; outline-offset: 3px; }
+.room-linked-document > p { color: var(--chrome-muted); margin: .4rem 0 .8rem; font-size: .85rem; }
+.room-linked-document .result-markdown {
+  --result-border: #d6d2c7;
+  --result-paper: #fffcf6;
+  margin-block-start: .8rem;
+  color-scheme: light;
+  color: #252522;
+  overflow-wrap: anywhere;
+}
 .room-fixture { min-height: 100dvh; display: flex; flex-direction: column; }
 .room-fixture-header { justify-content: space-between; }
 .room-navigation { display: flex; gap: .25rem; }

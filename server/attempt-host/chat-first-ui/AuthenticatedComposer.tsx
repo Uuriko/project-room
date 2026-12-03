@@ -7,6 +7,8 @@ import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { confirmsReplyCommand, replyDraftData } from "../../../src/reply-requests.js";
 import { ChatView, clearChatDraft, type ChatAgent } from "../chat-ui/ChatView";
 import { RoomTimeline } from "./RoomTimeline";
+import type { RequestResult } from "./AuthenticatedRoom";
+import { exactResultHref } from "../../../src/record-link.js";
 
 type RequestCommand = { id: string; type: "message.posted"; data: {
   messageId: string; body: string; toMemberId: string; replyToId: null; requestKind: "reply"; channelId: "general";
@@ -18,6 +20,7 @@ type View = {
 };
 type PreviewRequest = { id: string; requesterId: string; recipientId: string; createdAt: string };
 const AuthenticatedRequest = lazy(() => import("./AuthenticatedRequest").then(module => ({ default: module.AuthenticatedRequest })));
+const SelectedDocument = lazy(() => import("./AuthenticatedRequest").then(module => ({ default: module.SelectedDocument })));
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function readPending(key: string): RequestCommand | undefined {
@@ -37,8 +40,9 @@ function savePending(key: string, command?: RequestCommand) {
   } catch { /* Keep the original command in memory when storage is unavailable. */ }
 }
 
-export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
-  roomId: string; requestId: string | null; onSelectRequest: (requestId: string | null) => void;
+export function AuthenticatedComposer({ roomId, requestId, result, onSelectRequest, onSelectResult }: {
+  roomId: string; requestId: string | null; result: RequestResult | null;
+  onSelectRequest: (requestId: string | null) => void; onSelectResult: (result: RequestResult | null) => void;
 }) {
   const [view, setView] = useState<View>();
   const [status, setStatus] = useState("Opening the room…");
@@ -166,15 +170,20 @@ export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
   }
 
   const standardRoom = `/?room=${encodeURIComponent(roomId)}`;
+  const standardResult = result && exactResultHref({ roomId, ...result }, { origin: location.origin, pathname: "/" });
   const client = clientRef.current;
   if (!view || !client) return <main className="room-chat room-authenticated-request">
-    <h1>Project Room</h1><p role="status">{requestId && status === "Sign in to send a request." ? "Sign in to open this request." : status}</p>
-    <a href={standardRoom}>Open Room</a>
+    <h1>Project Room</h1><p role="status">{status === "Sign in to send a request."
+      ? result ? "Sign in to open this result." : requestId ? "Sign in to open this request." : status : status}</p>
+    <a href={standardResult || standardRoom}>Open Room</a>
   </main>;
 
   return <main className="room-live-workspace">
-    <header className="room-live-header" data-private={Boolean(requestId)}>
-      {requestId ? <>
+    <header className="room-live-header" data-private={Boolean(requestId || result)}>
+      {result ? <>
+        <button type="button" onClick={() => onSelectResult(null)}>{requestId ? "Back to request" : "Back to room"}</button>
+        <h1>Result</h1>
+      </> : requestId ? <>
         <button type="button" onClick={() => onSelectRequest(null)}>Back to room</button>
         <h1>Private request</h1>
       </> : <>
@@ -196,7 +205,7 @@ export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
       </>}
     </header>
     <div className="room-live-layout" ref={workspace}>
-      <section className="room-live-conversation" hidden={Boolean(requestId)} aria-label="Room conversation">
+      <section className="room-live-conversation" hidden={Boolean(requestId || result)} aria-label="Room conversation">
         <RoomTimeline client={client} sequence={view.sequence} name={view.name} />
         <div className="room-live-composer room-authenticated-request">
         {pending ? <section className="room-chat-task" aria-label="Unconfirmed request">
@@ -210,9 +219,13 @@ export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
       : <p role="status">No agents available in this room.</p>}
         </div>
       </section>
-      {requestId && <section ref={selectedPanel} tabIndex={-1} className="room-live-request room-authenticated-request" aria-label="Private request">
-        <Suspense fallback={<p role="status">Opening request…</p>}>
-          <AuthenticatedRequest key={requestId} client={client} memberNames={view.name} roomId={roomId} requestId={requestId} />
+      {(requestId || result) && <section ref={selectedPanel} tabIndex={-1} className="room-live-request room-authenticated-request"
+        aria-label={result ? "Selected result" : "Private request"}>
+        <Suspense fallback={<p role="status">{result ? "Opening result…" : "Opening request…"}</p>}>
+          {requestId ? <AuthenticatedRequest key={requestId} client={client} memberNames={view.name} roomId={roomId} requestId={requestId}
+            result={result} onSelectResult={onSelectResult} />
+            : result && <SelectedDocument key={result.completionEventId} client={client} result={result}
+              memberNames={view.name} onSelectResult={onSelectResult} />}
         </Suspense>
       </section>}
     </div>
