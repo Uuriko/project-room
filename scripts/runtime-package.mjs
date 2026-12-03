@@ -516,9 +516,11 @@ optional.push("server/restore-result-envelope.mjs", "server/recovery-report-clea
 optional.push("server/inbox-next.mjs", "server/current-needs-me.mjs", "server/current-native-inbox.mjs", "server/inbox-skip-diagnostics.mjs", "server/current-inbox-indexes.mjs", "server/current-inbox-discovery.mjs", "server/replay-mirror-retirement.mjs"); // existing bounded current serving modules
 // Mirrors the Node-only request-preview-assets map. The verifier is standalone.
 const requestPreviewModule = "server/request-preview-assets.mjs";
-const requestPreviewFiles = ["preview.html", "preview.css", "preview.js", "ChatView.js", "AuthenticatedComposer.js",
+const requestPreviewFiles = ["preview.html", "preview.css", "preview.js", "AuthenticatedComposer.js",
   "AuthenticatedRequest.js", "DEPENDENCY-LICENSES.md"].map(file => `web/request-preview/${file}`);
-optional.push(requestPreviewModule, ...requestPreviewFiles);
+// Older builds split ChatView into its own chunk. Literal import validation still
+// requires it when an archived bundle references it.
+optional.push(requestPreviewModule, ...requestPreviewFiles, "web/request-preview/ChatView.js");
 export const allowed = new Set([...required, ...optional, ...historicalAssets]);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 // The contract stays exact: any mismatch fails. Each failure now names the
