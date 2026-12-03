@@ -4,9 +4,10 @@ import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { TaskCard, type ChatStopControl, type ChatTask } from "../chat-ui/ChatView";
 import type { RequestResult } from "./AuthenticatedRoom";
 import { MarkdownResult } from "./MarkdownResult";
+import { PrivateResultFeedback } from "./PrivateResultFeedback";
 
 type RequestView = { task: ChatTask; response?: string; revision: number; contextEventId: string;
-  workItemId?: string; linkedResult?: RequestResult };
+  workItemId?: string; linkedResult?: RequestResult; feedbackTo?: string };
 type SelectedContext = {
   roomId: string;
   viewerId: string;
@@ -36,15 +37,17 @@ export function AuthenticatedRequest({ roomId, requestId, client, memberNames, r
   names.current = memberNames;
   const launchResult = useRef<HTMLButtonElement>(null);
   const requestContent = useRef<HTMLDivElement>(null);
-  const returnScroll = useRef<number | undefined>(undefined);
+  const hasView = Boolean(view);
   useLayoutEffect(() => {
-    if (result || returnScroll.current === undefined) return;
-    const button = launchResult.current;
+    if (result || !hasView) return;
+    const pendingReturn = history.state?.roomResultReturn;
+    if (pendingReturn?.requestId !== requestId) return;
     const scroller = requestContent.current?.closest<HTMLElement>(".room-live-request");
-    if (scroller) scroller.scrollTop = returnScroll.current;
-    (button ?? scroller)?.focus({ preventScroll: true });
-    returnScroll.current = undefined;
-  }, [result]);
+    const active = globalThis.document.activeElement;
+    if (active !== globalThis.document.body && active !== scroller) return;
+    if (scroller && Number.isFinite(pendingReturn.scrollTop)) scroller.scrollTop = pendingReturn.scrollTop;
+    (launchResult.current ?? scroller)?.focus({ preventScroll: true });
+  }, [result, hasView, requestId]);
 
   useEffect(() => {
     let active = true, version = 0, currentView: RequestView | undefined;
@@ -126,7 +129,9 @@ export function AuthenticatedRequest({ roomId, requestId, client, memberNames, r
         else if (run?.state === "working") statusLabel = Number.isSafeInteger(run.firstActivityAt) ? "Agent started" : "Host picked up request";
         else statusLabel = runLabels[run?.state as keyof typeof runLabels] ?? "Reply requested";
       }
-      paint({ response, workItemId, linkedResult, revision: request.revision, contextEventId: request.contextEventId,
+      const feedbackTo = identity.member.kind === "human" && request.requesterId === identity.member.id &&
+        context.current?.recipientAvailable && ["open", "answered"].includes(request.status) ? request.recipientId : undefined;
+      paint({ response, workItemId, linkedResult, feedbackTo, revision: request.revision, contextEventId: request.contextEventId,
         task: { state: "queued", title: "Reply request", agent: names.current(request.recipientId),
           message: opening.body, statusLabel, ...(control ? { control } : {}) } });
     }
@@ -187,23 +192,27 @@ export function AuthenticatedRequest({ roomId, requestId, client, memberNames, r
           <strong>{view.task.agent}</strong><p className="room-authenticated-opening">{view.response}</p>
         </section>}
         {linked && <div><button ref={launchResult} className="room-result-link" type="button" onClick={() => {
-          returnScroll.current = launchResult.current?.closest(".room-live-request")?.scrollTop ?? 0;
+          const scrollTop = launchResult.current?.closest(".room-live-request")?.scrollTop ?? 0;
+          history.replaceState({ ...history.state, roomResultReturn: { requestId, scrollTop } }, "");
           onSelectResult(linked);
         }}>View linked result</button></div>}
       </div>
     </div>
     {result && (view?.workItemId === result.workItemId
       ? <SelectedDocument key={result.completionEventId} client={client} result={result}
-        memberNames={memberNames} onSelectResult={onSelectResult} />
+        memberNames={memberNames} onSelectResult={onSelectResult}
+        feedback={view.feedbackTo ? { requestId, recipientId: view.feedbackTo } : undefined} />
       : <p className="room-request-content" role="status">{!view && status === "Opening request…" ? "Opening result…" : "Result unavailable."}</p>)}
   </>;
 }
 
-export function SelectedDocument({ client, result, memberNames, onSelectResult }: {
+export function SelectedDocument({ client, result, memberNames, onSelectResult, feedback }: {
   client: RoomClient; result: RequestResult; memberNames: ReturnType<typeof createMemberDisplayNames>;
   onSelectResult: (result: RequestResult) => void;
+  feedback?: { requestId: string; recipientId: string };
 }) {
-  const [document, setDocument] = useState<{ body: string; summary: string; reporterId: string; latest: string | null }>();
+  const [document, setDocument] = useState<{ body: string; summary: string; reporterId: string; latest: string | null;
+    messageId: string; workRevision: number; authorId: string; evidenceVersion: string }>();
   const [status, setStatus] = useState("Opening result…");
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus(); }, [Boolean(document)]);
@@ -221,10 +230,14 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult }
           setDocument(undefined);
           setStatus("Result unavailable.");
         } else {
-          const { body } = value.result.text, { summary, reportedById: reporterId } = value.result.receipt;
+          const { body, messageId, postedById: authorId, evidenceVersion } = value.result.text;
+          const { summary, reportedById: reporterId } = value.result.receipt;
+          const { workRevision } = value.current;
           const latest = value.selection.status === "historical" ? value.current.completionEventId : null;
           setDocument(previous => previous?.body === body && previous.summary === summary &&
-            previous.reporterId === reporterId && previous.latest === latest ? previous : { body, summary, reporterId, latest });
+            previous.reporterId === reporterId && previous.latest === latest && previous.workRevision === workRevision &&
+            previous.messageId === messageId && previous.authorId === authorId && previous.evidenceVersion === evidenceVersion
+            ? previous : { body, summary, reporterId, latest, messageId, workRevision, authorId, evidenceVersion });
         }
       } catch {
         if (!current()) return;
@@ -245,6 +258,10 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult }
       {document.latest && <button className="room-result-link" type="button"
         onClick={() => onSelectResult({ workItemId, completionEventId: document.latest! })}>View latest</button>}
       <MarkdownResult body={document.body} />
+      {feedback && feedback.recipientId === document.authorId && <PrivateResultFeedback client={client} source={result}
+        requestId={feedback.requestId} recipientId={feedback.recipientId} recipientName={memberNames(feedback.recipientId)}
+        evidenceMessageId={document.messageId} evidenceVersion={document.evidenceVersion} workRevision={document.workRevision}
+        historical={Boolean(document.latest)} />}
     </> : <p role="status">{status}</p>}
   </article>;
 }

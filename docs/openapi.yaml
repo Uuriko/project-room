@@ -1565,6 +1565,16 @@ paths:
         envelope `{ id, type, data: { messageId, body } }`. It does not
         open a second write path.
 
+        For private feedback on a native result, a signed-in requester may
+        send a formal reply request with `causationId` set to the reviewed
+        completion and `ifWorkResult: {requestMessageId, expectedRevision,
+        evidenceVersion}`. The work ID, recipient and evidence reply target
+        must match the authorized request and its current native result. The
+        server checks them inside the write transaction. A stale fresh send
+        returns 409, and an identical retry of a committed send returns the
+        original receipt. Feedback creates a private request, with no change
+        to the work decision.
+
         Native work (current-format rooms): work items are proposed,
         accepted, started and completed as commands on this route — the
         Board (`/work-claims`) is retired in these rooms and its writes

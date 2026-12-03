@@ -163,6 +163,22 @@ button { cursor: pointer; }
   color: #252522;
   overflow-wrap: anywhere;
 }
+.room-feedback { margin-block: 1rem; }
+form.room-feedback { display: grid; gap: .5rem; font-size: .88rem; }
+.room-feedback p { margin: 0; color: var(--chrome-muted); }
+.room-feedback textarea {
+  width: 100%;
+  min-height: 5rem;
+  padding: .65rem;
+  border: 1px solid var(--chrome-line);
+  border-radius: .5rem;
+  background: #202226;
+  color: inherit;
+  resize: vertical;
+}
+.room-feedback > div { display: flex; justify-content: flex-end; gap: .5rem; }
+.room-feedback button[type="submit"]:not(:disabled) { background: #c5d7f6; color: #121b2c; }
+.room-feedback button:disabled { opacity: .6; cursor: default; }
 .room-fixture { min-height: 100dvh; display: flex; flex-direction: column; }
 .room-fixture-header { justify-content: space-between; }
 .room-navigation { display: flex; gap: .25rem; }

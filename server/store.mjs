@@ -818,12 +818,21 @@ function unknownCommandTypeMessage(type) {
 }
 
 export function validateCommand(command) {
-  if (!command || Array.isArray(command) || typeof command !== "object" || Object.keys(command).some(k => !["id", "type", "data", "causationId"].includes(k))) fail(422, "invalid_command", "Supply only id, type, data, and optional causationId");
+  if (!command || Array.isArray(command) || typeof command !== "object" || Object.keys(command).some(k => !["id", "type", "data", "causationId", "ifWorkResult"].includes(k))) fail(422, "invalid_command", "Supply only id, type, data, optional causationId, and ifWorkResult");
   if (!validId(command.id)) fail(422, "invalid_command", "Invalid command id or type");
   if (!Object.hasOwn(shapes, command.type)) fail(422, "invalid_command", unknownCommandTypeMessage(command.type));
   try { classifyCommand(command.type); } catch { fail(422, "invalid_command", "Unclassified command type"); }
   if (command.causationId != null && !validId(command.causationId)) fail(422, "invalid_command", "Invalid causationId");
   if (!command.data || Array.isArray(command.data) || typeof command.data !== "object") fail(422, "invalid_command", "Data must be an object");
+  if (Object.hasOwn(command, "ifWorkResult")) {
+    const basis = command.ifWorkResult;
+    if (!basis || typeof basis !== "object" || Array.isArray(basis) || Object.keys(basis).length !== 3
+      || !validId(basis.requestMessageId) || !Number.isSafeInteger(basis.expectedRevision) || basis.expectedRevision < 0
+      || typeof basis.evidenceVersion !== "string" || !/^sha256:[a-f0-9]{64}$/.test(basis.evidenceVersion)
+      || command.type !== T.MESSAGE_POSTED || command.data.requestKind !== "reply" || !validId(command.causationId)
+      || !validId(command.data.workItemId) || !validId(command.data.replyToId))
+      fail(422, "invalid_command", "Result feedback requires an exact private request and current native result");
+  }
   // Agents guess data.text. Name data.body before the generic unexpected-field refusal.
   const messageBody = "message.posted requires data.body (a string), not text";
   if (command.type === T.MESSAGE_POSTED && Object.hasOwn(command.data, "text")) fail(422, "invalid_command", messageBody);
@@ -7347,6 +7356,24 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       }
       if (!allowPublicWorkPublication && command.type === T.WORK_PUBLIC_SET && command.data.enabled === true)
         fail(409, "public_work_publication_closed", "New public work publication is closed.");
+      if (command.ifWorkResult) {
+        const { requestMessageId, expectedRevision, evidenceVersion } = command.ifWorkResult;
+        const { workItemId, toMemberId, replyToId } = command.data;
+        if (auth.member.kind !== "human" || !auth.account) fail(403, "result_feedback_forbidden", "Sign in as the requester to send result feedback");
+        const { request } = this.replyRequests.selected(token, roomId, requestMessageId, { limit: 1, view: "compact", expectedSessionBinding });
+        if (request?.requesterId !== auth.member.id || request.recipientId !== toMemberId || request.workItemId !== workItemId ||
+          !["open", "answered"].includes(request.status))
+          fail(409, "result_feedback_changed", "The private request changed. Reopen it before sending feedback.");
+        const selected = this.workResult(token, roomId, workItemId, { completionEventId: command.causationId, expectedSessionBinding });
+        const { result, current, selection } = selected;
+        if (selection.status !== "current" || current.workRevision !== expectedRevision || result.kind !== "room_text"
+          || typeof result.text.body !== "string" || result.text.messageId !== replyToId || result.text.postedById !== toMemberId
+          || result.text.postSequence < (this.historyFloor(roomId, toMemberId, current.evaluatedThrough)?.sequence ?? 0)
+          || result.receipt.evidenceVersion !== evidenceVersion)
+          fail(409, "result_feedback_changed", "The reviewed result changed. Reopen the result before sending feedback.");
+        // The transaction checked the condition after duplicate recovery. Keep the
+        // completion as the causal link and append the existing private reply event.
+      }
       // A new first acknowledgment must use the live room listener lease.
       // Same-actor, same-input recovery above returns the earlier receipt;
       // it adds no event even if a listener acquired a lease in the meantime.
