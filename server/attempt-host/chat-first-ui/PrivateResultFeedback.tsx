@@ -5,9 +5,11 @@ import { DM_CONSENT_REFUSAL_CODES } from "../../../src/dm-consents.js";
 import { exactResultHref } from "../../../src/record-link.js";
 import { confirmsReplyCommand, replyDraftData } from "../../../src/reply-requests.js";
 import type { RequestResult } from "./AuthenticatedRoom";
+import type { ReviewComment } from "../review-ui/ReviewView";
 
 type Pending = { id: string; messageId: string; expectedRevision: number };
-type Draft = { note: string; pending?: Pending; sent?: true };
+type LineContext = { label: string; patch: string };
+type Draft = { note: string; line?: LineContext; pending?: Pending; sent?: true };
 const noteLimit = 3000;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -16,25 +18,27 @@ function readDraft(key: string): Draft {
     const saved: Draft = JSON.parse(sessionStorage.getItem(key) ?? "null");
     if (typeof saved?.note === "string" && saved.note.length <= noteLimit) {
       const attempt = saved.pending;
+      const line = saved.line && typeof saved.line.label === "string" && saved.line.label.length <= 512 &&
+        typeof saved.line.patch === "string" && saved.line.patch.length <= noteLimit ? { line: saved.line } : {};
       if (attempt && uuid.test(attempt.id) && uuid.test(attempt.messageId) &&
         Number.isSafeInteger(attempt.expectedRevision) && attempt.expectedRevision >= 0 && saved.note.trim()) {
-        return { note: saved.note, pending: attempt };
+        return { note: saved.note, pending: attempt, ...line };
       }
-      return { note: saved.note, ...(saved.sent === true && { sent: true }) };
+      return { note: saved.note, ...line, ...(saved.sent === true && { sent: true }) };
     }
   } catch { /* The tab can still edit a draft without storage. */ }
   return { note: "" };
 }
 
 export function PrivateResultFeedback({ client, source, recipientId, recipientName, requestId,
-  evidenceMessageId, evidenceVersion, workRevision, historical }: {
+  evidenceMessageId, evidenceVersion, workRevision, historical, selectedLine }: {
   client: RoomClient; source: RequestResult; recipientId: string; recipientName: string; requestId: string;
-  evidenceMessageId: string; evidenceVersion: string; workRevision: number; historical: boolean;
+  evidenceMessageId: string; evidenceVersion: string; workRevision: number; historical: boolean; selectedLine?: ReviewComment;
 }) {
   const identity = client.session;
   const key = JSON.stringify(["room-result-feedback", draftRecoveryScope(identity), requestId, source.completionEventId, recipientId]);
   const [draft, setDraft] = useState(() => readDraft(key));
-  const [open, setOpen] = useState(Boolean(draft.note || draft.pending));
+  const [open, setOpen] = useState(Boolean(draft.note || draft.pending || draft.line));
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("");
   const busy = useRef(false);
@@ -51,10 +55,25 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
   function save(value: Draft) {
     setDraft(value);
     try {
-      if (value.note || value.pending || value.sent) sessionStorage.setItem(key, JSON.stringify(value));
+      if (value.note || value.pending || value.sent || value.line) sessionStorage.setItem(key, JSON.stringify(value));
       else sessionStorage.removeItem(key);
     } catch { /* Keep the in-memory draft if the browser blocks storage. */ }
   }
+
+  useLayoutEffect(() => {
+    if (!selectedLine || draft.pending || historical) return;
+    const side = selectedLine.side === "additions" ? "added" : "removed";
+    const label = `${selectedLine.path} · ${side} line ${selectedLine.startLine}`;
+    if (label.length > 512 || selectedLine.patch.length > noteLimit) {
+      setOpen(true);
+      setStatus("This change is too large to attach. You can still send feedback on the submission.");
+      return;
+    }
+    setStatus("");
+    save({ note: draft.note, line: { label, patch: selectedLine.patch } });
+    setOpen(true);
+    editor.current?.focus();
+  }, [selectedLine]);
 
   async function send() {
     const session = client.session, generation = client.generation;
@@ -62,10 +81,13 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
     if (!session || !client.ownsAccountSession() || busy.current || !draft.note.trim() || historical && !retry) return;
     const link = exactResultHref({ roomId: session.roomId, ...source }, { origin: location.origin, pathname: "/" });
     if (!link) return;
+    const line = draft.line ? `\n\nSelected change: ${draft.line.label}\n${draft.line.patch}` : "";
+    const body = `${draft.note.trim()}${line}\n\nReviewed submission: ${link}`;
+    if (body.length > 4096) { setStatus("Shorten the feedback to keep the selected change attached."); return; }
     const attempt = draft.pending ?? { id: crypto.randomUUID(), messageId: crypto.randomUUID(), expectedRevision: workRevision };
     const data = replyDraftData({ kind: "request", workItemId: source.workItemId,
       resultEventId: source.completionEventId, resultMessageId: evidenceMessageId }, {
-      body: `${draft.note.trim()}\n\nReviewed submission: ${link}`, toMemberId: recipientId, replyToId: evidenceMessageId,
+      body, toMemberId: recipientId, replyToId: evidenceMessageId,
       messageId: attempt.messageId, channelId: undefined,
     });
     const command = { id: attempt.id, type: "message.posted", data, causationId: source.completionEventId,
@@ -74,7 +96,7 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
     busy.current = true;
     setSending(true);
     setStatus("");
-    save({ note: draft.note, pending: attempt });
+    save({ note: draft.note, line: draft.line, pending: attempt });
     try {
       const receipt = await client.send(command);
       if (!owned()) return;
@@ -88,7 +110,7 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
       const error = cause as { code?: string; status?: number };
       if (error.code === "result_feedback_changed" || draftRefused(error, retry) ||
         (error.status === 403 && DM_CONSENT_REFUSAL_CODES.includes(error.code ?? ""))) {
-        save({ note: draft.note });
+        save({ note: draft.note, line: draft.line });
         setStatus(error.code === "result_feedback_changed" ? "The submission changed. Your feedback draft is still here."
           : "Feedback could not be sent. Your draft is still here.");
       } else {
@@ -107,7 +129,7 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
       setOpen(true);
     }}>Send more feedback</button>}
   </div>;
-  if (!open) return historical && !draft.note ? null : <button className="room-result-link room-feedback" ref={launch} type="button"
+  if (!open) return historical && !draft.note && !draft.line ? null : <button className="room-result-link room-feedback" ref={launch} type="button"
     onClick={() => setOpen(true)}>{historical ? "View feedback draft" : "Send feedback"}</button>;
   function close() {
     restoreFocus.current = true;
@@ -122,9 +144,14 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
       }
     }}>
     <p>Private · You and {recipientName}</p>
+    {draft.line && <p className="room-feedback-anchor">
+      {draft.line.label}
+      {!draft.pending && !historical && <button className="room-result-link" type="button"
+        onClick={() => { save({ note: draft.note }); editor.current?.focus(); }}>Remove line</button>}
+    </p>}
     <label htmlFor="room-result-feedback">Feedback on this submission</label>
     <textarea ref={editor} id="room-result-feedback" rows={3} maxLength={noteLimit} value={draft.note}
-      readOnly={Boolean(draft.pending)} onChange={event => save({ note: event.currentTarget.value })} />
+      readOnly={Boolean(draft.pending)} onChange={event => save({ note: event.currentTarget.value, line: draft.line })} />
     {historical && !draft.pending && <p role="status">Draft kept with this earlier submission.</p>}
     {message && <p role="status">{message}</p>}
     <div>

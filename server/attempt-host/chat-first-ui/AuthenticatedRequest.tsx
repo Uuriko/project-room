@@ -1,10 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RoomClient } from "../../../src/client.js";
 import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { TaskCard, type ChatStopControl, type ChatTask } from "../chat-ui/ChatView";
 import type { RequestResult } from "./AuthenticatedRoom";
 import { MarkdownResult } from "./MarkdownResult";
 import { PrivateResultFeedback } from "./PrivateResultFeedback";
+import type { ReviewComment } from "../review-ui/ReviewView";
+
+const SubmittedCodeDiff = lazy(() => import("./SubmittedCodeDiff").then(module => ({ default: module.SubmittedCodeDiff })));
 
 type RequestView = { task: ChatTask; response?: string; revision: number; contextEventId: string;
   workItemId?: string; linkedResult?: RequestResult; feedbackTo?: string };
@@ -214,6 +217,7 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
   const [document, setDocument] = useState<{ body: string; summary: string; reporterId: string; latest: string | null;
     messageId: string; workRevision: number; authorId: string; evidenceVersion: string }>();
   const [status, setStatus] = useState("Opening result…");
+  const [selectedLine, setSelectedLine] = useState<ReviewComment>();
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus(); }, [Boolean(document)]);
   const { workItemId, completionEventId } = result;
@@ -250,6 +254,7 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
     void read();
     return () => { active = false; clearTimeout(timer); };
   }, [client, workItemId, completionEventId]);
+  const canSendFeedback = feedback && feedback.recipientId === document?.authorId;
   return <article className="room-request-content room-linked-document">
     {document ? <>
       <h2 ref={heading} tabIndex={-1}>{document.summary}</h2>
@@ -257,11 +262,14 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
         {" · Reported by "}{memberNames(document.reporterId)}</p>
       {document.latest && <button className="room-result-link" type="button"
         onClick={() => onSelectResult({ workItemId, completionEventId: document.latest! })}>View latest</button>}
-      <MarkdownResult body={document.body} />
-      {feedback && feedback.recipientId === document.authorId && <PrivateResultFeedback client={client} source={result}
+      {document.body.includes("\n\nCode result · host-reported\n") ?
+        <Suspense fallback={<p role="status">Opening code changes…</p>}>
+          <SubmittedCodeDiff body={document.body} onSelectLine={canSendFeedback && !document.latest ? setSelectedLine : undefined} />
+        </Suspense> : <MarkdownResult body={document.body} />}
+      {canSendFeedback && <PrivateResultFeedback client={client} source={result}
         requestId={feedback.requestId} recipientId={feedback.recipientId} recipientName={memberNames(feedback.recipientId)}
         evidenceMessageId={document.messageId} evidenceVersion={document.evidenceVersion} workRevision={document.workRevision}
-        historical={Boolean(document.latest)} />}
+        historical={Boolean(document.latest)} selectedLine={selectedLine} />}
     </> : <p role="status">{status}</p>}
   </article>;
 }

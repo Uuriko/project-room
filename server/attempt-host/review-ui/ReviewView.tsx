@@ -23,10 +23,19 @@ export type ReviewComment = {
 export type ReviewViewProps = {
   readonly revision: string;
   readonly files: readonly ReviewFile[];
+} & ({
+  readonly inspectOnly: true;
+  readonly onSelectLine?: (comment: ReviewComment) => void;
+  readonly canDecide?: never;
+  readonly onRequestChanges?: never;
+  readonly onAccept?: never;
+} | {
+  readonly inspectOnly?: false;
+  readonly onSelectLine?: never;
   readonly canDecide?: boolean;
   readonly onRequestChanges: (revision: string, comments: readonly ReviewComment[]) => void | Promise<void>;
   readonly onAccept: (revision: string) => void | Promise<void>;
-};
+});
 
 function parseFile(file: ReviewFile) {
   try {
@@ -38,7 +47,7 @@ function parseFile(file: ReviewFile) {
   }
 }
 
-function ReviewRevision({ revision, files, canDecide = true, onRequestChanges, onAccept }: ReviewViewProps) {
+function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide = true, onRequestChanges, onAccept }: ReviewViewProps) {
   const title = useId();
   const correctionLabel = useId();
   const [anchor, setAnchor] = useState<Anchor | null>(null);
@@ -49,7 +58,7 @@ function ReviewRevision({ revision, files, canDecide = true, onRequestChanges, o
   const dispatching = useRef(false);
   const commentTrigger = useRef<HTMLButtonElement | null>(null);
   const parsedFiles = useMemo(() => files.map(file => ({ ...file, diff: parseFile(file) })), [files]);
-  const editable = canDecide && status === "idle";
+  const editable = !inspectOnly && canDecide && status === "idle";
 
   useEffect(() => {
     if (anchor || !commentTrigger.current) return;
@@ -80,7 +89,8 @@ function ReviewRevision({ revision, files, canDecide = true, onRequestChanges, o
   }
 
   async function decide(decision: "request-changes" | "accept") {
-    if (dispatching.current || !editable || anchor || (decision === "request-changes" && !comments.length)) return;
+    if (!onRequestChanges || !onAccept || dispatching.current || !editable || anchor ||
+      (decision === "request-changes" && !comments.length)) return;
     dispatching.current = true;
     setStatus("saving");
     setError("");
@@ -100,8 +110,8 @@ function ReviewRevision({ revision, files, canDecide = true, onRequestChanges, o
     <section className="room-review" aria-labelledby={title}>
       <header className="room-review-heading">
         <div>
-          <h2 id={title}>Review changes</h2>
-          <p>Submitted revision <code>{revision}</code></p>
+          <h2 id={title}>{inspectOnly ? "Code changes" : "Review changes"}</h2>
+          <p>{inspectOnly ? "Reported revision " : "Submitted revision "}<code>{revision}</code></p>
         </div>
         <span>{files.length} {files.length === 1 ? "file" : "files"}</span>
       </header>
@@ -122,10 +132,19 @@ function ReviewRevision({ revision, files, canDecide = true, onRequestChanges, o
                 const changed = row.change === "delete" || row.change === "add";
                 const composing = anchor?.path === path && anchor.line === line && anchor.side === side;
                 const label = side === "deletions" ? "removed" : "added";
-                const commentButton = changed && line !== null && (
-                  <button type="button" className="room-review-line-button" disabled={!editable || !!anchor}
+                const commentButton = changed && line !== null && (inspectOnly && !onSelectLine
+                  ? <span className="room-review-line-number" aria-hidden="true">{line}</span> :
+                  <button type="button" className="room-review-line-button" disabled={inspectOnly ? !onSelectLine : !editable || !!anchor}
                     aria-label={`Comment on ${label} line ${line} in ${path}`}
                     onClick={event => {
+                      if (onSelectLine && diff) {
+                        const selected = buildDiffReviewComment({
+                          id: "feedback", sectionId: revision, sectionTitle: "Code changes", filePath: path, fileDiff: diff,
+                          range: { start: line, side, end: line }, text: "Feedback",
+                        });
+                        if (selected) onSelectLine({ path, side, startLine: line, endLine: line, text: "", patch: selected.diff });
+                        return;
+                      }
                       commentTrigger.current = event.currentTarget;
                       setAnchor({ path, side, line });
                     }}>
@@ -187,7 +206,7 @@ function ReviewRevision({ revision, files, canDecide = true, onRequestChanges, o
         </div>
       )}
 
-      <footer className="room-review-actions">
+      {!inspectOnly && <footer className="room-review-actions">
         {error && <p role="alert">{error}</p>}
         <p role="status" aria-live="polite">
           {status === "requested" ? "Changes requested." : status === "accepted" ? "Revision accepted." : status === "saving" ? "Recording decision…" : ""}
@@ -198,7 +217,7 @@ function ReviewRevision({ revision, files, canDecide = true, onRequestChanges, o
           <button type="button" disabled={!editable || !!anchor || comments.length > 0}
             onClick={() => { void decide("accept"); }}>Accept revision</button>
         </div>
-      </footer>
+      </footer>}
     </section>
   );
 }
