@@ -16,9 +16,11 @@ test("the React task card uses the real account and exact Stop route", { timeout
   const fixture = createAcceptanceFixture({ dmConsent: true });
   const { store, keys } = fixture;
   const roomId = "commons", requestId = "authenticated-card-request";
-  const opening = store.command(keys.owner, roomId, { id: "open-authenticated-card", type: "message.posted", data: {
-    messageId: requestId, toMemberId: "producer", body: "Review the private parser notes.", requestKind: "reply",
-  } }).event;
+  const publicBody = "Disposable test room. Try a reply and a reaction; no real conversation is affected.";
+  const privateBody = "Review the private parser notes.";
+  const { event: opening, sequence: openingSequence } = store.command(keys.owner, roomId, { id: "open-authenticated-card", type: "message.posted", data: {
+    messageId: requestId, toMemberId: "producer", body: privateBody, requestKind: "reply",
+  } });
   const report = action => store.requestRuns.apply(keys.producer, roomId, {
     action, requestMessageId: requestId, expectedRequestRevision: 0, contextEventId: opening.id, attemptId: "owning-native-turn",
   });
@@ -35,14 +37,15 @@ test("the React task card uses the real account and exact Stop route", { timeout
   });
   await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  async function candidatePage(who) {
-    const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  async function candidatePage(who, { width = 320, selected = true } = {}) {
+    const page = await browser.newPage({ viewport: { width, height: 700 } });
+    page.setDefaultTimeout(10000);
     page.on("pageerror", error => errors.push(error.message));
     if (who) {
       await page.goto(`${origin}/?room=${roomId}`);
       await signInFixtureInPlace(page, store, keys[who], roomId);
     }
-    const pageResponse = await page.goto(`${origin}/request-preview/?room=${roomId}&request=${requestId}`);
+    const pageResponse = await page.goto(`${origin}/request-preview/?room=${roomId}${selected ? `&request=${requestId}` : ""}`);
     assert.equal(pageResponse.status(), 200);
     const csp = pageResponse.headers()["content-security-policy"];
     assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self'/);
@@ -50,19 +53,65 @@ test("the React task card uses the real account and exact Stop route", { timeout
     return page;
   }
 
+  const timeline = page => page.getByRole("list", { name: "Room messages", exact: true });
+  const panel = page => page.getByRole("region", { name: "Private request", exact: true });
+  const task = page => panel(page).getByRole("article", { name: "Reply request", exact: true });
+  const editor = page => page.getByRole("textbox", { name: "Message to an agent", exact: true });
+  async function checkRoomMessages(page) {
+    await timeline(page).getByText(publicBody, { exact: true }).waitFor();
+    assert.equal(await timeline(page).getByText(privateBody, { exact: true }).count(), 0);
+  }
+
   const errors = [];
   const anonymous = await candidatePage();
   await anonymous.getByText("Sign in to open this request.").waitFor();
-  assert.equal(await anonymous.getByText("Review the private parser notes.").count(), 0);
-  const guest = await candidatePage("guest");
-  await guest.getByText("Request unavailable.").waitFor();
-  assert.equal(await guest.getByText("Review the private parser notes.").count(), 0);
-  assert.equal(await guest.getByRole("button", { name: "Stop agent" }).count(), 0);
+  assert.equal(await anonymous.getByText(privateBody, { exact: true }).count(), 0);
+  for (const width of [320, 1280]) {
+    const guest = await candidatePage("guest", { width });
+    await guest.getByText("Request unavailable.").waitFor();
+    assert.equal(await guest.getByText(privateBody, { exact: true }).count(), 0);
+    assert.equal(await guest.getByRole("button", { name: "Stop agent" }).count(), 0);
+    if (width === 320) await guest.getByRole("button", { name: "Back to room", exact: true }).click();
+    await checkRoomMessages(guest);
+    await guest.close();
+  }
 
-  const owner = await candidatePage("owner");
-  const stop = owner.getByRole("button", { name: "Stop agent", exact: true });
+  const desktop = await candidatePage("owner", { width: 1280 });
+  await checkRoomMessages(desktop);
+  await task(desktop).getByText(privateBody, { exact: true }).waitFor();
+  await editor(desktop).waitFor();
+  const timelineBounds = await timeline(desktop).boundingBox(), panelBounds = await panel(desktop).boundingBox();
+  assert.ok(timelineBounds && panelBounds && timelineBounds.x + timelineBounds.width <= panelBounds.x + 1,
+    "desktop keeps the room conversation and private request in separate panes");
+  assert.equal(await desktop.getByText(privateBody, { exact: true }).count(), 1);
+  await desktop.screenshot({ path: "test-results/authenticated-room-1280.png" });
+  await desktop.close();
+
+  const owner = await candidatePage("owner", { selected: false });
+  await checkRoomMessages(owner);
+  const draft = "Keep this separate conversation draft.";
+  await editor(owner).fill(draft);
+  await editor(owner).evaluate(node => node.setSelectionRange(4, 9, "backward"));
+  const originalEditor = await editor(owner).elementHandle();
+  const open = owner.getByRole("navigation", { name: "Private requests", exact: true })
+    .getByRole("button", { name: "Open request to Test producer", exact: true });
+  await open.click();
+  await task(owner).getByText(privateBody, { exact: true }).waitFor();
+  await editor(owner).waitFor({ state: "hidden" });
+  assert.equal(await originalEditor.evaluate(node => node.isConnected), true, "opening a private request keeps the draft editor mounted");
+  assert.equal(await owner.getByText(privateBody, { exact: true }).count(), 1);
+  await owner.getByRole("button", { name: "Back to room", exact: true }).click();
+  await checkRoomMessages(owner);
+  assert.equal(new URL(owner.url()).searchParams.has("request"), false);
+  assert.equal(await editor(owner).inputValue(), draft);
+  assert.deepEqual(await editor(owner).evaluate(node => [node === document.activeElement,
+    node.selectionStart, node.selectionEnd, node.selectionDirection]), [true, 4, 9, "backward"]);
+  await owner.screenshot({ path: "test-results/authenticated-room-320.png" });
+  await open.click();
+
+  const stop = task(owner).getByRole("button", { name: "Stop agent", exact: true });
   await stop.waitFor({ timeout: 12000 });
-  assert.equal(await owner.getByRole("status").textContent(), "Agent started · Test producer");
+  assert.equal(await task(owner).getByRole("status").textContent(), "Agent started · Test producer");
   await owner.screenshot({ path: "test-results/authenticated-task-card-320.png" });
   const posted = owner.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/request-runs"));
   await stop.press("Enter");
@@ -71,13 +120,27 @@ test("the React task card uses the real account and exact Stop route", { timeout
     expectedRequestRevision: 0, contextEventId: opening.id });
   assert.equal(command.headers()["x-project-room-auth"], "account");
   assert.equal((await command.response()).status(), 200);
-  const pending = owner.getByRole("status").filter({ hasText: "Stop requested" });
+  const pending = task(owner).getByRole("status").filter({ hasText: "Stop requested" });
   await pending.waitFor();
   assert.equal(await pending.evaluate(node => document.activeElement === node), true);
   report("interrupted");
-  await owner.getByRole("status").filter({ hasText: "Agent turn interrupted" }).waitFor();
+  await task(owner).getByRole("status").filter({ hasText: "Agent turn interrupted" }).waitFor();
   assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
   assert.equal(store.room(roomId).state.replyRequests[requestId].status, "open");
+
+  const answerBody = "The parser notes name the blank-quantity regression and its test.";
+  store.command(keys.producer, roomId, { id: "answer-authenticated-card", type: "message.posted", data: {
+    messageId: "authenticated-card-answer", body: answerBody, toMemberId: "owner", replyToId: requestId,
+    workItemId: null, responseToRequestId: requestId, expectedRequestRevision: 0, responseOutcome: "answered",
+    contextEventId: opening.id, contextSequence: openingSequence,
+  } });
+  await panel(owner).getByRole("region", { name: "Agent reply", exact: true }).getByText(answerBody, { exact: true }).waitFor();
+  assert.equal(await owner.getByText(answerBody, { exact: true }).count(), 1);
+  await owner.getByRole("button", { name: "Back to room", exact: true }).click();
+  await checkRoomMessages(owner);
+  assert.equal(await timeline(owner).getByText(answerBody, { exact: true }).count(), 0);
+  await open.click();
+  await panel(owner).getByRole("region", { name: "Agent reply", exact: true }).waitFor();
 
   // Revoke this browser account slot through the same route another tab uses.
   const slot = await (await owner.request.get(`${origin}/api/account-session`)).json();
@@ -87,7 +150,8 @@ test("the React task card uses the real account and exact Stop route", { timeout
   });
   assert.equal(signedOut.status(), 200);
   await owner.getByText("Sign in to open this request.").waitFor();
-  assert.equal(await owner.getByText("Review the private parser notes.").count(), 0);
+  assert.equal(await owner.getByText(privateBody, { exact: true }).count(), 0);
+  assert.equal(await owner.getByText(answerBody, { exact: true }).count(), 0);
   assert.deepEqual(errors, []);
 });
 

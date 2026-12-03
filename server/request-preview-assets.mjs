@@ -2,7 +2,6 @@ const files = [
   ["", "preview.html", "text/html"],
   ["preview.css", "preview.css", "text/css"],
   ["preview.js", "preview.js", "text/javascript"],
-  ["ChatView.js", "ChatView.js", "text/javascript"],
   ["AuthenticatedComposer.js", "AuthenticatedComposer.js", "text/javascript"],
   ["AuthenticatedRequest.js", "AuthenticatedRequest.js", "text/javascript"],
   ["DEPENDENCY-LICENSES.md", "DEPENDENCY-LICENSES.md", "text/plain"],

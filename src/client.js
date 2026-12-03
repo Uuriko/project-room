@@ -872,12 +872,12 @@ export class RoomClient {
       throw error;
     }
   }
-  async conversation({ limit = 50, cursor = null, since = null, messageId = null, channelId = null, peerMemberId = null } = {}) {
+  async conversation({ limit = 50, cursor = null, since = null, messageId = null, channelId = null, peerMemberId = null, fresh = false } = {}) {
     const session = this.session, generation = this.generation;
     if (!session || !this.ownsAccountSession()) throw new Error("Sign in again to read this conversation");
     const query = new URLSearchParams({ limit: String(limit) });
     for (const [key, value] of Object.entries({ cursor, since, messageId, channelId, peerMemberId })) if (value !== null) query.set(key, value);
-    const result = await this.request(this.path(`/conversation?${query}`));
+    const result = await this.request(this.path(`/conversation?${query}`), { fresh });
     if (generation !== this.generation || this.session !== session || !this.ownsAccountSession()) throw new Error("Room identity changed");
     if (!this.ownsResponse(result, session)) { this.endAccess(); throw new Error("Room identity changed"); }
     if (result.conversationVersion !== 1 || !["replace", "not_modified", "reset"].includes(result.mode)

@@ -38,6 +38,7 @@ type ChatViewProps = {
   defaultSeatId?: string;
   sendContext?: ChatSendContext;
   draftScope?: string;
+  placeholder?: string;
   canSend?: boolean;
   onSend: (message: string, seatId?: string) => void | Promise<void>;
   onOpen: () => void;
@@ -72,7 +73,7 @@ function saveTabValue(key: string, draft: string) {
 const chatDraftKey = (scope: string, seatId: string) => JSON.stringify(["room-chat-draft", scope, seatId]);
 export function clearChatDraft(scope: string, seatId: string) { saveTabValue(chatDraftKey(scope, seatId), ""); }
 
-function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, onDraftChange, onSend }: {
+function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, onDraftChange, onSend }: {
   agent: string;
   host?: string;
   distinguishHost: boolean;
@@ -80,7 +81,8 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   recipientControl?: ReactNode;
   initialDraft: string;
   canSend: boolean;
-  unavailable: string;
+  unavailable?: string;
+  placeholder?: string;
   onDraftChange: (draft: string) => void;
   onSend: ChatViewProps["onSend"];
 }) {
@@ -109,6 +111,7 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
     value={draft}
     label={`Message to ${label}`}
     submitLabel={`Send to ${label}`}
+    placeholder={placeholder}
     context={sendContext && <span className="room-chat-target">
       {sendContext.audience}{sendContext.repository && sendContext.baseRef && ` · ${sendContext.repository} @ ${sendContext.baseRef}`}
     </span>}
@@ -226,6 +229,7 @@ function ChatConversation({
   sendContext,
   draftScope,
   canSend = task === null,
+  placeholder,
   onSend,
   onOpen,
   onStop,
@@ -324,10 +328,10 @@ function ChatConversation({
             onRestoreDraft={restoreDraft} onSelect={selectRecipient} /> : undefined}
         initialDraft={readDraft(draftKey)}
         onDraftChange={draft => writeDraft(draftKey, draft)}
+        placeholder={placeholder}
         canSend={canSend && !recipientUnavailable}
         unavailable={!task && recipientUnavailable
-          ? requestedSeat ? "This recipient is unavailable. Choose another agent. Your draft stays with this recipient."
-            : "Choose an agent to send this draft."
+          ? requestedSeat ? "This recipient is unavailable. Choose another agent. Your draft stays with this recipient." : undefined
           : "This conversation supports one assignment. Your draft stays in this tab."}
         onSend={send}
       />

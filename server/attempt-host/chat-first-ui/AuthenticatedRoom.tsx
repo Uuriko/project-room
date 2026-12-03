@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 
-const AuthenticatedRequest = lazy(() => import("./AuthenticatedRequest").then(module => ({ default: module.AuthenticatedRequest })));
 const AuthenticatedComposer = lazy(() => import("./AuthenticatedComposer").then(module => ({ default: module.AuthenticatedComposer })));
 
 export function AuthenticatedRoom({ roomId }: { roomId: string }) {
@@ -10,13 +9,19 @@ export function AuthenticatedRoom({ roomId }: { roomId: string }) {
     addEventListener("popstate", sync);
     return () => removeEventListener("popstate", sync);
   }, []);
-  function openRequest(id: string) {
+  function selectRequest(id: string | null) {
     const url = new URL(location.href);
-    url.searchParams.set("request", id);
-    history.pushState(null, "", url);
+    if (id) {
+      if (url.searchParams.get("request") === id) return;
+      url.searchParams.set("request", id);
+      history.pushState(null, "", url);
+    } else {
+      url.searchParams.delete("request");
+      history.replaceState(null, "", url);
+    }
     setRequestId(id);
   }
-  return <Suspense fallback={<p role="status">Opening the room…</p>}>{requestId
-    ? <AuthenticatedRequest roomId={roomId} requestId={requestId} />
-    : <AuthenticatedComposer roomId={roomId} onOpenRequest={openRequest} />}</Suspense>;
+  return <Suspense fallback={<p role="status">Opening the room…</p>}>
+    <AuthenticatedComposer key={roomId} roomId={roomId} requestId={requestId} onSelectRequest={selectRequest} />
+  </Suspense>;
 }
