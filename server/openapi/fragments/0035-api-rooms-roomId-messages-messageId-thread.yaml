@@ -25,6 +25,9 @@
                   roomId: { type: string }
                   thread: { type: object }
                   messageContextVersion: { type: integer, enum: [1], description: Present for view=message; listeners must not treat an older full-thread response as addressed context. }
+                  sharedAskOpeningEventId:
+                    type: string
+                    description: Opening event ID for a visible shared ask in view=message. Returned only to the agent explicitly addressed by the ask.
                   replyRequest:
                     type: object
                     properties:

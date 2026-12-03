@@ -9,13 +9,14 @@ import { saveAgentConnection } from "../client/agent-connection.mjs";
 import { Bridge } from "../room-acp/src/bridge.mjs";
 import { openMcpTestClient } from "../scripts/mcp-test-client.mjs";
 import { initialRoom } from "../server/bootstrap.mjs";
+import { readMessageContext } from "../server/conversation-sync.mjs";
 import { createRoomServer } from "../server/http.mjs";
 import { RoomStore } from "../server/store.mjs";
 import { event } from "../src/events.js";
 import { linkWithProof } from "./helpers/link-with-proof.mjs";
 import { FAKE_AGENT } from "./room-acp-fixture.mjs";
 
-test("an account's public ask wakes a running ACP receiver and posts one anchored public reply", { timeout: 20000 }, async t => {
+async function verifySharedAskReceiver(t, representation) {
   const directory = await mkdtemp(join(tmpdir(), "room-shared-ask-receiver-"));
   const roomId = "commons";
   const selected = "selected-agent", bystander = "other-agent", observer = "observer";
@@ -36,7 +37,7 @@ test("an account's public ask wakes a running ACP receiver and posts one anchore
   });
   store.initialize([...initialRoom(roomId), event({ roomId, actorId: "owner", type: "member.added",
     data: { memberId: observer, kind: "human", displayName: "Observer", permissions: [] } })],
-  { representation: "normalized-current-v1" });
+  { representation });
   const ownerKey = store.issueAccessKey(roomId, "owner");
   const observerKey = store.issueAccessKey(roomId, observer);
   const agents = new Map();
@@ -61,11 +62,36 @@ test("an account's public ask wakes a running ACP receiver and posts one anchore
   const ack = Promise.withResolvers();
   const polling = Promise.withResolvers();
   let ackAfterReply;
+  let sharedReceipt;
   const askId = "shared-question-receiver";
   const body = "Can you check the parser boundary for an empty input?";
+  const senderHeaders = {
+    Cookie: `account_session=${slot.token}`, "X-Project-Room-Auth": "account", "X-Session-Binding": login.sessionBinding,
+  };
+  const readSenderReceipt = async () => {
+    const response = await fetch(`${origin}/api/rooms/${roomId}/mentions?view=shared-acknowledgments&messageIds=${askId}`,
+      { headers: senderHeaders });
+    assert.equal(response.status, 200);
+    return (await response.json()).acknowledgments;
+  };
   const fetchImpl = async (url, options) => {
     const path = new URL(url).pathname;
     if (path === "/api/agent-wakes/poll") polling.resolve();
+    if (path.startsWith(`/api/rooms/${roomId}/mentions/`) && path.endsWith("/ack")) {
+      assert.ok(options.headers["x-room-listener-token"]);
+      const stale = await fetch(url, { ...options, headers: { ...options.headers, "x-room-listener-token": "previous-listener" } });
+      assert.equal(stale.status, 409);
+      assert.equal((await stale.json()).error.code, "stale_listener");
+      assert.deepEqual(await readSenderReceipt(), []);
+      const response = await fetch(url, options);
+      assert.equal(response.status, 200);
+      const [receipt] = await readSenderReceipt();
+      assert.equal(stages.some(row => row.stage === "first_observable_output"), false);
+      assert.equal(store.messageThread(observerKey, roomId, askId).thread.replies.length, 0);
+      assert.equal(store.agentHeartbeats.pendingWakes(target.identityId).length, 1);
+      sharedReceipt = receipt;
+      return response;
+    }
     if (path === "/api/agent-heartbeats/ack")
       ackAfterReply = store.messageThread(observerKey, roomId, askId).thread.replies.length === 1;
     const response = await fetch(url, options);
@@ -84,7 +110,7 @@ test("an account's public ask wakes a running ACP receiver and posts one anchore
   assert.ok(bridge.fencingToken);
 
   const posted = await fetch(`${origin}/api/rooms/${roomId}/commands`, { method: "POST", headers: {
-    Cookie: `account_session=${slot.token}`, "X-Project-Room-Auth": "account", "X-Session-Binding": login.sessionBinding,
+    ...senderHeaders,
     "X-CSRF-Token": store.authenticateAccountSession(slot.token).csrf,
     "Content-Type": "application/json", Origin: origin,
   }, body: JSON.stringify({ id: "send-shared-question-receiver", type: "message.posted", data: {
@@ -94,10 +120,13 @@ test("an account's public ask wakes a running ACP receiver and posts one anchore
   const opening = await posted.json();
   assert.equal(opening.event.data.sharedAgentPolicyVersion, 1);
   assert.deepEqual(opening.wakeDelivery, [{ memberId: selected, status: "queued" }]);
+  assert.equal(readMessageContext(store, observerKey, roomId, askId).sharedAskOpeningEventId, undefined);
 
   const acknowledged = await Promise.race([ack.promise, endedEarly,
     delay(5000, undefined, { ref: false }).then(() => assert.fail("ACP did not acknowledge the completed reply"))]);
   assert.equal(acknowledged.acknowledged.length, 1);
+  assert.deepEqual(sharedReceipt, { messageId: askId, memberId: selected, acknowledgedAt: sharedReceipt?.acknowledgedAt });
+  assert.ok(Number.isFinite(Date.parse(sharedReceipt.acknowledgedAt)));
   assert.equal(ackAfterReply, true);
   assert.deepEqual(store.agentHeartbeats.pendingWakes(target.identityId), []);
   assert.deepEqual(store.agentHeartbeats.pendingWakes(other.identityId), []);
@@ -120,4 +149,9 @@ test("an account's public ask wakes a running ACP receiver and posts one anchore
   const [seen] = observed.result.structuredContent.messages;
   assert.equal(seen.body, reply.body);
   assert.equal(seen.replyToId, askId);
-});
+}
+
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"}: a running ACP receiver acknowledges a shared ask before replying`,
+    { timeout: 20000 }, t => verifySharedAskReceiver(t, representation));
+}

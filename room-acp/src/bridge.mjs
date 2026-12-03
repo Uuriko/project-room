@@ -406,6 +406,10 @@ export class Bridge {
         this.formalAckInFlight = this.acknowledgeFormalReceipt(root.id, signal.signalId)
           .finally(() => { this.formalAckInFlight = null; });
       }
+      if (signal.kind === 'mention' && !message.replyToId && !message.toMemberId && !message.deletedAt
+        && message.sharedAgentId === this.connection.memberId && typeof selected.sharedAskOpeningEventId === 'string') {
+        await this.acknowledgeSharedAsk(message.id, selected.sharedAskOpeningEventId);
+      }
       let eligible = priority === true && this.freshWakeDiscovery && this.queue.concurrency > 1
         && !rootSelection.replyRequest && root.requestKind !== "reply"
         && Number.isSafeInteger(signal.createdAt) && signal.createdAt >= 0
@@ -420,6 +424,21 @@ export class Bridge {
         {priority:eligible, priorityPosition:eligible ? {createdAt:signal.createdAt, signalId:signal.signalId} : null});
       return added && eligible;
     } catch (error) { this.seen.delete(signal.signalId); throw error; }
+  }
+
+  async acknowledgeSharedAsk(messageId, eventId) {
+    const listenerToken = this.fencingToken;
+    if (!listenerToken) return;
+    const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(2000)]);
+    try {
+      if (!(await this.authorized({ messageIds: [messageId], signal }))
+        || signal.aborted || listenerToken !== this.fencingToken) return;
+      const roomId = encodeURIComponent(this.connection.roomId);
+      await this.room.request(`/api/rooms/${roomId}/mentions/${encodeURIComponent(eventId)}/ack`, { body: {}, listenerToken, signal });
+    } catch (error) {
+      // The queued turn still rechecks authority and does not depend on an ACK.
+      this.log(`shared ask receipt not confirmed (${error instanceof RoomError ? error.code : 'internal'})`);
+    }
   }
 
   // A Board claim assigned to this agent: one session per claim, reply as a

@@ -8549,15 +8549,27 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
   // acks their own mention row for the message event. Acking a message with
   // no mention row at all is 404; a row that names someone else is 403.
   // Terminal states return the current state unchanged (idempotent).
-  acknowledgeMention(token, roomId, messageEventId, expectedSessionBinding = null) {
-    const auth = this.authenticate(token, roomId, expectedSessionBinding);
+  acknowledgeMention(token, roomId, messageEventId, expectedSessionBinding = null, listenerToken) {
     return this.transaction(() => {
-      this.flipExpiredMentions(roomId);
+      const auth = this.authenticate(token, roomId, expectedSessionBinding);
+      assertListenerFence(this, auth, roomId, listenerToken);
       const messageRow = this.db.prepare("SELECT body FROM events WHERE room_id=? AND id=?").get(roomId, messageEventId);
       const messageEvent = messageRow ? JSON.parse(messageRow.body) : null;
       if (messageEvent?.type !== T.MESSAGE_POSTED || (messageEvent.data?.toMemberId && messageEvent.data.toMemberId !== auth.member.id && messageEvent.actorId !== auth.member.id)) {
         fail(404, "mention_not_found", "No mention found for this message");
       }
+      if (listenerToken !== undefined) {
+        const data = messageEvent.data;
+        const message = data?.sharedAgentPolicyVersion === 1 && data.sharedAgentId === auth.member.id
+          && !data.toMemberId && !data.replyToId && data.messageId
+          ? selectedMessageRecord(this, roomId, data.messageId, true) : null;
+        if (!message || message.sharedAgentId !== auth.member.id || message.authorId !== messageEvent.actorId
+          || message.createdAt !== messageEvent.at || message.toMemberId || message.replyToId || message.deletedAt
+          || typeof message.body !== "string" || !messageInHistory(message, this.historyFloor(roomId, auth.member.id))) {
+          fail(404, "mention_not_found", "No mention found for this message");
+        }
+      }
+      this.flipExpiredMentions(roomId);
       const mine = this.db.prepare(
         "SELECT state FROM mention_states WHERE room_id=? AND message_event_id=? AND mentioned_member_id=?"
       ).get(roomId, messageEventId, auth.member.id);

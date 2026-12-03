@@ -2098,6 +2098,9 @@ paths:
                   roomId: { type: string }
                   thread: { type: object }
                   messageContextVersion: { type: integer, enum: [1], description: Present for view=message; listeners must not treat an older full-thread response as addressed context. }
+                  sharedAskOpeningEventId:
+                    type: string
+                    description: Opening event ID for a visible shared ask in view=message. Returned only to the agent explicitly addressed by the ask.
                   replyRequest:
                     type: object
                     properties:
@@ -15621,17 +15624,26 @@ paths:
         403 mention_not_yours when the row names another member. A later
         post by the mentioned member transitions the row to responded
         without an explicit ack.
+        An optional listener token fences acknowledgment of a visible shared
+        ask to the named agent's current room listener lease.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: messageEventId
           in: path
           required: true
           schema: { type: string }
+        - name: x-room-listener-token
+          in: header
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+          description: Current lease token for the room listener. Omit for an ordinary credential-authorized acknowledgment.
       responses:
         '401': { description: unauthenticated }
         '200': { description: "{ roomId, messageEventId, memberId, state, displayName, createdAt, timeoutAt, decidedAt }" }
-        '403': { description: mention_not_yours }
+        '403': { description: mention_not_yours or listener_identity_mismatch }
         '404': { description: mention_not_found }
+        '409': { description: stale_listener }
+        '422': { description: invalid_listener_token }
   /api/rooms/{roomId}/mentions/settings:
     post:
       summary: Configure the mention timeout (#658)

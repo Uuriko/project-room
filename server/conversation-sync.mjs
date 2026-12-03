@@ -328,7 +328,17 @@ export function readMessageContext(store, token, roomId, messageId, expectedSess
       ? {id:request.id, requesterId:request.requesterId, recipientId:request.recipientId, status:request.status,
         ...(request.recipientId === auth.member.id ? {firstAckPending:request.status === 'open'
           && request.acknowledgedAt == null && request.progressEventId == null} : {})} : null;
-    return withContentTrust({roomId, messageContextVersion:1, thread:stampThread({...message, replies:[]}, auth.member.id), ...(replyRequest ? {replyRequest} : {})});
+    const opening = auth.member.kind === 'agent' && message.sharedAgentId === auth.member.id
+      && !message.toMemberId && !message.replyToId && !message.deletedAt && typeof message.body === 'string'
+      ? store.db.prepare(`SELECT e.id FROM messages m JOIN events e ON e.room_id=m.room_id AND e.sequence=m.seq
+        WHERE m.room_id=? AND m.message_id=? AND length(CAST(e.body AS BLOB))<=131072
+        AND json_extract(e.body,'$.id')=e.id AND json_extract(e.body,'$.roomId')=e.room_id
+        AND json_extract(e.body,'$.type')='message.posted' AND json_extract(e.body,'$.actorId')=?
+        AND json_extract(e.body,'$.at')=? AND json_extract(e.body,'$.data.messageId')=m.message_id
+        AND json_extract(e.body,'$.data.sharedAgentId')=? AND json_extract(e.body,'$.data.sharedAgentPolicyVersion')=1`)
+        .get(roomId, message.id, message.authorId, message.createdAt, auth.member.id) : null;
+    return withContentTrust({roomId, messageContextVersion:1, thread:stampThread({...message, replies:[]}, auth.member.id),
+      ...(replyRequest ? {replyRequest} : {}), ...(opening ? {sharedAskOpeningEventId:opening.id} : {})});
   }));
 }
 

@@ -5569,7 +5569,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       if (route === "mention-ack" && req.method === "POST") {
         // #658: explicit mention acknowledgement. Member-only and
         // idempotent; acking someone else's mention is 403.
-        return json(res, 200, store.acknowledgeMention(selected.token, roomId, mentionEventId, fence));
+        return json(res, 200, store.acknowledgeMention(selected.token, roomId, mentionEventId, fence, req.headers["x-room-listener-token"]));
       }
       if (route === "mention-settings" && req.method === "POST") {
         // #658: owner-only mention timeout override for the room.
