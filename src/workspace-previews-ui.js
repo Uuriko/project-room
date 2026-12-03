@@ -68,13 +68,15 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         </section>
         <section id="workspace-panel-preview" role="tabpanel" aria-labelledby="workspace-tab-preview" hidden>
           <div class="workspace-preview-tools">
-            <div role="group" aria-label="Preview width">
+            <div class="workspace-frame-width" role="group" aria-label="Preview width">
               <button type="button" class="button ghost" data-frame-width="fit" aria-pressed="true">Fit</button>
               <button type="button" class="button ghost" data-frame-width="phone" aria-pressed="false">Phone</button>
             </div>
             <button type="button" class="button ghost" data-pin-mode aria-pressed="false">Pin a point</button>
             <button type="button" class="button ghost" data-remove-pin hidden>Remove point</button>
-            <span data-pin-description class="form-hint" role="status"></span>
+            <span data-pin-description class="form-hint" role="status">
+              <span data-pin-summary aria-hidden="true"></span><span data-pin-geometry class="sr-only"></span>
+            </span>
           </div>
           <div class="workspace-frame-box">
             <div data-pin-surface hidden></div>
@@ -158,12 +160,16 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
   const pinMode = previewPanel.querySelector("[data-pin-mode]");
   const pinSurface = previewPanel.querySelector("[data-pin-surface]");
   const removePin = previewPanel.querySelector("[data-remove-pin]");
-  const pinDescription = previewPanel.querySelector("[data-pin-description]");
+  const pinSummary = previewPanel.querySelector("[data-pin-summary]");
+  const pinGeometry = previewPanel.querySelector("[data-pin-geometry]");
   let point = "";
   function setPinMode(armed) {
     pinSurface.hidden = !armed;
     pinMode.setAttribute("aria-pressed", String(armed));
-    pinDescription.textContent = armed ? "Click a point in the preview, or press Escape to cancel." : point;
+    pinMode.hidden = Boolean(point);
+    if (armed) pinSummary.textContent = "Click a point · Esc to cancel";
+    else if (!point) pinSummary.textContent = "";
+    pinGeometry.textContent = armed ? "Click a point in the preview, or press Escape to cancel." : point;
   }
   function clearPoint() {
     point = "";
@@ -199,6 +205,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     const y = percent((event.clientY - rect.top) / rect.height);
     point = `Preview point: ${x}% from left, ${y}% from top of the ${frame.clientWidth} × ${frame.clientHeight} CSS px viewport.`;
     removePin.hidden = false;
+    pinSummary.textContent = `Point attached · ${frame.clientWidth} × ${frame.clientHeight}`;
     linkStatus.textContent = "";
     linkFallback.hidden = true;
     linkFallback.value = "";
@@ -229,7 +236,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     }
   }
 
-  function choosePanel(name) {
+  function choosePanel(name, available = true) {
     if (activePanel !== name) {
       setPinMode(false);
       linkFallback.hidden = true;
@@ -240,7 +247,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
       const active = tab.dataset.workspaceTab === name;
       tab.setAttribute("aria-selected", String(active));
       tab.tabIndex = active ? 0 : -1;
-      document.getElementById(tab.getAttribute("aria-controls")).hidden = !active || tabs.hidden;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden = !active || !available;
     }
   }
   function showPreview(current, session) {
@@ -390,7 +397,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     frameDigest = null; changeGeneration++; outputGeneration++;
     renderedChanges = null; renderedOutput = null;
     tabs.hidden = true;
-    choosePanel("preview");
+    choosePanel("preview", false);
     output.textContent = ""; outputStatus.textContent = "";
     latest.hidden = true; openLive.hidden = true; copyLink.hidden = true; copyForAgent.hidden = true; addToThread.hidden = true; linkFallback.hidden = true; linkStatus.textContent = "";
     primary.replaceChildren(); peer.replaceChildren(); peer.hidden = true;
@@ -452,11 +459,12 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         return;
       }
       if (!current) return;
-      tabs.hidden = false;
       for (const tab of tabButtons) {
         tab.hidden = tab.dataset.workspaceTab === "changes" ? !current.patchDigest
           : tab.dataset.workspaceTab === "output" ? !current.outputDigest : false;
       }
+      tabs.hidden = tabButtons.filter(tab => !tab.hidden).length === 1;
+      previewPanel.setAttribute("role", tabs.hidden ? "region" : "tabpanel");
       const activeTab = tabButtons.find(tab => tab.dataset.workspaceTab === activePanel);
       choosePanel(activeTab.hidden ? "preview" : activePanel);
       copyLink.hidden = false;

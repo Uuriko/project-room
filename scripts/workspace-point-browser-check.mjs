@@ -46,6 +46,8 @@ test("a signed-in human returns a point from a sandboxed publication to its orig
   await page.locator("#thread-title").waitFor();
   await page.getByRole("button", { name: "Workspace", exact: true }).click();
   await page.locator(`[data-preview-id="${id}"]`).click();
+  assert.equal(await page.getByRole("tablist", { name: "Attempt views" }).count(), 0);
+  await page.getByRole("region", { name: "Preview", exact: true }).waitFor();
   const frame = page.frameLocator(".workspace-frame-box iframe");
   await frame.getByRole("button", { name: "Accept revision" }).waitFor();
   const directory = process.env.ROOM_POINT_EVIDENCE_DIR;
@@ -63,8 +65,10 @@ test("a signed-in human returns a point from a sandboxed publication to its orig
   const surface = page.locator("[data-pin-surface]");
   const bounds = await surface.boundingBox();
   await surface.click({ position: { x: target.x - bounds.x + target.width / 2, y: target.y - bounds.y + target.height / 2 } });
-  const point = await page.locator("[data-pin-description]").textContent();
+  const point = await page.locator("[data-pin-geometry]").textContent();
   assert.match(point, /^Preview point: [\d.]+% from left, [\d.]+% from top of the \d+ × \d+ CSS px viewport\.$/u);
+  assert.equal(await page.getByRole("button", { name: "Pin a point" }).count(), 0);
+  assert.equal(await page.locator("[data-pin-summary]").textContent(), `Point attached · ${phone.width} × ${phone.height}`);
   await page.getByLabel("Instruction for this version").fill("Increase the accept button's spacing.");
   await shot("note");
   if (directory) await writeFile(join(directory, "measurements.json"), JSON.stringify({ fit, phone, point }, null, 2));
