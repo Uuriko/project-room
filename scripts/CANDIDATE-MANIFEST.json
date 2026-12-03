@@ -160,7 +160,7 @@
     "src/reply-requests.js": "sha256:c192778806bd68383c323989983bf2f868a3f70330475811117ce4731fe367c4",
     "src/request-access.js": "sha256:4d2714b80d5530b94ccd3cfd21780bc3461e8b15fb986eb90c3bfd68d8859d5b",
     "src/result-availability.js": "sha256:62c352ecf523344df2539262a26c66a312d00089cda3f241dcf276993d069638",
-    "src/result-comparison.js": "sha256:c42ae56f1ae269a8404597bf99077a0b97fa8f799626f4091aa5737af8e67023",
+    "src/result-comparison.js": "sha256:b0413b1cbc022e35fc77dfd477766dd60dd16ec0fe7ca71ddc082e3c295e4f8c",
     "src/result-feedback.js": "sha256:c97402e2f9bb3ac3683d0da34598835f13d3afaf0d9b5fcbe3e84ec417b72237",
     "src/result-reader.js": "sha256:652c2d17cd345e2610f26cc8bf13c9771f91283150f525cfea8f7dbbf4e87636",
     "src/return-brief.js": "sha256:60fe009414d994d445baca3e7c36b36c8b6fce6490c7a0e0ab38bd674371e712",
@@ -198,8 +198,8 @@
     "src/workspace-diff-parser.js": "sha256:5b14a2e51bea66139855f64f426776ef87267330495c7b929590518855972f06",
     "src/workspace-navigation.js": "sha256:9b36dd33d00c0015b61fdb2aeafdf22583658d9f04c758fca72e56233589aa4a",
     "src/workspace-previews-ui.js": "sha256:bf0d319d9a7830f45fc916582acbba9187e66f19e7b733a096ee8656ada6ffd5",
-    "strings/en.js": "sha256:fe30bf4eb53c5ca7f6e32211e585422c28382188f14bb6bfc530bb4b6df72d02",
-    "strings/en.json": "sha256:de5b85f5ffa1914c172a946d3f23d487ce7a4bff86bde09e9c39574822244c9a"
+    "strings/en.js": "sha256:b823c00246cba2fdf956a023a6a5310fd7a77980a5f52fa09bdd26cfc0cf57c9",
+    "strings/en.json": "sha256:818eee56ae3f4b1ac82c37160afbc9f3f8e5743dae11e457f3757201ae5f0695"
   },
   "deployment": {
     ".github/workflows/deploy-prod.yml": "sha256:aee5a959e01e571b70b634ce65f1aec49e6c03c812ffafd76bcb2f6bfb6157df",
