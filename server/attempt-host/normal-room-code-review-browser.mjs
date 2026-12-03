@@ -84,8 +84,10 @@ for (const width of [320, 1280]) {
     async function start(enabled, port = 0) {
       const env = enabled ? { ROOM_CODE_REVIEW_ENABLED: "1" } : {};
       const runtime = process.env.ROOM_CODE_REVIEW_PACKAGE_PATH;
-      const packagedAssets = runtime ? { assetRoot: pathToFileURL(`${runtime}/`) } : {};
-      const current = createRoomServer(defaultServerArgs({ store, env, streamInterval: 60, ...packagedAssets }));
+      const root = runtime && pathToFileURL(`${runtime}/`);
+      const boot = root ? (await import(new URL("server/boot-options.mjs", root))).defaultServerArgs : defaultServerArgs;
+      const serve = root ? (await import(new URL("server/http.mjs", root))).createRoomServer : createRoomServer;
+      const current = serve(boot({ store, env, streamInterval: 60 }));
       await new Promise((resolve, reject) => current.listen(port, "127.0.0.1", resolve).once("error", reject));
       return current;
     }
