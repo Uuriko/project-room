@@ -18,6 +18,14 @@ committed properties) is WAVE-400's lane — different job, no overlap.
 | `tests/chaos/harness.selftest.test.js` | The runner's own contract: deterministic seeds, expected rejections counted, unexpected errors fail, broken models reported with reproduction. |
 | `tests/chaos/harness.mjs`, `tests/chaos/seeded-random.mjs` | The runner and PRNG (not tests; not discovered by `node --test`). |
 
+## Shared delivery conformance
+
+The shared-ask suite exercises two independent observations a sender can make. A chosen agent can explicitly acknowledge the ask, publicly answer it, do both in either order, or do neither. From each of those four states the suite tries seven actions against the real store, including a wrong-seat acknowledgment and a retry addressed to a different seat. Each step checks the sender's acknowledgment view, the recorded response state, wake recipients, journal advancement, and a second pending ask for the same agent. The suite runs those 28 state/action pairs on each supported SQLite representation.
+
+This adapts the transition-coverage and independent-key testing approach in [VibeStack's conformance runner](https://github.com/lalalune/vibestack/blob/2d2d21ba431ec35a16a1ca746d8bdba85d3cea11/packages/vibestack/src/conformance.ts). The Room test is an original Node test using its existing shared-ask fixture. VibeStack is [MIT licensed](https://github.com/lalalune/vibestack/blob/2d2d21ba431ec35a16a1ca746d8bdba85d3cea11/LICENSE).
+
+Run `node --test tests/shared-agent-ask.test.mjs`. To replay a particular starting state, run, for example, `node --test --test-name-pattern="normalized shared delivery after answer matches" tests/shared-agent-ask.test.mjs`. This bounded model covers serialized delivery operations. Host liveness and simultaneous database writers need separate tests.
+
 ## How to run
 
 ```sh

@@ -80,6 +80,65 @@ for (const representation of [null, "normalized-current-v1"]) {
     assert.deepEqual(f.acknowledged(), []);
   });
 
+  // A public answer and an explicit acknowledgment are independent observations.
+  // Replay the shortest journey to each combination, then try each accepted and refused action.
+  for (const prefix of [[], ["ack"], ["answer"], ["ack", "answer"]]) {
+    test(`${label} shared delivery after ${prefix.join(" then ") || "opening"} matches each transition`, t => {
+      const f = setup(t, representation);
+      const sibling = f.send();
+      const moves = ["ack", "answer", "private-answer", "bystander-answer", "wrong-ack", "retry", "retarget"];
+      for (const move of moves) {
+        const id = `ask-${move}`;
+        const command = { ...f.command, id: `post-${id}`, data: { ...f.command.data, messageId: id } };
+        const opened = f.send(command);
+        const expected = { ack: false, answer: false };
+        const trace = [...prefix, move];
+        for (const [step, action] of trace.entries()) {
+          const before = f.store.headSequence(roomId);
+          const responseId = `reply-${move}-${step}`;
+          switch (action) {
+            case "ack":
+              f.store.acknowledgeMention(f.targetKey, roomId, opened.event.id);
+              expected.ack = true;
+              break;
+            case "answer":
+              f.reply(f.targetKey, responseId, { replyToId: id });
+              expected.answer = true;
+              break;
+            case "private-answer":
+              f.reply(f.targetKey, responseId, { replyToId: id, toMemberId: "owner" });
+              break;
+            case "bystander-answer":
+              f.reply(f.otherKey, responseId, { replyToId: id });
+              break;
+            case "wrong-ack":
+              assert.throws(() => f.store.acknowledgeMention(f.otherKey, roomId, opened.event.id), { code: "mention_not_yours" });
+              break;
+            case "retry": {
+              const receipt = f.send(command);
+              assert.equal(receipt.duplicate, true);
+              assert.equal(receipt.event.id, opened.event.id);
+              break;
+            }
+            case "retarget":
+              assert.throws(() => f.send({ ...command, data: { ...command.data, sharedAgentId: otherId } }), { code: "idempotency_conflict" });
+              break;
+          }
+          const witness = `${label}: open → ${trace.slice(0, step + 1).join(" → ")}`;
+          const state = expected.answer ? "responded" : expected.ack ? "acknowledged" : "delivered";
+          assert.deepEqual(f.mentionRows(opened.event.id), [{ memberId: targetId, state }], witness);
+          assert.deepEqual(f.acknowledged([id, f.askId]).map(row => [row.messageId, row.memberId]),
+            expected.ack ? [[id, targetId]] : [], witness);
+          assert.deepEqual(f.mentionRows(sibling.event.id), [{ memberId: targetId, state: "delivered" }], witness);
+          assert.equal(f.wakes(targetId).filter(wake => wake.messageId === id).length, 1, witness);
+          assert.deepEqual(f.wakes(otherId), [], witness);
+          const createsReply = ["answer", "private-answer", "bystander-answer"].includes(action);
+          assert.equal(f.store.headSequence(roomId), before + (createsReply ? 1 : 0), witness);
+        }
+      }
+    });
+  }
+
   test(`${label} restores a faulted shared activity row for only the selected agent`, t => {
     const f = setup(t, representation);
     f.store.db.exec(`CREATE TEMP TRIGGER fail_shared_activity BEFORE INSERT ON activity_events
