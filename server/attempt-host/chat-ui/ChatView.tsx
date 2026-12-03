@@ -40,6 +40,7 @@ type ChatViewProps = {
   draftScope?: string;
   placeholder?: string;
   roomTitle?: string;
+  sharedAsk?: boolean;
   compact?: boolean;
   canSend?: boolean;
   onSend: (message: string, seatId?: string) => void | Promise<void>;
@@ -75,7 +76,7 @@ function saveTabValue(key: string, draft: string) {
 const chatDraftKey = (scope: string, seatId: string) => JSON.stringify(["room-chat-draft", scope, seatId]);
 export function clearChatDraft(scope: string, seatId: string) { saveTabValue(chatDraftKey(scope, seatId), ""); }
 
-function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, roomTitle, compact, onDraftChange, onSend }: {
+function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, roomTitle, sharedAsk, compact, onDraftChange, onSend }: {
   agent: string;
   host?: string;
   distinguishHost: boolean;
@@ -86,6 +87,7 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   unavailable?: string;
   placeholder?: string;
   roomTitle?: string;
+  sharedAsk?: boolean;
   compact?: boolean;
   onDraftChange: (draft: string) => void;
   onSend: ChatViewProps["onSend"];
@@ -123,11 +125,11 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   return <BuzzComposer
     value={draft}
     label={roomTitle ? `Message room ${roomTitle}` : `Message to ${label}`}
-    submitLabel={roomTitle ? "Post to room" : `Send to ${label}`}
+    submitLabel={roomTitle ? "Post to room" : sharedAsk ? `Ask ${label} in room` : `Send to ${label}`}
     placeholder={placeholder}
     context={compact ? undefined : context}
     tools={compact && scope}
-    submitText={roomTitle ? "Post to room" : compact ? "Send" : undefined}
+    submitText={roomTitle ? "Post to room" : sharedAsk ? "Ask in room" : compact ? "Send" : undefined}
     trailingTool={roomTitle ? undefined : recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}
     sendDisabled={!canSend}
@@ -244,6 +246,7 @@ function ChatConversation({
   canSend = task === null,
   placeholder,
   roomTitle,
+  sharedAsk,
   compact,
   onSend,
   onOpen,
@@ -345,6 +348,7 @@ function ChatConversation({
         onDraftChange={draft => writeDraft(draftKey, draft)}
         placeholder={placeholder}
         roomTitle={roomTitle}
+        sharedAsk={sharedAsk}
         compact={compact}
         canSend={canSend && !recipientUnavailable}
         unavailable={!task && recipientUnavailable

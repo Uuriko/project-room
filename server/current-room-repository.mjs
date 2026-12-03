@@ -790,7 +790,7 @@ function commandContextFromHead(store,roomId,command,head,b,{readMessage,readWor
   // Mention labels include display/identity aliases and longest-match ties.
   // Only that semantic path needs the full roster; never infer its actor from
   // caller-supplied command fields. Live and durable replay pass trusted actors.
-  const fullRoster=command.type==='message.posted'&&typeof command.data.body==='string'&&command.data.body.includes('@');
+  const fullRoster=command.type==='message.posted'&&!command.data.sharedAgentId&&typeof command.data.body==='string'&&command.data.body.includes('@');
   const state=emptyRoomState();
   state.members=fullRoster?currentAuthorityFromHead(db,roomId,head,b).members:currentMemberAuthorityFromHead(db,roomId,head,b,actorId).members;
   const keys=db.prepare("SELECT domain,record_key FROM current_room_record_proofs WHERE room_id=? AND domain IN ('metadata','shape') AND present=1 ORDER BY domain,record_key LIMIT 33").all(roomId);
@@ -878,7 +878,7 @@ function commandContextFromHead(store,roomId,command,head,b,{readMessage,readWor
     const channel=readCurrentRecord(db,roomId,'channels',id,b);if(channel!==undefined)state.channels[id]=channel;
   }
   if(!fullRoster) {
-    const ids=new Set([actorId,state.room.ownerId,assistant?.coordinatorMemberId,command.data.memberId,command.data.toMemberId,
+    const ids=new Set([actorId,state.room.ownerId,assistant?.coordinatorMemberId,command.data.memberId,command.data.toMemberId,command.data.sharedAgentId,
       command.data.accountableMemberId,command.data.verifierMemberId,command.data.humanDecisionMakerId,command.data.producerId]);
     for(const source of messages.values()){ids.add(source.value.authorId);ids.add(source.value.toMemberId);}
     for(const request of Object.values(state.replyRequests??{})){ids.add(request.requesterId);ids.add(request.recipientId);}

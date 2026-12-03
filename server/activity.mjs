@@ -181,9 +181,12 @@ function applyActivityFanOut(store, roomId, state, senderId, command, incoming, 
     const data = command.data ?? {};
     const messageId = data.messageId || incoming.id;
     const body = typeof data.body === "string" ? data.body : "";
-    const identityNames = body.includes("@") ? identityNamesFor(store, roomId) : {};
+    const sharedAgentId = incoming.data.sharedAgentPolicyVersion === 1 ? data.sharedAgentId : null;
+    const identityNames = !sharedAgentId && body.includes("@") ? identityNamesFor(store, roomId) : {};
     const recipients = new Map(); // userId -> { type, threadId }
-    for (const target of resolveMentionTargetsInText(members, identityNames, body, senderId)) {
+    const targets = sharedAgentId ? [sharedAgentId]
+      : resolveMentionTargetsInText(members, identityNames, body, senderId);
+    for (const target of targets) {
       recipients.set(target, { type: "mention", threadId: "" });
     }
     let threadRootId = "";

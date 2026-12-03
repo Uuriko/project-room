@@ -743,7 +743,7 @@ const shapes = {
   [T.MEMBER_STATUS_UPDATED]: "memberId message",
   [T.NOTIFICATION_PREFERENCES_SET]: "preferences",
   [T.MEMBER_MUTE_SET]: "memberId muted",
-  [T.MESSAGE_POSTED]: `messageId body channelId workItemId replyToId toMemberId packetId basisRevision allowOlderBasis alsoSendToChannel kind poll ${REPLY_FIELDS.join(" ")}`,
+  [T.MESSAGE_POSTED]: `messageId body channelId workItemId replyToId toMemberId sharedAgentId packetId basisRevision allowOlderBasis alsoSendToChannel kind poll ${REPLY_FIELDS.join(" ")}`,
   [T.MESSAGE_EDITED]: "messageId body expectedMessageRevision",
   [T.MESSAGE_DELETED]: "messageId expectedMessageRevision reason",
   [T.REPLY_REQUEST_CANCELLED]: "requestMessageId expectedRequestRevision reason",
@@ -885,6 +885,10 @@ export function validateCommand(command) {
   if (Buffer.byteLength(JSON.stringify(command)) > commandLimit) fail(413, "too_large", "Command is too large");
   if (command.type === T.MESSAGE_POSTED) {
     try { replyPostMode(command.data); } catch (error) { fail(422, "invalid_command", error.message); }
+    if (Object.hasOwn(command.data, "sharedAgentId") && (!validId(command.data.sharedAgentId)
+      || Object.keys(command.data).some(key => !["messageId", "body", "channelId", "sharedAgentId"].includes(key))
+      || !validId(command.data.messageId) || !validId(command.data.channelId)))
+      fail(422, "invalid_command", "A shared ask needs one agent and a top-level room message");
   }
   // F2: every new owner decision must cite the public room message carrying
   // its rationale. The reducer validates the cited message when present so
@@ -1025,6 +1029,7 @@ const workSessionsNext = (roomId, sessions) => {
 // plan-squads: @squad/<name> also wakes agent members of the squad when db is passed.
 function agentWakeTargets(state, senderMemberId, data, db = null, roomId = "") {
   const members = state?.members ?? {};
+  if (data?.sharedAgentId) return new Map([[data.sharedAgentId, "mention"]]);
   const targets = new Map();
   const body = typeof data?.body === "string" ? data.body : "";
   const identityNames = db && body.includes("@") ? identityNamesForRoom(db, roomId) : {};
@@ -6389,14 +6394,14 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       const room = this.room(roomId);
       // PRIV-2: a since_join reader sees no thread rooted before their join.
       const floor = this.historyFloor(roomId, auth.member.id);
-      // Archived messages live only in the messages table; a DM there is shown to its parties only.
-      const archived = archivedThreadRecords(this.db, roomId, messageId)
-        .filter(m => !m.toMemberId || m.authorId === auth.member.id || m.toMemberId === auth.member.id);
+      const visible = message => message && (!message.toMemberId || message.authorId === auth.member.id
+        || message.toMemberId === auth.member.id) && messageInHistory(message, floor);
+      const archived = archivedThreadRecords(this.db, roomId, messageId);
       const root = room.state.messages.find(m => m.id === messageId) ?? archived.find(m => m.id === messageId);
-      if (!root || !messageInHistory(root, floor)) fail(404, "message_not_found", "Message not found");
+      if (!visible(root)) fail(404, "message_not_found", "Message not found");
       const byParent = new Map();
       for (const m of [...archived, ...room.state.messages]) {
-        if (!m.replyToId || !messageInHistory(m, floor)) continue;
+        if (!m.replyToId || !visible(m)) continue;
         if (!byParent.has(m.replyToId)) byParent.set(m.replyToId, []);
         byParent.get(m.replyToId).push(m);
       }
@@ -7335,6 +7340,9 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       if (command.privateDecisionReason !== undefined &&
         (auth.member.kind !== "human" || !auth.account || auth.kind !== "session"))
         fail(403, "private_decision_forbidden", "Sign in as the designated decision maker");
+      const sharedAgentId = command.type === T.MESSAGE_POSTED ? command.data.sharedAgentId : null;
+      if (sharedAgentId && (auth.kind !== "session" || auth.credentialScope !== "account-session" || auth.member.kind !== "human"))
+        fail(403, "shared_ask_account_required", "Sign in as a human to ask an agent in the room");
       const firstAck = command.type === T.REPLY_REQUEST_PROGRESSED
         && Object.hasOwn(command.data, "ifUnacknowledgedContextEventId");
       const exactProgress = command.type === T.REPLY_REQUEST_PROGRESSED
@@ -7471,6 +7479,15 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         command = { ...command, data };
       }
       room = prepareMessageCommand(this, roomId, room, command, auth.member.id);
+      if (sharedAgentId) {
+        const agent = ownMember(room.state.members, sharedAgentId);
+        const revoked = this.db.prepare(`SELECT 1 FROM identity_links l JOIN agent_identities i ON i.identity_id=l.identity_id
+          WHERE l.room_id=? AND l.member_id=? AND i.revoked_at IS NOT NULL LIMIT 1`).get(roomId, sharedAgentId);
+        if (!agent || agent.active === false || agent.kind !== "agent" || revoked
+          || firstBlockedWakeTarget(room.state, auth.member.id, [sharedAgentId])
+          || !mayWake(this.db, room.state, roomId, auth.member.id, sharedAgentId))
+          fail(409, "shared_ask_unavailable", "This agent cannot be asked in the room");
+      }
       if (command.type === T.MESSAGE_POSTED && typeof command.data.toMemberId === "string" && command.data.toMemberId) {
         // DMs are open by default: only an explicit denial (blocked /
         // rejected / revoked) refuses. Runs before the event is built, so a
@@ -7654,6 +7671,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
             // response arrived on. See ANSWER_CREDENTIALS in src/reply-requests.js.
             ...(requestMode === "respond" ? { answerCredential: auth.kind === "session" && auth.credentialScope === "account-session"
               && auth.account && auth.member.kind === "human" ? "account_session" : "room_credential" } : {}) }
+          : sharedAgentId ? { ...command.data, sharedAgentPolicyVersion: 1 }
           : pinEvent ? { ...command.data, pinDmPartyPolicyVersion: PIN_DM_PARTY_POLICY_VERSION }
           // Server-derived: new proposals are admitted under the item-scoped
           // write grant policy (#5960); proposals recorded before it carry no
@@ -7843,7 +7861,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         // client's projection being fresh. Reply-based continuations stay
         // client-routed. Eligible posts and their derived run commit atomically;
         // storage failure rolls both back for an exact-command retry.
-        if (command.type === T.MESSAGE_POSTED && !command.data.toMemberId && !command.data.replyToId)
+        if (command.type === T.MESSAGE_POSTED && !command.data.toMemberId && !command.data.replyToId && !command.data.sharedAgentId)
           invokeFromPlainPost(this, roomId, state, auth.member, command.data, command.data.messageId);
         if (incoming.type === T.MESSAGE_EDITED) {
           invalidateEditedAssistantInput(this.db, roomId, incoming.data.messageId, this.now());
@@ -7886,7 +7904,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
           : clarified ? { id: clarified.id, recipientId: clarified.recipientId, opening: false } : null;
         wakeDelivery = this.maybeWakeOnMention(roomId, state, auth.member.id, command.data, incoming.id, formal);
         state = this.resumeRoundLimitPauses(roomId, state, auth.member.id, incoming, sequence);
-        this.humanPush.notifyPosted({
+        if (!command.data.sharedAgentId) this.humanPush.notifyPosted({
           roomId, state, senderMemberId: auth.member.id,
           body: command.data.body, toMemberId: command.data.toMemberId,
           messageId: command.data.messageId || incoming.id, sequence, eventId: incoming.id
@@ -8033,7 +8051,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       // those repeats reuse the first verified read until the first write.
       reuseMemberAuthority: true,
       maxRecords: command.type === T.ROOM_PUBLIC_PAGE_SET && command.data.enabled === true || command.type === T.MEMBER_ADDED || command.type === T.MEMBER_ACCESS_CHANGED && command.data.active === true
-        || command.type === T.MESSAGE_POSTED && typeof command.data.body === "string"
+        || command.type === T.MESSAGE_POSTED && !command.data.sharedAgentId && typeof command.data.body === "string"
         && command.data.body.includes("@") || command.privateDecisionReason?.includes("@") ? 1024
         : command.type === T.CHANNEL_CREATED || command.type === T.MESSAGE_POSTED || command.privateDecisionReason !== undefined ? 512 : 200
     }));
@@ -8129,7 +8147,9 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
   // skipped; the post still stands. The room event cap is unchanged.
   resumeRoundLimitPauses(roomId, state, senderMemberId, messageEvent, sequence) {
     const body = typeof messageEvent?.data?.body === "string" ? messageEvent.data.body : "";
-    const mentioned = new Set(resolveMentionTargetsInText(state.members ?? {}, body.includes("@") ? identityNamesForRoom(this.db, roomId) : {}, body, senderMemberId));
+    const sharedAgentId = messageEvent?.data?.sharedAgentId;
+    const mentioned = new Set(sharedAgentId ? [sharedAgentId]
+      : resolveMentionTargetsInText(state.members ?? {}, body.includes("@") ? identityNamesForRoom(this.db, roomId) : {}, body, senderMemberId));
     const dmId = typeof messageEvent?.data?.toMemberId === "string" ? messageEvent.data.toMemberId : "";
     let next = state;
     let seq = sequence;
@@ -8277,7 +8297,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       const answered = pending.find(row => {
         let parsed = null;
         try { parsed = JSON.parse(row.body); } catch { parsed = null; }
-        return (parsed?.data?.messageId || row.eventId) === replyToId;
+        return (parsed?.data?.messageId || row.eventId) === replyToId
+          && (parsed?.data?.sharedAgentPolicyVersion !== 1 || !data.toMemberId);
       });
       if (answered) this.db.prepare(
         `INSERT INTO mention_observations(room_id,message_event_id,mentioned_member_id,acknowledged,responded_at)
@@ -8315,14 +8336,18 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       }
     }
     const body = typeof data.body === "string" ? data.body : "";
-    if (!body.includes("@")) return [];
+    if (!data.sharedAgentId && !body.includes("@")) return [];
     const members = state?.members ?? {};
-    const identityNames = identityNamesForRoom(this.db, roomId);
     const timeoutMs = this.mentionTimeoutMsFor(roomId);
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO mention_states
        (room_id,message_event_id,mentioned_member_id,state,created_at,timeout_at,decided_at)
        VALUES(?,?,?,?,?,?,NULL)`);
+    if (data.sharedAgentId) {
+      insert.run(roomId, eventId, data.sharedAgentId, "delivered", nowMs, nowMs + timeoutMs);
+      return [];
+    }
+    const identityNames = identityNamesForRoom(this.db, roomId);
     const toMemberId = typeof data.toMemberId === "string" ? data.toMemberId : "";
     for (const memberId of resolveMentionTargetsInText(members, identityNames, body, senderMemberId)) {
       if (toMemberId && toMemberId !== memberId) continue;

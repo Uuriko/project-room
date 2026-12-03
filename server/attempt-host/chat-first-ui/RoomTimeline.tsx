@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { RoomClient } from "../../../src/client.js";
 
-type Message = { id: string; body: string; authorId: string; createdAt: string; deletedAt?: string };
+type Message = { id: string; body: string; authorId: string; createdAt: string; deletedAt?: string;
+  sharedAgentId?: string; replyToId?: string; toMemberId?: string };
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
 export function RoomTimeline({ client, sequence, name }: {
@@ -19,7 +20,7 @@ export function RoomTimeline({ client, sequence, name }: {
     const current = () => active && session === client.session && generation === client.generation && client.ownsAccountSession();
     void client.conversation({ channelId: "general", limit: 32, fresh: true }).then(result => {
       if (!current()) return;
-      const window = result.messages.filter((message: Message) => !message.deletedAt && typeof message.body === "string");
+      const window = result.messages.filter((message: Message) => !message.deletedAt && !message.toMemberId && typeof message.body === "string");
       setMessages(window);
       setFailed(false);
     }).catch(() => { if (current()) setFailed(true); });
@@ -33,15 +34,34 @@ export function RoomTimeline({ client, sequence, name }: {
     }
   }, [messages]);
 
+  const asks = new Map(messages?.filter(message => message.sharedAgentId).map(message => [message.id, message.sharedAgentId]));
+  const replies = new Map<string, Message[]>();
+  const attached = new Set<string>();
+  for (const message of messages ?? []) {
+    const parent = message.replyToId;
+    if (!parent || asks.get(parent) !== message.authorId) continue;
+    const thread = replies.get(parent) ?? [];
+    thread.push(message);
+    replies.set(parent, thread);
+    attached.add(message.id);
+  }
+
   return <div className="room-live-timeline" data-room-timeline onScroll={event => {
     const node = event.currentTarget;
     reachedEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
   }}>
     {failed && <p className="room-live-empty" role="status">Conversation unavailable. <button type="button" onClick={() => setReload(value => value + 1)}>Retry</button></p>}
     {messages ? <ol aria-label="Room messages">
-      {messages.map(message => <li key={message.id}>
+      {messages.filter(message => !attached.has(message.id)).map(message => <li key={message.id}>
         <header><strong>{name(message.authorId)}</strong><time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time></header>
         <p>{message.body}</p>
+        {message.sharedAgentId && <div className="room-shared-ask">
+          <span>Asked {name(message.sharedAgentId)}</span>
+          {replies.get(message.id)?.map(reply => <div key={reply.id} className="room-shared-reply">
+            <header><strong>Reply from {name(reply.authorId)}</strong><time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
+            <p>{reply.body}</p>
+          </div>)}
+        </div>}
       </li>)}
       <li ref={end} aria-hidden="true" />
     </ol> : !failed && <p className="room-live-empty">Loading conversation…</p>}

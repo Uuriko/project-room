@@ -200,7 +200,9 @@ function readConversationSelection(store, token, roomId, { limit = 50, cursor = 
     // This is observed context, not execution permission; page reads do no
     // extra mention work and an implicit reply needs no roster/alias lookup.
     const addressing = messageId === null || !resolveAddressing ? null : { explicitlyMentioned: false };
-    if (addressing && typeof messages[0]?.body === "string" && messages[0].body.includes("@")) {
+    if (addressing && messages[0]?.sharedAgentId) {
+      addressing.explicitlyMentioned = messages[0].sharedAgentId === auth.member.id && !messages[0].deletedAt;
+    } else if (addressing && typeof messages[0]?.body === "string" && messages[0].body.includes("@")) {
       // Mention resolution needs fresh membership, not hydrated conversation or work history.
       const message = messages[0], members = store.roomAuthority(roomId).members;
       addressing.explicitlyMentioned = ((!message.toMemberId || message.toMemberId === auth.member.id)

@@ -13,8 +13,9 @@ import { exactResultHref } from "../../../src/record-link.js";
 
 type MessageData = { messageId: string; body: string; channelId: "general" };
 type MessageCommand = { id: string; type: "message.posted"; data: MessageData &
-  ({ requestKind?: never; toMemberId?: never } | { toMemberId: string; replyToId: null; requestKind: "reply" }) };
-type Audience = "room" | "agent";
+  ({ requestKind?: never; toMemberId?: never; sharedAgentId?: string }
+   | { toMemberId: string; replyToId: null; requestKind: "reply"; sharedAgentId?: never }) };
+type Audience = "room" | "shared" | "agent";
 type View = {
   title: string; agents: ChatAgent[]; scope: string; canSend: boolean; sequence: number;
   name: ReturnType<typeof createMemberDisplayNames>;
@@ -32,7 +33,8 @@ function readPending(key: string): MessageCommand | undefined {
     if (command?.type !== "message.posted" || !uuid.test(command.id) || !data ||
       !uuid.test(data.messageId) || typeof data.body !== "string" || !data.body.trim() ||
       data.channelId !== "general" || Object.keys(command).length !== 3) return;
-    if (Object.keys(data).length === 3 || (data.requestKind === "reply" && typeof data.toMemberId === "string" &&
+    if (Object.keys(data).length === 3 || (Object.keys(data).length === 4 && typeof data.sharedAgentId === "string" && data.sharedAgentId)
+      || (data.requestKind === "reply" && typeof data.toMemberId === "string" &&
       data.replyToId === null && Object.keys(data).length === 6)) return command;
   } catch { /* Tab storage is optional. */ }
 }
@@ -106,7 +108,7 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
         if (current.current) {
           const saved = readPending(pendingKey(current.current.scope));
           setPending(saved);
-          setAudience(saved?.data.requestKind === "reply" ? "agent" : "room");
+          setAudience(saved?.data.requestKind === "reply" ? "agent" : saved?.data.sharedAgentId ? "shared" : "room");
         }
       } catch { if (active) setStatus("Room unavailable."); }
     })();
@@ -122,7 +124,8 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
   useLayoutEffect(() => {
     if (!focusAudience.current || pending) return;
     focusAudience.current = false;
-    workspace.current?.querySelector<HTMLElement>("[data-active-audience] textarea")?.focus({ preventScroll: true });
+    workspace.current?.querySelector<HTMLElement>("[data-active-audience] textarea, [data-active-audience] [tabindex='-1']")
+      ?.focus({ preventScroll: true });
   }, [audience, pending]);
 
   function openRequest(id: string) {
@@ -164,9 +167,11 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       const receipt = await client.send(command);
       if (!owned()) throw Error("Send unconfirmed");
       const confirms = isRequest ? confirmsReplyCommand : confirmsWorkAction;
-      if (!await confirms(receipt, command, roomId, identity.member.id) || !owned()) throw Error("Send unconfirmed");
+      const admitted = command.data.sharedAgentId ? { ...command, data: { ...command.data, sharedAgentPolicyVersion: 1 } } : command;
+      if (!await confirms(receipt, admitted, roomId, identity.member.id) || !owned()) throw Error("Send unconfirmed");
       savePending(key);
       if (command.data.toMemberId) clearChatDraft(context.scope, command.data.toMemberId);
+      else if (command.data.sharedAgentId) clearChatDraft(sharedDraftScope(context.scope), command.data.sharedAgentId);
       else clearChatDraft(roomDraftScope(context.scope), "general");
       if (retry && !isRequest) focusAudience.current = true;
       setPending(undefined);
@@ -175,7 +180,8 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       if (owned()) {
         // The service checks an exact replay before it checks DM consent.
         const refused = (error as { status?: number; code?: string });
-        if (draftRefused(error, retry) || (refused.status === 403 && DM_CONSENT_REFUSAL_CODES.includes(refused.code ?? ""))) {
+        if (draftRefused(error, retry) || (refused.status === 409 && refused.code === "shared_ask_unavailable")
+          || (refused.status === 403 && DM_CONSENT_REFUSAL_CODES.includes(refused.code ?? ""))) {
           savePending(key);
           setPending(undefined);
         }
@@ -197,6 +203,12 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
 
   function sendRoomMessage(body: string) {
     const data = { messageId: crypto.randomUUID(), body, channelId: "general" };
+    return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
+  }
+
+  function sendSharedAsk(body: string, seatId?: string) {
+    if (!seatId || !current.current?.agents.some(agent => agent.seatId === seatId && agent.available)) throw Error("Recipient unavailable");
+    const data = { messageId: crypto.randomUUID(), body, channelId: "general", sharedAgentId: seatId };
     return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
   }
 
@@ -242,11 +254,14 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
           <div className="room-composer-audience" role="group" aria-label="Message audience">
             <button type="button" aria-pressed={audience === "room"} disabled={posting || Boolean(pending)}
               onClick={() => chooseAudience("room")}>Room</button>
+            <button type="button" aria-pressed={audience === "shared"} disabled={posting || Boolean(pending)}
+              onClick={() => chooseAudience("shared")}>Ask in room</button>
             <button type="button" aria-pressed={audience === "agent"} disabled={posting || Boolean(pending)}
               onClick={() => chooseAudience("agent")}>Private ask</button>
           </div>
           {pending ? <section className="room-chat-task" aria-label={pending.data.toMemberId ? "Unconfirmed request" : "Unconfirmed room message"}>
             <p role="status">{pending.data.toMemberId ? `Send to ${view.name(pending.data.toMemberId)} is unconfirmed.`
+              : pending.data.sharedAgentId ? `Your room ask for ${view.name(pending.data.sharedAgentId)} may have been posted.`
               : "Your room message may have been posted."}</p>
             <p className="room-authenticated-opening">{pending.data.body}</p>
             <button type="button" className="room-chat-primary" disabled={posting || !view.canSend}
@@ -258,6 +273,12 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
               <ChatView task={null} roomTitle={view.title} draftScope={roomDraftScope(view.scope)}
                 sendContext={{ audience: "In #general" }} placeholder={`Message ${view.title}…`} compact
                 canSend={view.canSend} onSend={sendRoomMessage} onOpen={() => {}} />
+            </div>
+            <div hidden={audience !== "shared"} data-active-audience={audience === "shared" ? "" : undefined}>
+              {view.agents.length ? <ChatView task={null} agents={view.agents} sharedAsk
+                draftScope={sharedDraftScope(view.scope)} placeholder="Ask in this room…" compact
+                canSend={view.canSend} onSend={sendSharedAsk} onOpen={() => {}} />
+                : <p role="status" tabIndex={-1}>No agents available in this room.</p>}
             </div>
             <div hidden={audience !== "agent"} data-active-audience={audience === "agent" ? "" : undefined}>
               {view.agents.length ? <ChatView task={null} agents={view.agents}
@@ -283,3 +304,4 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
 
 function pendingKey(scope: string) { return JSON.stringify(["room-chat-pending-request", scope]); }
 function roomDraftScope(scope: string) { return JSON.stringify([scope, "general"]); }
+function sharedDraftScope(scope: string) { return JSON.stringify([scope, "shared-ask"]); }

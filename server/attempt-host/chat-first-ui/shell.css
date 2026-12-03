@@ -92,6 +92,14 @@ button { cursor: pointer; }
 .room-live-timeline li header strong, .room-request-answer strong { font-size: .83rem; font-weight: 650; }
 .room-live-timeline time { font-size: .75rem; color: var(--chrome-muted); }
 .room-live-timeline li p, .room-request-answer p { margin: .15rem 0 0; white-space: pre-wrap; font-size: .94rem; }
+.room-shared-ask {
+  margin-block-start: .35rem;
+  padding-inline-start: .7rem;
+  border-inline-start: 1px solid var(--chrome-line);
+  font-size: .8rem;
+  color: var(--chrome-muted);
+}
+.room-shared-reply { margin-block-start: .4rem; color: #f2f0e9; }
 .room-live-empty { width: min(100% - 2rem, 46rem); margin-inline: auto; color: var(--chrome-muted); }
 .room-live-layout .room-live-composer { padding: 0 0 max(1rem, env(safe-area-inset-bottom)); }
 .room-composer-audience { display: flex; gap: .25rem; margin-block-end: .35rem; }
