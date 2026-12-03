@@ -19,10 +19,33 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
   const dialog = document.createElement("dialog");
   dialog.id = "room-project-workspace";
   dialog.setAttribute("aria-labelledby", "workspace-preview-title");
-  dialog.innerHTML = `<div class="dialog-head"><h2 id="workspace-preview-title">Workspace</h2>
-    <button type="button" data-preview-close class="button ghost">Close</button></div>
+  dialog.innerHTML = `<header class="workspace-artifact-header">
+    <button type="button" data-preview-back class="button ghost" aria-label="All previews" title="All previews" hidden>←</button>
+    <h2 id="workspace-preview-title" data-preview-heading>Workspace</h2>
+            <div class="workspace-frame-width" role="group" aria-label="Preview width">
+              <button type="button" class="button ghost" data-frame-width="fit" aria-pressed="true">Fit</button>
+              <button type="button" class="button ghost" data-frame-width="phone" aria-pressed="false">Phone</button>
+            </div>
+    <button type="button" data-comment-toggle class="button ghost" aria-controls="workspace-comment" aria-expanded="false" hidden>Comment</button>
+    <details data-preview-options hidden>
+      <summary class="button ghost" aria-label="Preview options" title="Preview options">•••</summary>
+      <div class="workspace-options-popover">
+        <p data-preview-meta class="form-hint"></p>
+        <button type="button" data-workspace-live class="button ghost" hidden></button>
+        <button type="button" data-workspace-link class="button ghost" hidden></button>
+        <button type="button" data-workspace-agent-copy class="button ghost" hidden></button>
+        <aside data-workspace-discussion hidden>
+          <h3>Discussion</h3>
+          <div data-discussion-messages></div>
+          <a data-discussion-link target="_blank" rel="noopener">Open full discussion</a>
+        </aside>
+
+      </div>
+    </details>
+    <button type="button" data-preview-close class="button ghost" aria-label="Close" title="Close">×</button>
+    </header>
     <div class="workspace-previews-layout">
-      <section aria-label="Shared previews">
+      <section data-preview-library aria-label="Shared previews">
         <button type="button" data-preview-refresh class="button secondary">Refresh previews</button>
         <div data-workspace-start hidden>
           <button type="button" class="button secondary" aria-describedby="workspace-start-status"></button>
@@ -31,26 +54,25 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         </div>
         <p data-preview-status role="status"></p>
         <ol data-preview-list></ol>
-        <aside data-workspace-discussion hidden>
-          <h3>Discussion</h3>
-          <div data-discussion-messages></div>
-          <a data-discussion-link target="_blank" rel="noopener">Open full discussion</a>
-        </aside>
       </section>
-      <section class="workspace-preview-detail" aria-label="Selected preview">
-        <h3 data-preview-heading>Open a shared preview</h3>
-        <p data-preview-meta class="form-hint"></p>
-        <label data-workspace-note hidden>Instruction for this version
-          <textarea rows="2" maxlength="2000"></textarea>
-        </label>
-        <div class="workspace-link-actions">
-          <button type="button" data-workspace-live class="button secondary" hidden></button>
-          <button type="button" data-workspace-link class="button ghost" hidden></button>
-          <button type="button" data-workspace-agent-copy class="button ghost" hidden></button>
-          <button type="button" data-workspace-thread-draft class="button ghost" hidden></button>
-          <button type="button" data-workspace-latest class="button secondary" hidden></button>
-          <span data-workspace-link-status class="form-hint" role="status"></span>
-        </div>
+      <section class="workspace-preview-detail" aria-label="Selected preview" hidden>
+        <section id="workspace-comment" aria-label="Comment on this version" hidden>
+          <label data-workspace-note>Instruction for this version
+            <textarea rows="2" maxlength="2000"></textarea>
+          </label>
+          <div class="workspace-comment-actions">
+            <div class="workspace-point-tools">
+            <button type="button" class="button ghost" data-pin-mode aria-pressed="false">Pin a point</button>
+            <button type="button" class="button ghost" data-remove-pin hidden>Remove point</button>
+            <span data-pin-description class="form-hint" role="status">
+              <span data-pin-summary aria-hidden="true"></span><span data-pin-geometry class="sr-only"></span>
+            </span>
+            </div>
+            <span data-comment-action><button type="button" data-workspace-thread-draft class="button secondary" hidden></button></span>
+          </div>
+        </section>
+        <button type="button" data-workspace-latest class="button secondary" hidden></button>
+        <span data-workspace-link-status class="form-hint" role="status"></span>
         <textarea data-workspace-link-fallback rows="3" readonly hidden></textarea>
         <div data-workspace-tabs role="tablist" aria-label="Attempt views" hidden>
           <button type="button" class="button ghost" role="tab" id="workspace-tab-preview" aria-controls="workspace-panel-preview" data-workspace-tab="preview">Preview</button>
@@ -67,6 +89,9 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
           <pre data-workspace-output tabindex="0"></pre>
         </section>
         <section id="workspace-panel-preview" role="tabpanel" aria-labelledby="workspace-tab-preview" hidden>
+          <div class="workspace-frame-box">
+            <div data-pin-surface hidden></div>
+          </div>
         </section>
       </section>
     </div>`;
@@ -135,12 +160,129 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
   const discussionMessages = discussionAside.querySelector("[data-discussion-messages]");
   const noteLabel = dialog.querySelector("[data-workspace-note]");
   const noteInput = noteLabel.querySelector("textarea");
+  const library = dialog.querySelector("[data-preview-library]");
+  const detail = dialog.querySelector(".workspace-preview-detail");
+  const back = dialog.querySelector("[data-preview-back]");
+  const comment = dialog.querySelector("#workspace-comment");
+  const commentToggle = dialog.querySelector("[data-comment-toggle]");
+  const options = dialog.querySelector("[data-preview-options]");
+  const optionsContent = options.querySelector(".workspace-options-popover");
+  const widthGroup = dialog.querySelector(".workspace-frame-width");
+  widthGroup.hidden = true;
+  const pointTools = comment.querySelector(".workspace-point-tools");
+  const commentAction = comment.querySelector("[data-comment-action]");
+  let autoOpenSingle = false;
+  function showComment(open, focus = false) {
+    comment.hidden = !open;
+    commentToggle.setAttribute("aria-expanded", String(open));
+    if (open && focus) noteInput.focus({ preventScroll: true });
+    if (!open) setPinMode(false);
+  }
+  function showDetail(open, available) {
+    library.hidden = open;
+    detail.hidden = !open;
+    back.hidden = !open;
+    options.hidden = !available;
+    commentToggle.hidden = !available;
+    widthGroup.hidden = !available || activePanel !== "preview";
+    if (!available) {
+      options.open = false;
+      showComment(false);
+    }
+  }
+  dialog.addEventListener("pointerdown", event => {
+    if (options.open && !options.contains(event.target)) options.open = false;
+  });
+  commentToggle.addEventListener("click", () => {
+    options.open = false;
+    showComment(comment.hidden, true);
+  });
+  back.addEventListener("click", () => {
+    const previous = selected;
+    autoOpenSingle = false;
+    selected = null; linked = null; pendingFile = null; reviewLocation = null;
+    clearPreview();
+    const trigger = list.querySelector(`[data-preview-id="${CSS.escape(previous ?? "")}"]`);
+    (trigger ?? library.querySelector("[data-preview-refresh]")).focus();
+  });
+  dialog.addEventListener("cancel", event => {
+    if (!pinSurface.hidden) return;
+    if (options.open) {
+      event.preventDefault();
+      options.open = false;
+      options.querySelector("summary").focus();
+    } else if (!comment.hidden) {
+      event.preventDefault();
+      showComment(false);
+      commentToggle.focus();
+    }
+  });
   const notes = new Map();
   let noteKey = null;
   noteInput.addEventListener("input", () => {
     if (noteKey) notes.set(noteKey, noteInput.value);
     linkStatus.textContent = ""; linkFallback.hidden = true; linkFallback.value = "";
   });
+  const frameBox = previewPanel.querySelector(".workspace-frame-box");
+  const widthOptions = [...widthGroup.querySelectorAll("[data-frame-width]")];
+  const pinMode = pointTools.querySelector("[data-pin-mode]");
+  const pinSurface = previewPanel.querySelector("[data-pin-surface]");
+  const removePin = pointTools.querySelector("[data-remove-pin]");
+  const pinSummary = pointTools.querySelector("[data-pin-summary]");
+  const pinGeometry = pointTools.querySelector("[data-pin-geometry]");
+  let point = "";
+  function setPinMode(armed) {
+    pinSurface.hidden = !armed;
+    pinMode.setAttribute("aria-pressed", String(armed));
+    pinMode.hidden = Boolean(point);
+    if (armed) pinSummary.textContent = "Click a point · Esc to cancel";
+    else if (!point) pinSummary.textContent = "";
+    pinGeometry.textContent = armed ? "Click a point in the preview, or press Escape to cancel." : point;
+  }
+  function clearPoint() {
+    point = "";
+    removePin.hidden = true;
+    setPinMode(false);
+    linkFallback.hidden = true;
+    linkFallback.value = "";
+    linkStatus.textContent = "";
+  }
+  for (const option of widthOptions) option.addEventListener("click", () => {
+    const width = option.dataset.frameWidth;
+    if (frameBox.dataset.width === width) return;
+    clearPoint();
+    frameBox.dataset.width = width;
+    for (const button of widthOptions) button.setAttribute("aria-pressed", String(button === option));
+  });
+  frameBox.dataset.width = "fit";
+  pinMode.addEventListener("click", () => setPinMode(pinSurface.hidden));
+  removePin.addEventListener("click", () => { clearPoint(); pinMode.focus(); });
+  dialog.addEventListener("cancel", event => {
+    if (!pinSurface.hidden) {
+      event.preventDefault();
+      setPinMode(false);
+      pinMode.focus();
+    }
+  });
+  pinSurface.addEventListener("click", event => {
+    if (pinSurface.hidden || !frame || !frameDigest) return;
+    const rect = pinSurface.getBoundingClientRect();
+    if (!rect.width || !rect.height || !frame.clientWidth || !frame.clientHeight) return;
+    const percent = fraction => (100 * Math.max(0, Math.min(1, fraction))).toFixed(1);
+    const x = percent((event.clientX - rect.left) / rect.width);
+    const y = percent((event.clientY - rect.top) / rect.height);
+    point = `Preview point: ${x}% from left, ${y}% from top of the ${frame.clientWidth} × ${frame.clientHeight} CSS px viewport.`;
+    removePin.hidden = false;
+    pinSummary.textContent = `Point attached · ${frame.clientWidth} × ${frame.clientHeight}`;
+    linkStatus.textContent = "";
+    linkFallback.hidden = true;
+    linkFallback.value = "";
+    setPinMode(false);
+    noteInput.focus({ preventScroll: true });
+  });
+  function instruction() {
+    return [activePanel === "preview" && point, noteInput.value.trim()].filter(Boolean).join("\n");
+  }
   function refreshDiscussion() {
     if (!dialog.open) return;
     // A conversation can remain authorized after its artifact expires or changes.
@@ -149,6 +291,10 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     discussionAside.hidden = !discussion;
     addToThread.hidden = !canUseArtifact || !discussion || Boolean(items.find(item => item.id === selected)?.recipientId);
     discussionMessages.replaceChildren();
+    if (addToThread.hidden && !copyForAgent.hidden) commentAction.append(copyForAgent);
+    else if (copyForAgent.parentElement !== optionsContent) optionsContent.append(copyForAgent);
+    const discussionParent = canUseArtifact ? optionsContent : detail;
+    if (discussionAside.parentElement !== discussionParent) discussionParent.append(discussionAside);
     const source = discussionAside.querySelector("[data-discussion-link]");
     if (discussion) {
       source.href = discussion.link;
@@ -162,35 +308,46 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     }
   }
 
-  function choosePanel(name) {
+  function choosePanel(name, available = true) {
     if (activePanel !== name) {
+      setPinMode(false);
       linkFallback.hidden = true;
       linkStatus.textContent = "";
     }
     activePanel = name;
+    widthGroup.hidden = !available || name !== "preview";
+    pointTools.hidden = name !== "preview";
     for (const tab of tabButtons) {
       const active = tab.dataset.workspaceTab === name;
       tab.setAttribute("aria-selected", String(active));
       tab.tabIndex = active ? 0 : -1;
-      document.getElementById(tab.getAttribute("aria-controls")).hidden = !active || tabs.hidden;
+      document.getElementById(tab.getAttribute("aria-controls")).hidden = !active || !available;
     }
   }
   function showPreview(current, session) {
-    if (activePanel !== "preview" || !current || !session || frameDigest === current.digest) return;
+    if (activePanel !== "preview" || !current || !session) return;
+    const publication = JSON.stringify([changesIdentity(current), current.digest]);
+    if (frameDigest === publication) return;
+    clearPoint();
+    pinMode.disabled = true;
     const query = new URLSearchParams({ id: current.id, frame: String(current.revision) });
     if (session.authMode === "account") {
       query.set("auth", "account");
       query.set("binding", session.sessionBinding);
     }
-    if (!frame) {
-      frame = document.createElement("iframe");
-      frame.title = uiText("workspace.preview.frameTitle");
-      frame.setAttribute("sandbox", "allow-scripts");
-      frame.referrerPolicy = "no-referrer";
-    }
+    frame?.remove();
+    frame = document.createElement("iframe");
+    frame.title = uiText("workspace.preview.frameTitle");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.referrerPolicy = "no-referrer";
+    frameDigest = publication;
+    frame.addEventListener("load", event => {
+      if (event.currentTarget !== frame) return;
+      clearPoint();
+      pinMode.disabled = false;
+    });
     frame.src = client.path(`/workspace-previews?${query}`);
-    if (!frame.isConnected) previewPanel.append(frame);
-    frameDigest = current.digest;
+    frameBox.prepend(frame);
   }
   async function loadOutput() {
     const current = items.find(item => item.id === selected);
@@ -282,7 +439,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
             selected = item.id; pendingFile = null; reviewLocation = null;
             activePanel = "preview";
             await load();
-            if (dialog.open && selected === item.id && !noteLabel.hidden) noteInput.focus();
+            if (dialog.open && selected === item.id && !noteLabel.hidden) showComment(true, true);
           });
           column.querySelector("h4").after(pick);
         }
@@ -308,22 +465,26 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
   }
   const owns = (ticket, session) => dialog.open && generation === ticket && client.session === session;
   function clearPreview() {
+    clearPoint();
+    showDetail(false, false);
     noteLabel.hidden = true; noteKey = null; noteInput.value = "";
     discussionAside.hidden = true; discussionMessages.replaceChildren();
     frameDigest = null; changeGeneration++; outputGeneration++;
     renderedChanges = null; renderedOutput = null;
     tabs.hidden = true;
-    choosePanel("preview");
+    choosePanel("preview", false);
     output.textContent = ""; outputStatus.textContent = "";
     latest.hidden = true; openLive.hidden = true; copyLink.hidden = true; copyForAgent.hidden = true; addToThread.hidden = true; linkFallback.hidden = true; linkStatus.textContent = "";
     primary.replaceChildren(); peer.replaceChildren(); peer.hidden = true;
     compare.value = ""; changeStatus.textContent = "";
     frame?.remove(); frame = null;
-    heading.textContent = "Open a shared preview";
+    heading.textContent = "Workspace";
     meta.textContent = "";
   }
   function showUnavailable(current) {
     clearPreview();
+    showDetail(true, false);
+    heading.textContent = "Shared preview";
     linkStatus.textContent = uiText(current ? "workspace.share.stale" : "workspace.share.missing");
     latest.hidden = !current;
     latest.textContent = linked?.anchor && current?.publisherId === linked.publisherId && current?.patchDigest
@@ -336,10 +497,11 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     status.textContent = ""; list.replaceChildren(); items = []; changeCache.clear();
     if (dialog.open) dialog.close();
   }
-  function select(id) {
+  async function select(id) {
     selected = id; linked = null; pendingFile = null; reviewLocation = null;
     clearPreview();
-    return load();
+    await load();
+    if (dialog.open && selected === id && !back.hidden) back.focus({ preventScroll: true });
   }
   async function load() {
     const ticket = ++generation, session = client.session;
@@ -349,6 +511,9 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
       const page = await client.roomRead("/workspace-previews");
       if (!page || !owns(ticket, session)) return;
       items = page.items;
+      const single = autoOpenSingle && !linked && !selected && items.length === 1;
+      if (single) selected = items[0].id;
+      autoOpenSingle = false;
       const current = items.find(item => item.id === selected);
       if (selected && !current) { if (!linked) selected = null; clearPreview(); }
       const focused = document.activeElement?.dataset?.previewId;
@@ -375,11 +540,13 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         return;
       }
       if (!current) return;
-      tabs.hidden = false;
+      showDetail(true, true);
       for (const tab of tabButtons) {
         tab.hidden = tab.dataset.workspaceTab === "changes" ? !current.patchDigest
           : tab.dataset.workspaceTab === "output" ? !current.outputDigest : false;
       }
+      tabs.hidden = tabButtons.filter(tab => !tab.hidden).length === 1;
+      previewPanel.setAttribute("role", tabs.hidden ? "region" : "tabpanel");
       const activeTab = tabButtons.find(tab => tab.dataset.workspaceTab === activePanel);
       choosePanel(activeTab.hidden ? "preview" : activePanel);
       copyLink.hidden = false;
@@ -397,6 +564,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         head: current.head.slice(0, 12), revision: current.revision,
       });
       showPreview(current, session);
+      if (single) back.focus({ preventScroll: true });
     } catch (error) {
       if (!owns(ticket, session)) return;
       clearPreview();
@@ -453,7 +621,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     if (!snapshot) return;
     const { current, session, link } = snapshot;
     const returnLink = threadDraft?.discussion()?.link;
-    const note = noteInput.value.trim();
+    const note = instruction();
     const copiedText = forAgent ? [
       uiText("workspace.share.agentText", { link, head: current.head }),
       note && uiText("workspace.versionInstruction", { note }),
@@ -462,9 +630,10 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         ? "This publication is directed. Keep the returned artifact within the same audience."
         : "Return your revised publication to that discussion for review."),
     ].filter(Boolean).join("\n\n") : link;
+    if (options.open) { options.open = false; options.querySelector("summary").focus(); }
     const result = await clipboard.copy(copiedText);
     if (!dialog.open || client.session !== session || shareSelection()?.link !== link
-      || (forAgent && (noteInput.value.trim() !== note || threadDraft?.discussion()?.link !== returnLink))) return;
+      || (forAgent && (instruction() !== note || threadDraft?.discussion()?.link !== returnLink))) return;
     linkFallback.hidden = result === "copied";
     if (result === "copied") linkStatus.textContent = uiText(forAgent ? "workspace.share.agentCopied" : "workspace.share.copied");
     else {
@@ -517,7 +686,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
       if (replacement) items.push(replacement);
       showUnavailable(replacement);
     };
-    const note = noteInput.value.trim();
+    const note = instruction();
     addToThread.disabled = true;
     try {
       const query = new URLSearchParams({ id: current.id });
@@ -529,7 +698,7 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
         invalidate(item?.id === current.id && !item.recipientId ? item : null);
         return;
       }
-      if (note !== noteInput.value.trim()) return;
+      if (note !== instruction()) return;
       if (!destination.append(link, note)) {
         linkStatus.textContent = uiText("workspace.share.threadUnavailable"); return;
       }
@@ -545,6 +714,8 @@ export function installWorkspacePreviews({ client, toolbar, memberLabel, capture
     if (!client.session || dialog.open) return;
     threadDraft = captureThreadDraft?.() ?? null;
     selectStart(workThread?.());
+    autoOpenSingle = true;
+    showDetail(false, false);
     dialog.showModal();
     void load();
   });
