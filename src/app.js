@@ -3289,32 +3289,58 @@ function restoreComposer(draft) {
   autosizeComposer();
 }
 function requestRunLabel(id) {
-  if(client.sectionAvailability('requestRuns')?.available===false)return uiText("currentRoom.executionUnavailable");
+  const request = state?.replyRequests?.[id];
+  if (!request) return "";
+  if (request.status !== "open")
+    return ({ answered: "Answered", declined: "Declined", cancelled: "Cancelled" })[request.status] ?? "";
+  if (state.members[request.recipientId]?.active === false) return "Recipient unavailable";
   const run = requestRuns[id];
-  if (!run || state?.replyRequests?.[id]?.status !== "open") return "";
+  if (!run || client.sectionAvailability("requestRuns")?.available === false) return "Reply requested";
   const status = run.state === "working" && Date.now() - run.updatedAt > 120000 ? "unknown" : run.state;
-  // A host reservation can exist before the provider starts its first turn.
-  return ({ working: "Host picked up request", result_ready: "Result saved · delivery pending",
-    needs_attention: "Host needs attention · original attempt retained", unknown: "Host connection lost · original attempt retained" })[status] ?? "";
+  return ({ working: Number.isSafeInteger(run.firstActivityAt) ? "Agent started" : "Host picked up request",
+    result_ready: "Result saved · delivery pending", needs_attention: "Host needs attention",
+    unknown: "Host stopped reporting · outcome unknown" })[status] ?? "Reply requested";
 }
 async function refreshRequestRuns({ force = false } = {}) {
-  if(client.sectionAvailability('requestRuns')?.available===false)return;
-  if (!state || !session || requestRunsReading || document.hidden) return;
+  const section = client.sectionAvailability("requestRuns");
+  if (section?.available === false) return;
+  if (!state || !session || document.hidden) return;
+  const generation = client.generation, roomId = state.room.id, identity = session, viewerId = identity.member.id;
+  const selected = section?.coverage === "selected-requests";
+  const scope = JSON.stringify([generation, roomId, viewerId, selected]) + "|";
+  if (!requestRunsReadKey.startsWith(scope)) requestRuns = Object.create(null);
+  if (requestRunsReading) return;
   const openIds = Object.values(state.replyRequests ?? {}).filter(request => request.status === "open").map(request => request.id).sort();
   if (!openIds.length) { requestRuns = {}; requestRunsReadKey = ""; return; }
-  const key = JSON.stringify([client.generation, state.room.id, session.member.id, openIds]);
+  const limit = selected ? 8 : openIds.length;
+  const key = scope + JSON.stringify(openIds);
   if (!force && key === requestRunsReadKey) return;
   requestRunsReadKey = key;
   requestRunsReading = true;
-  const generation = client.generation, roomId = state.room.id, viewerId = session.member.id;
+  const current = () => generation === client.generation && state?.room.id === roomId &&
+    session === identity && client.session === identity && client.ownsAccountSession();
   try {
-    const view = await client.request(client.path("/request-runs"));
-    if (generation !== client.generation || view.roomId !== roomId || view.viewerId !== viewerId) return;
-    requestRuns = view.runs;
+    const runs = Object.create(null);
+    for (let offset = 0; offset < openIds.length && current(); offset += limit) {
+      const ids = openIds.slice(offset, offset + limit);
+      const query = selected ? "?" + new URLSearchParams(ids.map(id => ["requestMessageId", id])) : "";
+      const view = await client.request(client.path("/request-runs" + query));
+      if (!current()) break;
+      if (view?.contractVersion !== 1 || view.roomId !== roomId || view.viewerId !== viewerId ||
+        !view.runs || typeof view.runs !== "object" || Array.isArray(view.runs) ||
+        selected && Object.keys(view.runs).some(id => !ids.includes(id)))
+        throw new Error("Request run observation was unconfirmed");
+      Object.assign(runs, view.runs);
+    }
+    if (current()) requestRuns = runs;
   } catch { /* Last heartbeat still ages into unknown; never claim a new run. */ }
   finally { requestRunsReading = false; }
-  if (generation !== client.generation) return;
-  for (const node of document.querySelectorAll("[data-request-run]")) node.textContent = requestRunLabel(node.dataset.requestRun);
+  if (current()) {
+    for (const node of document.querySelectorAll("[data-request-run]")) {
+      const label = requestRunLabel(node.dataset.requestRun);
+      if (node.textContent !== label) node.textContent = label;
+    }
+  }
   // A request arriving during the read still gets its initial status promptly.
   void refreshRequestRuns();
 }
@@ -3327,13 +3353,11 @@ function requestControls(message) {
       ? `<button type="button" class="message-to-work" data-message-id="${esc(previous.id)}" data-message-action="request-follow-up">Follow up</button>` : "";
   }
   const own = session.member.id, open = request.status === "open";
-  const status = open ? state.members[request.recipientId]?.active === false ? "Recipient unavailable" : "Reply requested"
-    : ({ answered: "Answered", declined: "Declined", cancelled: "Cancelled" })[request.status];
   const actions = [];
   if (replyFollowUp(state, request.id, own)) actions.push(["follow-up", "Follow up"]);
   if (open && own === request.recipientId) actions.push(["answered", "Answer request"], ["declined", "Decline"]);
   if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Cancel request"]);
-  return `<span class="request-state">${esc(status)}</span><span class="request-state" data-request-run="${esc(message.id)}" role="status">${esc(requestRunLabel(message.id))}</span>${actions.map(([kind, label]) =>
+  return `<span class="request-state" data-request-run="${esc(message.id)}" role="status">${esc(requestRunLabel(message.id))}</span>${actions.map(([kind, label]) =>
     `<button type="button" class="message-to-work" data-message-id="${esc(message.id)}" data-message-action="request-${kind}">${label}</button>`).join("")}`;
 }
 function syncRequestComposer() {

@@ -5041,7 +5041,12 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         reject(405, "method_not_allowed", "Use GET or POST");
       }
       if (route === "request-runs") {
-        if (req.method === "GET") return json(res, 200, store.requestRuns.list(selected.token, roomId, fence));
+        if (req.method === "GET") {
+          if ([...url.searchParams.keys()].some(key => !["auth", "requestMessageId"].includes(key)))
+            reject(422, "invalid_request_run_selection", "Choose requestMessageId selectors");
+          const requested = url.searchParams.getAll("requestMessageId");
+          return json(res, 200, store.requestRuns.list(selected.token, roomId, fence, requested.length ? requested : undefined));
+        }
         if (req.method === "POST") return json(res, 200, store.requestRuns.apply(selected.token, roomId, await body(req), fence));
       }
       if (["reply-requests", "reply-context", "reply-history"].includes(route) && req.method === "GET") {

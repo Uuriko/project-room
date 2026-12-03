@@ -162,7 +162,15 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
   const abort = () => controller.abort(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
-  let heartbeat = null;
+  let heartbeat = null, activityReport = null, acceptingActivity = true;
+  const reportActivity = () => {
+    if (!acceptingActivity || controller.signal.aborted) return;
+    // Optional telemetry. A rolling upgrade or missed observation must not
+    // strand an answer or authorize another invocation.
+    activityReport ??= report(attemptId, "activity", basis,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])).catch(() => {});
+    return activityReport;
+  };
   const timer = setInterval(() => {
     if (heartbeat) return;
     heartbeat = report(attemptId, "working", basis, AbortSignal.timeout(10000))
@@ -180,17 +188,18 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
   try {
     controller.signal.throwIfAborted();
     const result = await execute({ requestId: id, request: structuredClone(context.request), messages,
-      preparation: context.preparation, signal: controller.signal }, { binding: Object.freeze({
+      preparation: context.preparation, signal: controller.signal }, { reportActivity, binding: Object.freeze({
         origin: connection.origin, roomId: connection.roomId, memberId: connection.memberId,
         requestMessageId, requestId: id, attemptId, roomCreatedEventId: context.roomCreatedEventId,
         openingEventId: context.request.openingEventId, ...basis }) });
+    acceptingActivity = false;
     controller.signal.throwIfAborted();
     const body = hostReplyBody(result);
     const response = { requestId: id, responseToRequestId: requestMessageId,
       ...context.current.answerBasis, responseOutcome: "answered", toMemberId: context.request.requesterId,
       workItemId: context.request.workItemId, body };
     db.prepare("UPDATE request_runs SET response=? WHERE id=?").run(JSON.stringify(response), id);
-    clearInterval(timer); await heartbeat;
+    clearInterval(timer); await Promise.all([heartbeat, activityReport]);
     try { await report(attemptId, "result_ready"); }
     catch (error) {
       // The answer is already durable. A transient status outage must not
@@ -201,7 +210,8 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
     const delivered = await deliver({ response: JSON.stringify(response), attempt_id: attemptId });
     return { ...delivered, hostExecuted: true };
   } catch (error) {
-    clearInterval(timer); await heartbeat;
+    acceptingActivity = false;
+    clearInterval(timer); await Promise.all([heartbeat, activityReport]);
     const saved = db.prepare("SELECT response FROM request_runs WHERE id=?").get(id)?.response;
     const state = saved && ![409, 422].includes(error?.status) ? "result_ready" : "needs_attention";
     await report(attemptId, state, {}, AbortSignal.timeout(5000)).catch(() => {});

@@ -84,7 +84,7 @@ export function restrictedClaudeFactory(executable) {
     ].join(" ");
     let observed;
     return {
-      async execute({ signal, ...input }, { binding }) {
+      async execute({ signal, ...input }, { binding, reportActivity }) {
         await beforeTurn();
         signal?.throwIfAborted();
         const sessionId = randomUUID(), userId = randomUUID();
@@ -106,6 +106,7 @@ export function restrictedClaudeFactory(executable) {
         child.stdin.on("error", () => {});
         child.stdin.end(JSON.stringify(message) + "\n");
         let acknowledged = false, started = false, reported = false, ended = false, stopped = false;
+        let sawTextActivity = false, activityReported = false;
         let output, result, terminalError;
         let bytes = 0;
         try {
@@ -118,6 +119,8 @@ export function restrictedClaudeFactory(executable) {
             if (event.type === "stream_event") {
               const frame = event.event;
               if (frame?.type === "message_start" && frame.message?.id === gateway.id) started = true;
+              if (started && !ended && frame?.type === "content_block_delta" && frame.delta?.type === "text_delta"
+                && typeof frame.delta.text === "string" && frame.delta.text.trim()) sawTextActivity = true;
               if (started && frame?.type === "message_delta" && frame.delta?.stop_reason === "end_turn") ended = true;
               if (ended && frame?.type === "message_stop") stopped = true;
             }
@@ -133,11 +136,17 @@ export function restrictedClaudeFactory(executable) {
                 triggeringEventId: binding.openingEventId, attemptId: binding.attemptId, threadId: sessionId,
                 turnId: gateway.id, source: "claude_cli_message_start" });
             }
+            if (!activityReported && reported && sawTextActivity) {
+              activityReported = true;
+              signal?.throwIfAborted();
+              void reportActivity();
+            }
           }
           const [code] = await terminal;
           assert.deepEqual(gateway.faults, []);
           assert.equal(code, 0, `Claude CLI did not complete (${terminalError ?? result?.subtype ?? "no result frame"}, ${gateway.calls()} matching model requests)`);
           assert.ok(acknowledged && started && reported, "exact native acknowledgement and message-start required");
+          assert.ok(activityReported, "Claude activity requires a non-empty text delta from the matched turn");
           assert.ok(ended && stopped, "native Messages stream must reach end_turn and message_stop");
           assert.equal(result?.subtype, "success");
           assert.equal(result.is_error, false);

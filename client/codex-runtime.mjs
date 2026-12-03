@@ -176,7 +176,7 @@ export function createCodexRuntimeHost({ db, rpc, scope, authorize, cwd, policy,
     db.prepare("UPDATE codex_runtime_inputs SET state='received' WHERE attempt_id=? AND input_id=?").run(id, inputId);
     return { status: "received" }; // Never infer that the model applied it.
   };
-  const execute = async (input, { binding, previousBinding } = {}) => {
+  const execute = async (input, { binding, previousBinding, reportActivity } = {}) => {
     const id = await checked(binding, "start");
     if (get(id)) throw new Error("Runtime attempt already exists; reconcile instead of rerunning");
     let previous;
@@ -217,6 +217,13 @@ export function createCodexRuntimeHost({ db, rpc, scope, authorize, cwd, policy,
     const completed = new Promise((resolve, reject) => { finish = resolve; fail = reject; });
     // The response and notifications may race; only accept exact thread+turn.
     const early = [];
+    let activityReported = false;
+    const observeAssistantOutput = (saved, itemId, text) => {
+      if (!reportActivity || activityReported || saved.state !== "inProgress" || input.signal?.aborted
+        || typeof itemId !== "string" || !itemId || typeof text !== "string" || !text.trim()) return;
+      activityReported = true;
+      void reportActivity();
+    };
     const receive = event => {
       const saved = get(id), params = event.params;
       if (params?.threadId !== saved.thread_id) return;
@@ -229,8 +236,11 @@ export function createCodexRuntimeHost({ db, rpc, scope, authorize, cwd, policy,
           if (result.status === "completed") finish({ body: result.body, ...attention(id) });
           else fail(new Error(`Runtime turn ${result.status}`));
         } else if (event.method === "item/started" && params.item?.type === "agentMessage") saveItem(id, { ...params.item, text: params.item.text ?? "" });
-        else if (event.method === "item/completed") saveItem(id, params.item);
-        else if (event.method === "item/agentMessage/delta") {
+        else if (event.method === "item/completed") {
+          saveItem(id, params.item);
+          if (params.item?.type === "agentMessage") observeAssistantOutput(saved, params.item.id, params.item.text);
+        } else if (event.method === "item/agentMessage/delta") {
+          observeAssistantOutput(saved, params.itemId, params.delta);
           const phase = params.phase ?? db.prepare("SELECT phase FROM codex_runtime_outputs WHERE attempt_id=? AND item_id=?").get(id, params.itemId)?.phase ?? null;
           if (phase === null || phase === "final_answer") emit({ type: "answer_delta", requestId: binding.requestId ?? binding.runId,
             attemptId: binding.attemptId, itemId: params.itemId, delta: params.delta, phase });

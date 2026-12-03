@@ -780,7 +780,7 @@ export class RoomAgentClient {
     if (value?.contractVersion !== 1 || value.roomId !== this.#roomId || value.viewerId !== this.#memberId)
       throw new Error("Host reservation response has the wrong identity");
     if (input && (value.attemptId !== input.attemptId || value.requestMessageId !== input.requestMessageId
-      || value.state !== (input.action === "claim" ? "working" : input.action))) throw new Error("Host reservation is unconfirmed");
+      || value.state !== (["claim", "activity"].includes(input.action) ? "working" : input.action))) throw new Error("Host reservation is unconfirmed");
     return value;
   }
   replyRequests(options = {}) { const { signal, ...args } = options; return this.replyRead("room_list_requests", args, { signal }); }

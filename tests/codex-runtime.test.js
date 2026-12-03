@@ -83,6 +83,44 @@ test("lost start response leaves exact receipt unknown even with an early comple
   assert.equal(rpc.calls.filter(call => call.method === "turn/start").length, 1);
 });
 
+test("only nonempty assistant output from the exact active turn reports provider activity", async t => {
+  const { host, rpc, events } = setup(t, { complete: false });
+  let activity = 0;
+  const executing = host(input, { binding, reportActivity: async () => { activity++; } });
+  await waitUntil(() => events.some(event => event.type === "runtime_turn_received"));
+  assert.equal(activity, 0, "turn admission does not report activity");
+
+  const frame = { threadId: "thread-one", turnId: "turn-one", itemId: "answer", delta: "Observed output" };
+  rpc.event("item/started", { ...frame, item: { type: "agentMessage", id: "answer", text: "A started item" } });
+  rpc.event("item/agentMessage/delta", { ...frame, threadId: "foreign-thread" });
+  rpc.event("item/agentMessage/delta", { ...frame, turnId: "foreign-turn" });
+  rpc.event("item/agentMessage/delta", { ...frame, itemId: "" });
+  rpc.event("item/agentMessage/delta", { ...frame, delta: "  " });
+  assert.equal(activity, 0);
+
+  rpc.event("item/agentMessage/delta", frame);
+  rpc.event("item/agentMessage/delta", frame);
+  rpc.event("item/completed", { ...frame, item: { type: "agentMessage", id: "answer", text: "Completed answer" } });
+  rpc.finish();
+  rpc.event("item/agentMessage/delta", frame);
+  await executing;
+  assert.equal(activity, 1);
+});
+
+test("completed assistant item reports provider activity when no deltas arrived", async t => {
+  const { host, rpc, events } = setup(t, { complete: false });
+  let activity = 0;
+  const executing = host(input, { binding, reportActivity: async () => { activity++; } });
+  await waitUntil(() => events.some(event => event.type === "runtime_turn_received"));
+  const exact = { threadId: "thread-one", turnId: "turn-one" };
+  rpc.event("item/completed", { ...exact, item: { type: "commandExecution", id: "command", text: "No assistant output" } });
+  assert.equal(activity, 0);
+  rpc.event("item/completed", { ...exact, item: { type: "agentMessage", id: "answer", text: "Complete assistant output" } });
+  assert.equal(activity, 1);
+  rpc.finish();
+  await executing;
+});
+
 test("runtime records the exact input digest and brief version before execution without retaining prompt text", async t => {
   const { host, rpc, db } = setup(t);
   const workBrief = { version: 'a'.repeat(64) };

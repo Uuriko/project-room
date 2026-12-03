@@ -210,6 +210,7 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
         checkedBeforeTurn = true;
         const incoming = f.store.requestRuns.list(f.keys.owner, roomId).runs[requestMessageId];
         assert.equal(incoming.state, "working", "actual Room reservation exists before native turn");
+        assert.equal(incoming.firstActivityAt, undefined, "reservation does not prove native activity");
         assert.equal(f.store.room(roomId).state.replyRequests[requestMessageId].status, "open");
         await revealRecord(owner, requestMessageId);
         await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent
@@ -225,11 +226,32 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
         directory, executable, marker, beforeTurn, onAdmission, launch,
       });
       cleanup.push(() => adapter.close());
-      const input = { connection, db, requestMessageId, execute: adapter.execute };
+      let activityBinding;
+      const execute = async (input, options) => {
+        let activityReport, reportedActivity = 0;
+        const result = await adapter.execute(input, { ...options, reportActivity() {
+          reportedActivity += 1;
+          activityReport = options.reportActivity();
+          return activityReport;
+        } });
+        assert.equal(reportedActivity, 1, "exact native output reports activity once");
+        await activityReport;
+        // Hold delivery until the browser sees the host's evidence on the open request.
+        const run = f.store.requestRuns.list(f.keys.owner, roomId).runs[requestMessageId];
+        assert.equal(run.state, "working");
+        assert.ok(Number.isSafeInteger(run.firstActivityAt), "service recorded the native output observation");
+        const row = await revealRecord(owner, requestMessageId);
+        await row.getByText("Agent started", { exact: true }).waitFor({ timeout: 15000 });
+        assert.equal(f.store.room(roomId).state.replyRequests[requestMessageId].status, "open");
+        activityBinding = options.binding;
+        return result;
+      };
+      const input = { connection, db, requestMessageId, execute };
       const result = await runRequestOnce(input);
       assert.equal(result.hostExecuted, true);
       assert.equal(result.runReported, true);
-      const canonical = await new RoomAgentClient(connection).replyContext(requestMessageId);
+      const client = new RoomAgentClient(connection);
+      const canonical = await client.replyContext(requestMessageId);
       const { attempt_id: attemptId } = db.prepare("SELECT attempt_id FROM request_runs").get();
       assert.equal(canonical.request.openingEventId, openingEventId);
       assert.equal(canonical.request.status, "answered");
@@ -250,11 +272,18 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
       await row.getByText("Answered", { exact: true }).waitFor();
       assert.equal((await runRequestOnce(input)).hostExecuted, false);
       assert.equal(adapter.observe(admitted).calls, 1);
-      assert.equal(f.store.requestRuns.list(f.keys.owner, roomId).runs[requestMessageId].state, "delivered");
+      const settledRun = () => f.store.requestRuns.list(f.keys.owner, roomId).runs[requestMessageId];
+      const settled = settledRun();
+      assert.equal(settled.state, "delivered");
+      await assert.rejects(client.requestRuns({ requestMessageId, attemptId, action: "activity",
+        expectedRequestRevision: activityBinding.expectedRequestRevision, contextEventId: activityBinding.contextEventId }),
+        { status: 409, code: "request_run_changed" });
+      assert.deepEqual(settledRun(), settled, "late activity cannot rewrite the terminal attempt");
       evidence.push({ memberId: connection.memberId, requestMessageId, openingEventId, attemptId,
         threadId: admitted.threadId, turnId: admitted.turnId, nativeOutputObserved: true,
         answerMessageId: answer.id, storedRun: "delivered", duplicateExecution: false,
-        browserPickupBeforeNativeAdmission: true, wrongSeatRefused: true, competingReservationRefused: true });
+        browserPickupBeforeNativeAdmission: true, browserActivityBeforeReply: true, lateActivityRefused: true,
+        wrongSeatRefused: true, competingReservationRefused: true });
     }
     assert.notEqual(evidence[0].threadId, evidence[1].threadId);
     return { evidence, source: "Native executable with loopback synthetic responses. No hosted inference or distinct provider asserted." };

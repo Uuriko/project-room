@@ -324,13 +324,76 @@ test("original conversation distinguishes host pickup from results and recovery"
     return row;
   };
   const row = await status(fresh.requestMessageId, "Host picked up request");
-  await status(stale.requestMessageId, "Host connection lost · original attempt retained");
+  await status(stale.requestMessageId, "Host stopped reporting · outcome unknown");
   await status(ready.requestMessageId, "Result saved · delivery pending");
   assert.equal(f.state().replyRequests[fresh.requestMessageId].revision, fresh.expectedRequestRevision);
   report(fresh, "needs_attention");
   // The operational poll does not require a new room event or a page reload.
-  await status(fresh.requestMessageId, "Host needs attention · original attempt retained");
+  await status(fresh.requestMessageId, "Host needs attention");
   assert.equal(await row.locator('[data-message-action="request-cancelled"]').count(), 1);
+  assert.deepEqual(f.errors, []);
+});
+
+test("normalized conversation polls the selected request and distinguishes pickup from activity", { timeout: 60000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "room-selected-run-browser-"));
+  const store = new RoomStore(join(directory, "room.sqlite"));
+  const requestMessageId = "selected-run-request";
+  const opening = event({
+    roomId: "commons", actorId: "owner", type: "message.posted",
+    data: { messageId: requestMessageId, body: "Check the quantity importer.", toMemberId: "worker", requestKind: "reply", requestPolicyVersion: 1 },
+  });
+  const worker = event({
+    roomId: "commons", actorId: "owner", type: "member.added",
+    data: { memberId: "worker", displayName: "Run Worker", kind: "agent", permissions: [] },
+  });
+  const history = [...initialRoom(), worker];
+  for (let index = 0; index < 32; index++) {
+    const id = "closed-run-request-" + index;
+    history.push(event({
+      roomId: "commons", actorId: "owner", type: "message.posted",
+      data: { messageId: id, body: "An earlier request.", toMemberId: "worker", requestKind: "reply", requestPolicyVersion: 1 },
+    }), event({
+      roomId: "commons", actorId: "owner", type: "reply_request.cancelled",
+      data: { requestMessageId: id, expectedRequestRevision: 0, reason: "No longer needed." },
+    }));
+  }
+  store.initialize([...history, opening], { representation: "normalized-current-v1" });
+  const keys = { owner: store.issueAccessKey("commons", "owner"), worker: store.issueAccessKey("commons", "worker") };
+  store.room = () => { throw new Error("Whole-room hydration is unavailable in this browser test"); };
+  assert.throws(() => store.requestRuns.list(keys.owner, "commons"), { code: "request_runs_context_unavailable" });
+  const report = action => store.requestRuns.apply(keys.worker, "commons", {
+    requestMessageId, attemptId: "selected-run-attempt", action, expectedRequestRevision: 0, contextEventId: opening.id,
+  });
+  report("claim");
+  const f = await setup(t, undefined, { directory, store, keys });
+  const owner = await f.login("owner");
+  await enterConversation(owner);
+  const row = await record(owner, requestMessageId);
+  const runStatus = row.locator("[data-request-run]");
+  await runStatus.filter({ hasText: /^Host picked up request$/ }).waitFor();
+
+  const selectedPoll = () => owner.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/rooms/commons/request-runs", { timeout: 15000 });
+  const readRun = async pending => {
+    const response = await pending;
+    assert.equal(response.status(), 200);
+    assert.deepEqual(new URL(response.url()).searchParams.getAll("requestMessageId"), [requestMessageId]);
+    const view = await response.json();
+    assert.deepEqual(Object.keys(view.runs), [requestMessageId]);
+    return view.runs[requestMessageId];
+  };
+  const head = () => store.db.prepare("SELECT MAX(sequence) AS sequence FROM events WHERE room_id=?").get("commons").sequence;
+  const sequence = head();
+  let pending = selectedPoll();
+  report("working");
+  assert.equal((await readRun(pending)).firstActivityAt, undefined, "heartbeat does not prove first activity");
+  assert.equal(await runStatus.textContent(), "Host picked up request");
+
+  pending = selectedPoll();
+  report("activity");
+  assert.ok(Number.isSafeInteger((await readRun(pending)).firstActivityAt));
+  await runStatus.filter({ hasText: /^Agent started$/ }).waitFor();
+  assert.equal(head(), sequence, "run status changes reach the browser without a new Room event");
   assert.deepEqual(f.errors, []);
 });
 
@@ -438,7 +501,7 @@ test("host answer survives closing the requester and returning in an independent
   assert.match(await (await record(returning, answer.id)).textContent(), /One shared answer survives return/);
   assert.equal(f.state().replyRequests[id].status, "answered");
   const completed = await record(returning, id);
-  assert.equal(await completed.locator("[data-request-run]").textContent(), "");
+  assert.equal(await completed.locator("[data-request-run]").textContent(), "Answered");
   assert.equal(await completed.getByText("Answered", { exact: true }).count(), 1);
   const retry = await runRequestOnce(args);
   assert.equal(retry.hostExecuted, false);

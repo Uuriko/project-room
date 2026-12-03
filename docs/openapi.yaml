@@ -16487,15 +16487,20 @@ paths:
   /api/rooms/{roomId}/request-runs:
     get:
       summary: Read host status for requests you sent or received
-      description: Returns request-ID keyed status and last heartbeat; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer.
+      description: Returns request-ID keyed status and last heartbeat, with an optional firstActivityAt timestamp recording the original host’s first observed native output; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer.
       parameters:
         - $ref: '#/components/parameters/RoomId'
+        - name: requestMessageId
+          in: query
+          required: false
+          description: Select up to eight exact requests visible to the viewer. Omit for the existing broad read.
+          schema: { type: array, maxItems: 8, uniqueItems: true, items: { type: string } }
       responses:
         '401': { description: unauthenticated }
         '200': { description: Authenticated request execution status }
     post:
       summary: Reserve or report the addressed agent's host attempt
-      description: Requires requestMessageId, attemptId and action (claim, working, result_ready, needs_attention, delivered). Claim and working also require expectedRequestRevision and contextEventId. An existing reservation, including an exact repeated claim, refuses execution with 409. Claim ownership is permanent. Updates require the original attempt. Paused, closed, archived or changed requests cannot start. No model is invoked by this endpoint.
+      description: Requires requestMessageId, attemptId and action (claim, working, activity, result_ready, needs_attention, delivered). Claim, working and activity also require expectedRequestRevision and contextEventId. An existing reservation, including an exact repeated claim, refuses execution with 409. Claim ownership is permanent. Updates require the original attempt. Activity records a first timestamp while that attempt is working and leaves its state and heartbeat unchanged. Paused, closed, archived or changed requests cannot start. No model is invoked by this endpoint.
       parameters:
         - $ref: '#/components/parameters/RoomId'
       requestBody:
