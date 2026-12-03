@@ -481,3 +481,56 @@ test("an exact result link refuses a nonparty without falling forward", { timeou
   assert.equal(await nonparty.locator("#result-copy-link").isVisible(), false);
   assert.equal(await nonparty.locator("#result-work-action").isVisible(), false);
 });
+
+for (const width of [1280, 320]) {
+  test(`result comparison ${width}px exposes late changes with bounded context and clears withdrawn bytes`, { timeout: 30000 }, async t => {
+    const unchanged = Array.from({ length: 300 }, (_, i) => `Context ${String(i).padStart(3, "0")}`);
+    const firstBody = ["Result A", ...unchanged, "Old late finding"].join("\n");
+    const secondBody = ["Result B", ...unchanged, "<em>New late finding</em>"].join("\n");
+    const f = await setup(t, width, { firstBody });
+    f.mutate(T.WORK_BLOCKED, { reason: "Correction", nextAction: "Revise" });
+    f.mutate(T.WORK_BLOCKER_RESOLVED, { resolution: "Revised" });
+    f.mutate(T.WORK_STARTED, {});
+    f.complete(secondBody);
+    const page = await f.login("human-checker");
+    let release, captured;
+    const gate = new Promise(resolve => { release = resolve; });
+    const held = new Promise(resolve => { captured = resolve; });
+    t.after(() => release());
+    await page.route("**/work-result?**", async route => {
+      if (new URL(route.request().url()).searchParams.get("completionEventId") !== f.first.event.id) return route.continue();
+      const response = await route.fetch();
+      captured();
+      await gate;
+      await route.fulfill({ response });
+    });
+    await openResult(page);
+    await held;
+    const title = page.locator("#result-title");
+    await title.focus();
+    release();
+    const comparison = page.locator("#result-diff");
+    await comparison.locator(".diff-added").filter({ hasText: "<em>New late finding</em>" }).waitFor();
+    assert.deepEqual(await comparison.locator(".diff-added").allTextContents(), ["+ Result B", "+ <em>New late finding</em>"]);
+    assert.deepEqual(await comparison.locator(".diff-removed").allTextContents(), ["- Result A", "- Old late finding"]);
+    assert.deepEqual(await comparison.locator(".diff-same").allTextContents(),
+      ["  Context 000", "  Context 001", "  Context 002", "  Context 297", "  Context 298", "  Context 299"]);
+    assert.equal(await comparison.getByText("… 294 unchanged lines", { exact: true }).count(), 1);
+    assert.equal(await comparison.locator("em").count(), 0, "artifact markup stays literal");
+    assert.equal(await title.evaluate(node => node === globalThis.document.activeElement), true);
+    assert.equal(await page.locator("#result-body").textContent(), secondBody);
+    assert.ok(await page.locator("#result-dialog").evaluate(node => node.scrollWidth <= node.clientWidth));
+    const earlier = comparison.getByRole("link", { name: "Open earlier result", exact: true });
+    const href = new URL(await earlier.getAttribute("href"), f.origin);
+    assert.equal(href.searchParams.get("room"), "commons");
+    assert.equal(href.hash, `#pr-record/result/revision-journey/${f.first.event.id}`);
+
+    await earlier.focus();
+    f.send("producer", T.MESSAGE_DELETED, { messageId: f.first.event.data.evidenceMessageId, expectedMessageRevision: 0 });
+    await comparison.getByText("A version was withdrawn.", { exact: false }).waitFor();
+    assert.equal(await comparison.locator(".result-diff").count(), 0);
+    assert.equal(await earlier.count(), 0);
+    assert.equal(await comparison.evaluate(node => node === globalThis.document.activeElement), true, "withdrawal moves focus to the comparison status");
+    assert.equal(await page.locator("#result-body").textContent(), secondBody);
+  });
+}
