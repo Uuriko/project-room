@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   activityPresentation,
   type PresentationEntry,
@@ -9,6 +9,11 @@ import "./chat.css";
 
 export type { ChatAgent } from "./AgentPicker.tsx";
 
+export type ChatStopControl = {
+  id: string;
+  state: "available" | "requested" | "interrupted" | "unconfirmed";
+};
+
 export type ChatTask = {
   state: "queued" | "working" | "blocked" | "ready" | "accepted";
   title: string;
@@ -18,6 +23,7 @@ export type ChatTask = {
   message: string;
   activity?: PresentationEntry;
   blocker?: string;
+  control?: ChatStopControl;
 };
 
 export type ChatSendContext = { audience: string; repository: string; baseRef: string };
@@ -33,6 +39,7 @@ type ChatViewProps = {
   canSend?: boolean;
   onSend: (message: string, seatId?: string) => void | Promise<void>;
   onOpen: () => void;
+  onStop?: (controlId: string) => void | Promise<void>;
 };
 
 const taskLabels = {
@@ -113,20 +120,78 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   />;
 }
 
-function TaskCard({ task, onOpen }: { task: ChatTask; onOpen: ChatViewProps["onOpen"] }) {
+const stopLabels = {
+  requested: "Stop requested",
+  interrupted: "Agent turn interrupted",
+  unconfirmed: "Stop unconfirmed",
+} as const;
+
+function StopAction({ controlId, statusId, buttonRef, onStop }: {
+  controlId: string;
+  statusId: string;
+  buttonRef: (button: HTMLButtonElement | null) => void;
+  onStop: NonNullable<ChatViewProps["onStop"]>;
+}) {
+  const submitted = useRef(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [error, setError] = useState(false);
+
+  async function stop() {
+    if (submitted.current) return;
+    submitted.current = true;
+    setUnavailable(true);
+    setError(false);
+    try {
+      await onStop(controlId);
+    } catch {
+      submitted.current = false;
+      setUnavailable(false);
+      setError(true);
+    }
+  }
+
+  return <>
+    <button ref={buttonRef} className="room-chat-stop" type="button" aria-describedby={statusId}
+      aria-disabled={unavailable} onClick={stop}>Stop agent</button>
+    {error && <p className="room-chat-stop-error" role="alert">Couldn’t request Stop. Try again.</p>}
+  </>;
+}
+
+function TaskCard({ task, onOpen, onStop }: Pick<ChatViewProps, "onOpen" | "onStop"> & { task: ChatTask }) {
   const titleId = useId();
+  const statusId = useId();
+  const status = useRef<HTMLParagraphElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const moveStopFocus = useRef(false);
+  const setStopButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button && stopButton.current === document.activeElement) moveStopFocus.current = true;
+    stopButton.current = button;
+  }, []);
+  useLayoutEffect(() => {
+    if (!moveStopFocus.current) return;
+    moveStopFocus.current = false;
+    if (document.activeElement === document.body) status.current?.focus({ preventScroll: true });
+  });
   const activity = task.activity ? activityPresentation(task.activity) : undefined;
+  const control = task.control;
+  const stopStatus = control && control.state !== "available" ? stopLabels[control.state] : undefined;
+  const reviewable = task.state === "ready" || task.state === "accepted";
   return (
     <article className="room-chat-task" aria-labelledby={titleId}>
       <h2 id={titleId}>{task.title}</h2>
-      <p className="room-chat-status" role="status" aria-atomic="true">
-        {taskLabels[task.state]} <span>· {task.agent}{task.host ? ` · ${task.host}` : ""}</span>
-      </p>
+      <div className="room-chat-activity">
+        <p id={statusId} ref={status} className="room-chat-status" role="status" aria-atomic="true" tabIndex={-1}>
+          {reviewable || !stopStatus ? taskLabels[task.state] : stopStatus} <span>· {task.agent}{task.host ? ` · ${task.host}` : ""}</span>
+          {reviewable && stopStatus && <span> · {stopStatus}</span>}
+        </p>
+        {control?.state === "available" && onStop && !reviewable &&
+          <StopAction key={control.id} controlId={control.id} statusId={statusId} buttonRef={setStopButton} onStop={onStop} />}
+      </div>
       {task.state === "blocked" && task.blocker && <p className="room-chat-blocker">{task.blocker}</p>}
-      {(task.state === "working" || task.state === "blocked") && activity && (
+      {(task.state === "working" || task.state === "blocked") && activity && control?.state !== "interrupted" && (
         <p className="room-chat-tool">{activity.title}{activity.target && ` · ${activity.target}`}</p>
       )}
-      {(task.state === "ready" || task.state === "accepted") && (
+      {reviewable && (
         <button className="room-chat-primary" type="button" onClick={onOpen}>
           {task.state === "ready" ? "Review changes" : "View accepted changes"}
         </button>
@@ -151,6 +216,7 @@ function ChatConversation({
   canSend = task === null,
   onSend,
   onOpen,
+  onStop,
 }: ChatViewProps) {
   const titleId = useId();
   const conversation = useRef<HTMLElement>(null);
@@ -232,7 +298,7 @@ function ChatConversation({
       {task && (
         <>
           <p className="room-chat-message">{task.message}</p>
-          <TaskCard task={task} onOpen={onOpen} />
+          <TaskCard task={task} onOpen={onOpen} onStop={onStop} />
         </>
       )}
       <Composer
