@@ -55,6 +55,54 @@ async function fixture(t) {
   return { ...f, origin, identity, config, configDirectory, client, open, respond, mcp, cli };
 }
 
+test("only the original human requester may ask the exact managed attempt to stop", async t => {
+  const f = await fixture(t), id = f.open("stop-managed").command.data.messageId;
+  const room = "commons";
+  const request = f.store.room(room).state.replyRequests[id];
+  const basis = { requestMessageId: id, expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
+  const attempt = { ...basis, attemptId: "original-host" };
+  const host = (action, changes) => f.store.requestRuns.apply(f.keys.producer, room, { ...attempt, ...changes, action });
+  const current = (token = f.keys.owner) => f.store.requestRuns.list(token, room, null, [id]).runs[id];
+  const stop = (controlId, token = f.keys.owner, changes) => f.store.requestRuns.apply(token, room,
+    { ...basis, ...changes, action: "stop", controlId });
+  assert.throws(() => host("interruptible"), { code: "request_run_changed" });
+  host("claim");
+  assert.equal(current().control, undefined);
+  assert.equal(host("interruptible").stopRequested, false);
+  const control = current().control;
+  assert.equal(control.state, "available");
+  assert.equal(current(f.keys.producer).control, undefined);
+  const bearerStop = await fetch(f.origin + "/api/rooms/commons/request-runs", {
+    method: "POST", headers: { Authorization: "Bearer " + f.keys.owner, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...basis, action: "stop", controlId: control.id }),
+  });
+  assert.equal(bearerStop.status, 403, "the service requires the requester's browser credential");
+  assert.equal(host("control").stopRequested, false);
+  assert.throws(() => stop(control.id, f.keys.guest), { code: "request_run_denied" });
+  assert.throws(() => stop("other-control"), { code: "request_run_control_unavailable" });
+  assert.throws(() => stop(control.id, f.keys.owner, { contextEventId: "old-basis" }), { code: "request_run_changed" });
+  assert.throws(() => host("interrupted"), { code: "request_run_control_unavailable" });
+  assert.throws(() => host("control", { expectedRequestRevision: undefined }), { code: "invalid_request_run" });
+
+  const clock = f.store.now(), updated = current().updatedAt;
+  f.store.now = () => clock;
+  assert.deepEqual(stop(control.id).control, { id: control.id, state: "requested" });
+  assert.deepEqual(stop(control.id).control, { id: control.id, state: "requested" });
+  assert.equal(host("control").stopRequested, true);
+  assert.equal(current().updatedAt, updated);
+  assert.equal(host("working").stopRequested, true, "native input authorization can see a pending stop");
+  assert.throws(() => host("interrupted", { attemptId: "other-host" }), { code: "request_run_owned" });
+
+  f.store.now = () => clock + 12001;
+  assert.equal(stop(control.id).control.state, "unconfirmed", "repeated requests do not reset the outcome clock");
+  assert.equal(host("control").stopRequested, true, "caller timeout does not withdraw the recorded stop");
+  host("interrupted");
+  assert.equal(host("control").stopRequested, false);
+  assert.equal(stop(control.id).control.state, "interrupted");
+  assert.equal(f.store.room(room).state.replyRequests[id].status, "open");
+  assert.throws(() => host("claim", { attemptId: "replacement-host" }), { code: "request_run_owned" });
+});
+
 test("a new formal request cannot inherit a different recipient's private thread", async t => {
   const f = await fixture(t);
   const privateRoot = f.open("private-parent").command.data.messageId;

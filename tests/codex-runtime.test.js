@@ -13,7 +13,7 @@ const binding = { origin: "http://room", roomId: "commons", memberId: "producer"
   requestId: "host-question", attemptId: "attempt-one", roomCreatedEventId: "room-created", openingEventId: "question-opened" };
 const input = { requestId: binding.requestId, request: { id: "question" }, messages: [], preparation: {} };
 const turn = (status = "inProgress") => ({ id: "turn-one", status, items: status === "completed" ? [{ type: "agentMessage", id: "answer-one", text: "Reviewed result" }] : [] });
-function transport({ complete = true, loseSteer = false, loseStart = false, early = false, startGate } = {}) {
+function transport({ complete = true, loseSteer = false, loseStart = false, early = false, startGate, interruptGate } = {}) {
   const calls = [], listeners = new Set(); let state = "inProgress";
   const event = (method, params) => listeners.forEach(fn => fn({ method, params }));
   const finish = () => { state = "completed"; event("turn/completed", { threadId: "thread-one", turn: turn(state) }); };
@@ -41,7 +41,9 @@ function transport({ complete = true, loseSteer = false, loseStart = false, earl
           if (loseSteer) throw new Error("Disconnected after accepting input");
           return { turnId: "turn-one" };
         case "turn/interrupt":
-          assert.deepEqual(params, { threadId: "thread-one", turnId: "turn-one" }); return {};
+          assert.deepEqual(params, { threadId: "thread-one", turnId: "turn-one" });
+          if (interruptGate) await interruptGate();
+          return {};
         case "thread/read":
           assert.deepEqual(params, { threadId: "thread-one", includeTurns: true });
           return { thread: { id: "thread-one", turns: [turn(state)] } };
@@ -50,11 +52,11 @@ function transport({ complete = true, loseSteer = false, loseStart = false, earl
     } };
 }
 const waitUntil = async predicate => { for (let i = 0; i < 100; i++) { if (predicate()) return; await new Promise(r => setTimeout(r, 2)); } throw new Error("Condition not reached"); };
-function setup(t, options = {}) {
+function setup(t, { requestControl, sandbox = "read-only", timeoutMs = 1000, ...options } = {}) {
   const db = new DatabaseSync(":memory:"); t.after(() => db.close());
   const rpc = transport(options), events = [], authorized = [];
-  const host = createCodexRuntimeHost({ db, rpc, scope: binding, cwd: "/tmp/project", policy: { approvalPolicy: "never", sandbox: "read-only" }, timeoutMs: 1000,
-    authorize: async (b, action) => authorized.push(action), emit: event => events.push(event) });
+  const host = createCodexRuntimeHost({ db, rpc, scope: binding, cwd: "/tmp/project", policy: { approvalPolicy: "never", sandbox }, timeoutMs,
+    requestControl, authorize: async (b, action) => authorized.push(action), emit: event => events.push(event) });
   return { db, rpc, host, events, authorized };
 }
 test("exact thread/turn events complete despite notification preceding start response", async t => {
@@ -205,6 +207,101 @@ test("abort and lost turn start leave an uncertain attempt without a guessed int
   assert.equal(rpc.calls.filter(call => call.method === "turn/start").length, 1);
 });
 
+test("read-only formal browser stop waits for the exact native interrupted turn", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const start = Promise.withResolvers(), actions = [];
+  const requestControl = async (seenBinding, action) => {
+    assert.equal(seenBinding, binding);
+    actions.push(action);
+    return { state: "working", stopRequested: action === "control" };
+  };
+  const { host, rpc, db } = setup(t, { complete: false, startGate: start.promise, requestControl });
+  const executing = host(input, { binding });
+  const stopped = assert.rejects(executing, /Runtime turn interrupted/);
+  try {
+    await waitUntil(() => rpc.calls.some(call => call.method === "turn/start"));
+    t.mock.timers.tick(1000);
+    assert.deepEqual(actions, [], "pending native response grants no stop capability");
+  } finally { start.resolve(); }
+  await waitUntil(() => actions.includes("interruptible"));
+  t.mock.timers.tick(1000);
+  await waitUntil(() => rpc.calls.some(call => call.method === "turn/interrupt"));
+  assert.equal(db.prepare("SELECT state FROM codex_runtime_attempts").get().state, "stopping");
+  rpc.event("turn/completed", { threadId: "thread-one", turn: { ...turn("interrupted"), id: "wrong-turn" } });
+  t.mock.timers.tick(1000);
+  assert.deepEqual(actions, ["interruptible", "control"], "ACK or another turn never reports interruption");
+  assert.deepEqual(rpc.calls.filter(call => call.method === "turn/interrupt"), [
+    { method: "turn/interrupt", params: { threadId: "thread-one", turnId: "turn-one" } },
+  ]);
+  rpc.event("turn/completed", { threadId: "thread-one", turn: turn("interrupted") });
+  rpc.event("turn/completed", { threadId: "thread-one", turn: turn("interrupted") });
+  rpc.event("turn/completed", { threadId: "thread-one", turn: turn("completed") });
+  await stopped;
+  assert.deepEqual(actions, ["interruptible", "control", "interrupted"]);
+  assert.equal(db.prepare("SELECT state FROM codex_runtime_attempts").get().state, "interrupted");
+  t.mock.timers.tick(3000);
+  assert.equal(actions.length, 3, "polling is removed after the native terminal event");
+});
+
+test("teardown waits for an interruption report received during a pending interrupt RPC", async t => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const registered = Promise.withResolvers(), interruptSent = Promise.withResolvers();
+  const interruptAcknowledgment = Promise.withResolvers(), teardown = Promise.withResolvers();
+  const reportResponse = Promise.withResolvers(), actions = [];
+  const requestControl = async (_binding, action, signal) => {
+    actions.push(action);
+    if (action === "interruptible") registered.resolve();
+    if (action === "control") signal.addEventListener("abort", teardown.resolve, { once: true });
+    if (action === "interrupted") await reportResponse.promise;
+    return { state: "working", stopRequested: action === "control" };
+  };
+  const { host, rpc, db } = setup(t, { complete: false, requestControl, timeoutMs: 2500,
+    interruptGate: () => { interruptSent.resolve(); return interruptAcknowledgment.promise; } });
+  const executing = host(input, { binding });
+  let settled = false;
+  const failed = assert.rejects(executing.finally(() => { settled = true; }), /Runtime outcome uncertain/);
+  try {
+    await registered.promise;
+    await Promise.resolve();
+    t.mock.timers.tick(1000);
+    await interruptSent.promise;
+    t.mock.timers.tick(1500);
+    await teardown.promise;
+
+    rpc.event("turn/completed", { threadId: "thread-one", turn: turn("interrupted") });
+    rpc.event("turn/completed", { threadId: "thread-one", turn: turn("completed") });
+    assert.deepEqual(actions, ["interruptible", "control", "interrupted"]);
+    interruptAcknowledgment.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(settled, false, "a report initiated during teardown must settle before the executor returns");
+  } finally {
+    interruptAcknowledgment.resolve();
+    reportResponse.resolve();
+  }
+  await failed;
+  assert.equal(db.prepare("SELECT state FROM codex_runtime_attempts").get().state, "interrupted");
+});
+
+test("writable Codex attempts do not register browser stop", async t => {
+  const { host } = setup(t, { sandbox: "workspace-write", requestControl: async () => assert.fail("Unexpected control request") });
+  assert.deepEqual(await host(input, { binding }), { body: "Reviewed result" });
+});
+
+test("older Room services can refuse browser stop support without failing the turn", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let calls = 0;
+  const { host, rpc } = setup(t, { complete: false, requestControl: async () => {
+    calls++;
+    throw Object.assign(new Error("Unknown request action"), { status: 422, code: "invalid_request_run" });
+  } });
+  const executing = host(input, { binding });
+  await waitUntil(() => calls === 1);
+  t.mock.timers.tick(3000);
+  assert.equal(calls, 1);
+  rpc.finish();
+  assert.deepEqual(await executing, { body: "Reviewed result" });
+});
+
 test("foreign room identity fails before authorization or runtime access", async t => {
   const { host, rpc, authorized } = setup(t);
   await assert.rejects(host(input, { binding: { ...binding, roomId: "foreign" } }), /wrong Room/);
@@ -234,12 +331,32 @@ test("authenticated Room runner uses the adapter, persists result and retries de
   const requestMessageId = "question-runtime";
   f.store.command(f.keys.owner, "commons", { id: "ask-runtime", type: "message.posted", data: { messageId: requestMessageId,
     requestKind: "reply", toMemberId: "producer", body: "Review this plan", workItemId: "test-handoff" } });
-  const connection = { version: 1, origin: `http://127.0.0.1:${server.address().port}`, roomId: "commons", memberId: "producer", token: f.keys.producer };
-  const rpc = transport(), execute = roomCodexHost({ connection, db, rpc, cwd: f.directory, policy: { approvalPolicy: "never", sandbox: "read-only" } });
-  const result = await runRequestOnce({ connection, requestMessageId, db, execute });
+  let stopRequested = false;
+  const connection = { version: 1, origin: `http://127.0.0.1:${server.address().port}`, roomId: "commons", memberId: "producer", token: f.keys.producer,
+    async fetchImpl(url, options) {
+      const response = await fetch(url, options);
+      if (stopRequested && response.ok && options.method === "POST" && new URL(url).pathname.endsWith("/request-runs")
+        && JSON.parse(options.body).action === "working") {
+        return new Response(JSON.stringify({ ...await response.json(), stopRequested: true }), { status: response.status });
+      }
+      return response;
+    } };
+  const admitted = Promise.withResolvers();
+  const rpc = transport({ complete: false });
+  const execute = roomCodexHost({ connection, db, rpc, cwd: f.directory, policy: { approvalPolicy: "never", sandbox: "read-only" },
+    emit: event => { if (event.type === "runtime_turn_received") admitted.resolve(); } });
+  const running = runRequestOnce({ connection, requestMessageId, db, execute });
+  await Promise.race([admitted.promise, running]);
+  const mapping = JSON.parse(db.prepare("SELECT binding FROM codex_runtime_attempts").get().binding);
+  try {
+    assert.deepEqual(await execute.steer(mapping, "first", "A permitted contribution"), { status: "received" });
+    stopRequested = true;
+    await assert.rejects(execute.steer(mapping, "blocked", "Input after the stop request"), { code: "request_stop_requested" });
+    assert.equal(rpc.calls.filter(call => call.method === "turn/steer").length, 1);
+  } finally { rpc.finish(); }
+  const result = await running;
   assert.equal(result.status, "delivered"); assert.equal(result.hostExecuted, true);
   const saved = db.prepare("SELECT * FROM codex_runtime_attempts").get();
-  const mapping = JSON.parse(saved.binding);
   assert.equal(mapping.attemptId, db.prepare("SELECT attempt_id FROM request_runs").get().attempt_id);
   assert.equal(mapping.memberId, "producer"); assert.equal(saved.turn_id, "turn-one");
   const prompt = JSON.parse(rpc.calls.find(call => call.method === "turn/start").params.input[0].text);

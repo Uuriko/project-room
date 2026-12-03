@@ -392,6 +392,8 @@ let choosingComposerRecipient = false;
 // Navigation and identity fences prevent a late response stealing the view.
 let pendingHashReveal = null;
 let requestRuns = {}, requestRunsReading = false, requestRunsReadKey = "";
+const pendingRequestStops = new Map();
+let requestStopVersion = 0;
 let assistantDraft = null;
 let requestMode = null, requestReading = false, requestEpoch = 0;
 const composerKey = () => requestMode ? replyDraftKey(requestMode, currentThreadId) : assistantDraft ? `assistant:${assistantDraft.runId}` : currentThreadId ?? (activeDirectMemberId ? directDraftKey(activeDirectMemberId) : channelDraftKey(activeChannelId));
@@ -2739,6 +2741,7 @@ function renderMessages() {
   const focusedOnScreen = Boolean(focusedRect && focusedRect.bottom > 0 && focusedRect.top < innerHeight);
   const focusAction = focused?.dataset.messageAction;
   const focusedFeedback = focused?.closest(".draft-feedback");
+  const focusedRunStatus = focused?.hasAttribute("data-request-run");
   // A control inside a work card is restored by setTimelineWorkNode when that
   // card is re-rendered, but the interleave can then move the card, and moving
   // a node drops focus. Remembered here, restored once at the end, when every
@@ -2918,7 +2921,7 @@ function renderMessages() {
     const row = [...list.children].find(e => e.dataset.key === focusKey);
     const replacement = focusedMessage ? row : focusedFeedback ? row?.querySelector(".draft-state")
       : [...(row?.querySelectorAll("[data-message-action]") || [])].find(e => e.dataset.messageAction === focusAction);
-    const target = replacement;
+    const target = replacement ?? (focusedRunStatus || focusAction === "request-stop" ? row?.querySelector("[data-request-run]") : null);
     target?.focus({ preventScroll: true });
   }
   // Only when the update dropped focus to the body: a member who moved focus
@@ -3289,6 +3292,15 @@ function restoreComposer(draft) {
   syncComposerChrome();
   autosizeComposer();
 }
+function requestStopControl(id) {
+  const request = state?.replyRequests?.[id], run = requestRuns[id];
+  if (request?.status !== "open" || session?.member.kind !== "human" || session.member.id !== request.requesterId ||
+    !run || run.requestRevision !== request.revision || run.requestContext !== request.contextEventId ||
+    client.sectionAvailability("requestRuns")?.available === false) return null;
+  const control = run.control;
+  return typeof control?.id === "string" && control.id &&
+    ["available", "requested", "interrupted", "unconfirmed"].includes(control.state) ? control : null;
+}
 function requestRunLabel(id) {
   const request = state?.replyRequests?.[id];
   if (!request) return "";
@@ -3297,12 +3309,71 @@ function requestRunLabel(id) {
   if (state.members[request.recipientId]?.active === false) return "Recipient unavailable";
   const run = requestRuns[id];
   if (!run || client.sectionAvailability("requestRuns")?.available === false) return "Reply requested";
+  const stopLabel = ({ requested: "Stop requested", interrupted: "Agent turn interrupted",
+    unconfirmed: "Stop unconfirmed" })[requestStopControl(id)?.state];
+  if (stopLabel) return stopLabel;
   const status = run.state === "working" && Date.now() - run.updatedAt > 120000 ? "unknown" : run.state;
   const started = Number.isSafeInteger(run.firstActivityAt)
     && run.requestRevision === request.revision && run.requestContext === request.contextEventId;
   return ({ working: started ? "Agent started" : "Host picked up request",
     result_ready: "Result saved · delivery pending", needs_attention: "Host needs attention",
     unknown: "Host stopped reporting · outcome unknown" })[status] ?? "Reply requested";
+}
+function requestStopMarkup(id) {
+  const control = requestStopControl(id);
+  if (control?.state !== "available" || isRoomArchived(state)) return "";
+  const pending = pendingRequestStops.get(id);
+  const stopping = pending?.identity === session && pending.controlId === control.id;
+  return `<button type="button" class="message-to-work" data-message-id="${esc(id)}" data-message-action="request-stop"${stopping ? ' aria-disabled="true" aria-busy="true"' : ""}>Stop agent</button>`;
+}
+function paintRequestRuns() {
+  for (const node of document.querySelectorAll("[data-request-run]")) {
+    const id = node.dataset.requestRun, label = requestRunLabel(id);
+    if (node.textContent !== label) node.textContent = label;
+    const stop = node.nextElementSibling;
+    if (!stop?.hasAttribute("data-request-stop")) continue;
+    const markup = requestStopMarkup(id);
+    if (stop.innerHTML === markup) continue;
+    const focused = stop.contains(document.activeElement);
+    stop.innerHTML = markup;
+    if (focused) (stop.querySelector("button") ?? node).focus({ preventScroll: true });
+  }
+}
+async function stopRequest(id) {
+  const control = requestStopControl(id), request = state?.replyRequests?.[id], identity = session;
+  if (control?.state !== "available" || isRoomArchived(state) || pendingRequestStops.get(id)?.identity === identity) return;
+  const ticket = { identity, controlId: control.id };
+  const generation = client.generation, roomId = state.room.id;
+  const current = () => generation === client.generation && session === identity && client.session === identity &&
+    state?.room.id === roomId && client.ownsAccountSession();
+  pendingRequestStops.set(id, ticket);
+  paintRequestRuns();
+  try {
+    const data = { action: "stop", requestMessageId: id, controlId: control.id,
+      expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
+    const receipt = await client.request(client.path("/request-runs"), { method: "POST", data });
+    if (!current()) return;
+    if (receipt?.contractVersion !== 1 || receipt.roomId !== roomId || receipt.viewerId !== identity.member.id ||
+      receipt.requestMessageId !== id || receipt.control?.id !== control.id ||
+      !["requested", "interrupted", "unconfirmed"].includes(receipt.control.state))
+      throw new Error("Stop receipt was not confirmed");
+    requestStopVersion++;
+    const observed = requestStopControl(id);
+    if (observed?.id === control.id && observed.state !== "interrupted" &&
+      !(observed.state === "unconfirmed" && receipt.control.state === "requested"))
+      requestRuns[id] = { ...requestRuns[id], control: receipt.control };
+  } catch (error) {
+    if (current()) {
+      client.handleFailure(error);
+      if (current()) notice("Stop could not be confirmed. Check the request status.", true);
+    }
+  } finally {
+    if (pendingRequestStops.get(id) === ticket) pendingRequestStops.delete(id);
+    if (current()) {
+      paintRequestRuns();
+      void refreshRequestRuns({ force: true });
+    }
+  }
 }
 async function refreshRequestRuns({ force = false } = {}) {
   const section = client.sectionAvailability("requestRuns");
@@ -3322,6 +3393,7 @@ async function refreshRequestRuns({ force = false } = {}) {
   if (!force && key === requestRunsReadKey) return;
   requestRunsReadKey = key;
   requestRunsReading = true;
+  const stopVersion = requestStopVersion;
   const current = () => generation === client.generation && state?.room.id === roomId &&
     session === identity && client.session === identity && client.ownsAccountSession();
   try {
@@ -3340,15 +3412,11 @@ async function refreshRequestRuns({ force = false } = {}) {
         if (expected) runs[id] = { ...run, requestRevision: expected[0], requestContext: expected[1] };
       }
     }
-    if (current()) requestRuns = runs;
+    // A read started before the stop receipt cannot overwrite that receipt.
+    if (current() && stopVersion === requestStopVersion) requestRuns = runs;
   } catch { /* Last heartbeat still ages into unknown; never claim a new run. */ }
   finally { requestRunsReading = false; }
-  if (current()) {
-    for (const node of document.querySelectorAll("[data-request-run]")) {
-      const label = requestRunLabel(node.dataset.requestRun);
-      if (node.textContent !== label) node.textContent = label;
-    }
-  }
+  if (current()) paintRequestRuns();
   // A request arriving during the read still gets its initial status promptly.
   void refreshRequestRuns();
 }
@@ -3365,7 +3433,7 @@ function requestControls(message) {
   if (replyFollowUp(state, request.id, own)) actions.push(["follow-up", "Follow up"]);
   if (open && own === request.recipientId) actions.push(["answered", "Answer request"], ["declined", "Decline"]);
   if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Close request"]);
-  return `<span class="request-state" data-request-run="${esc(message.id)}" role="status">${esc(requestRunLabel(message.id))}</span>${actions.map(([kind, label]) =>
+  return `<span class="request-state" data-request-run="${esc(message.id)}" role="status" tabindex="-1">${esc(requestRunLabel(message.id))}</span><span data-request-stop>${requestStopMarkup(message.id)}</span>${actions.map(([kind, label]) =>
     `<button type="button" class="message-to-work" data-message-id="${esc(message.id)}" data-message-action="request-${kind}">${label}</button>`).join("")}`;
 }
 function syncRequestComposer() {
@@ -5221,8 +5289,10 @@ $("#message-list").addEventListener("click", e => {
   if (e.target.closest("[data-empty-invite]")) { $("#invite-people-button")?.click(); return; }
   const chip = e.target.closest("[data-mention-id]");
   if (chip && state) { applyMentionMember(state.members[chip.dataset.mentionId]); return; }
-  const button = e.target.closest("[data-message-id]"); if (!button || !state || busy) return;
+  const button = e.target.closest("[data-message-id]"); if (!button || !state) return;
   const id = button.dataset.messageId;
+  if (button.dataset.messageAction === "request-stop") { void stopRequest(id); return; }
+  if (busy) return;
   // An action picked from the "⋯" overflow menu closes the menu behind it.
   button.closest("details.message-more")?.removeAttribute("open");
   if (button.dataset.messageAction?.startsWith("request-")) openRequestMode(button.dataset.messageAction.slice(8), id);

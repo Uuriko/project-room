@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { validId } from "../src/events.js";
 import { messageInHistory } from "./history-visibility.mjs";
 import {isCurrentRoom,withCurrentReadContext,readCurrentHead,readCurrentRecord,readCurrentMessage,CURRENT_REQUEST_OPENING_PREDICATE} from './current-room-repository.mjs';
@@ -65,15 +66,43 @@ export const requestRunActivitySchema = `
     FOREIGN KEY(room_id,opening_id) REFERENCES request_runs(room_id,opening_id) ON DELETE CASCADE
   );
 `;
+export const requestRunControlSchema = `
+  CREATE TABLE IF NOT EXISTS request_run_control (
+    room_id TEXT NOT NULL, opening_id TEXT NOT NULL, control_id TEXT NOT NULL,
+    stop_requested_at INTEGER, interrupted_at INTEGER,
+    PRIMARY KEY(room_id,opening_id),
+    FOREIGN KEY(room_id,opening_id) REFERENCES request_run_activity(room_id,opening_id) ON DELETE CASCADE,
+    CHECK(interrupted_at IS NULL OR stop_requested_at IS NOT NULL)
+  );
+`;
+const HOST_CONTROL_ACTIONS = ["interruptible", "control", "interrupted"];
+const HOST_IS_STALE_MS = 120000;
+const INTERRUPT_UNCONFIRMED_MS = 12000;
 const fail = (code, message, status = 409) => { throw Object.assign(new Error(message), { code, status }); };
 function hasActivitySchema(db) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='request_run_activity' AND type='table'").get());
 }
 
-function projectRun(row, now, activity) {
-  const state = row.state === "working" && now - row.updated_at > 120000 ? "unknown" : row.state;
+function controlTableExists(db) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name='request_run_control' AND type='table'").get());
+}
+
+function projectControl(control, run, now) {
+  if (!control) return null;
+  if (control.interrupted_at !== null) return { id: control.control_id, state: "interrupted" };
+  if (control.stop_requested_at !== null) {
+    const uncertain = run.state !== "working" || now - control.stop_requested_at >= INTERRUPT_UNCONFIRMED_MS;
+    return { id: control.control_id, state: uncertain ? "unconfirmed" : "requested" };
+  }
+  return run.state === "working" && now - run.updated_at <= HOST_IS_STALE_MS
+    ? { id: control.control_id, state: "available" } : null;
+}
+
+function projectRun(row, now, activity, control) {
+  const state = row.state === "working" && now - row.updated_at > HOST_IS_STALE_MS ? "unknown" : row.state;
   return { state, updatedAt: row.updated_at,
-    ...(activity?.first_activity_at == null ? {} : { firstActivityAt: activity.first_activity_at }) };
+    ...(activity?.first_activity_at == null ? {} : { firstActivityAt: activity.first_activity_at }),
+    ...(control ? { control } : {}) };
 }
 
 export class RequestRuns {
@@ -83,10 +112,13 @@ export class RequestRuns {
     const expected = requestRunSchema.trim().split(/;\s*(?=CREATE|$)/).filter(Boolean).map(sql => ({ sql,
       actual: this.store.db.prepare("SELECT sql FROM sqlite_master WHERE name=?")
         .get(/^CREATE (?:TABLE|TRIGGER) (?:IF NOT EXISTS )?([a-z_]+)/.exec(sql.trim())[1])?.sql }));
-    const activity = this.store.db.prepare("SELECT sql FROM sqlite_master WHERE name='request_run_activity'").get()?.sql;
-    if ((!allowAbsent || activity !== undefined) && normalize(activity) !== normalize(requestRunActivitySchema))
-      throw new Error("Request activity schema requires operator reconciliation");
-    if (allowAbsent && expected.every(row => row.actual === undefined) && activity === undefined) return false;
+    const extras = [
+      ["request_run_activity", requestRunActivitySchema],
+      ["request_run_control", requestRunControlSchema],
+    ].map(([name, sql]) => ({ sql, actual: this.store.db.prepare("SELECT sql FROM sqlite_master WHERE name=?").get(name)?.sql }));
+    if (extras.some(({ sql, actual }) => (!allowAbsent || actual !== undefined) && normalize(actual) !== normalize(sql)))
+      throw new Error("Request activity or control schema requires operator reconciliation");
+    if (allowAbsent && [...expected, ...extras].every(row => row.actual === undefined)) return false;
     if (expected.some(row => normalize(row.sql) !== normalize(row.actual))) throw new Error("Request execution schema requires operator reconciliation");
     return true;
   }
@@ -134,42 +166,57 @@ export class RequestRuns {
       const runs = {};
       const activity = hasActivitySchema(this.store.db)
         ? this.store.db.prepare("SELECT first_activity_at FROM request_run_activity WHERE room_id=? AND opening_id=? AND request_revision=? AND context_event_id=?") : null;
+      const control = auth.member.kind === "human" && controlTableExists(this.store.db)
+        ? this.store.db.prepare("SELECT * FROM request_run_control WHERE room_id=? AND opening_id=?") : null;
       const now = this.store.now();
       for (const row of rows) {
         const request = state.replyRequests?.[row.request_id];
         if (!request || request.openingEventId !== row.opening_id
           || !messageInHistory({ id: request.id, createdAt: request.createdAt }, floor)
           || ![request.requesterId, request.recipientId].includes(auth.member.id)) continue;
-        runs[row.request_id] = projectRun(row, now, activity?.get(roomId, row.opening_id, request.revision, request.contextEventId));
+        const basis = activity?.get(roomId, row.opening_id, request.revision, request.contextEventId);
+        const controls = request.status === "open" && request.requesterId === auth.member.id && basis && !state.room.archivedAt
+          ? projectControl(control?.get(roomId, row.opening_id), row, now) : null;
+        runs[row.request_id] = projectRun(row, now, basis, controls);
       }
       return { contractVersion: 1, roomId, viewerId: auth.member.id, runs };
     });
   }
   apply(token, roomId, input, binding = null) {
-    if (!input || Array.isArray(input) || Object.keys(input).some(k => !["requestMessageId", "attemptId", "action", "expectedRequestRevision", "contextEventId"].includes(k))
-      || !validId(input.requestMessageId) || !validId(input.attemptId)
-      || !["claim", "working", "activity", "result_ready", "needs_attention", "delivered"].includes(input.action))
+    const stopping = input?.action === "stop";
+    const hostControl = HOST_CONTROL_ACTIONS.includes(input?.action);
+    const identityKey = stopping ? "controlId" : "attemptId";
+    if (!input || Array.isArray(input) || Object.keys(input).some(k => !["requestMessageId", identityKey, "action", "expectedRequestRevision", "contextEventId"].includes(k))
+      || !validId(input.requestMessageId) || !validId(input[identityKey])
+      || (stopping || hostControl) && (!Number.isSafeInteger(input.expectedRequestRevision)
+        || input.expectedRequestRevision < 0 || !validId(input.contextEventId))
+      || !["claim", "working", "activity", "result_ready", "needs_attention", "delivered", "stop", ...HOST_CONTROL_ACTIONS].includes(input.action))
       fail("invalid_request_run", "Choose one request, attempt and supported action", 422);
-    return this.store.transaction(() => {
+    const transaction = input.action === "control" ? this.store.readTransaction.bind(this.store) : this.store.transaction.bind(this.store);
+    return transaction(() => {
       const auth = this.store.authenticate(token, roomId, binding);
       const current = isCurrentRoom(this.store.db, roomId);
-      const context = current ? currentRunContext(this.store, roomId, [input.requestMessageId], auth.member.id, "recipient") : this.store.room(roomId);
+      const context = current ? currentRunContext(this.store, roomId, [input.requestMessageId], auth.member.id, stopping ? "party" : "recipient") : this.store.room(roomId);
       const state = context.state;
       const request = state.replyRequests?.[input.requestMessageId];
-      if (auth.member.kind !== "agent" || !request || request.recipientId !== auth.member.id)
-        fail("request_run_denied", "Only the addressed agent may report its host", 403);
+      const requesting = request && auth.member.kind === "human" && request.requesterId === auth.member.id;
+      const hosting = request && auth.member.kind === "agent" && request.recipientId === auth.member.id;
+      if (!(stopping ? requesting : hosting))
+        fail("request_run_denied", stopping ? "Only the requester may stop its agent" : "Only the addressed agent may report its host", 403);
       const row = this.store.db.prepare("SELECT * FROM request_runs WHERE room_id=? AND opening_id=?").get(roomId, request.openingEventId);
-      if (row && row.attempt_id !== input.attemptId) fail("request_run_owned", "Another host owns this request; reconcile that host");
-      if (["claim", "working", "activity"].includes(input.action)) {
+      if (!stopping && row && row.attempt_id !== input.attemptId) fail("request_run_owned", "Another host owns this request; reconcile that host");
+      if (["claim", "working", "activity", "interruptible", "stop"].includes(input.action)) {
         const floor = current ? context.floor : this.store.historyFloor(roomId, auth.member.id, context.sequence);
         if (!messageInHistory({ id: request.id, createdAt: request.createdAt }, floor))
           fail("request_run_changed", "Request is outside your visible history; reconcile the original attempt");
-        this.store.dmConsents.requireDmAllowed(roomId, auth.member.id, request.requesterId);
+        if (!stopping) this.store.dmConsents.requireDmAllowed(roomId, auth.member.id, request.requesterId);
         if (request.status !== "open" || state.room.archivedAt || state.members[request.requesterId]?.active !== true
-          || this.store.wakeQueue.pauseStatus(roomId, auth.member.id)
+          || !stopping && this.store.wakeQueue.pauseStatus(roomId, auth.member.id)
           || request.revision !== input.expectedRequestRevision || request.contextEventId !== input.contextEventId)
           fail("request_run_changed", "Request changed, paused or closed; inspect the original attempt");
       }
+      if (stopping || hostControl)
+        return this.control(roomId, request, row, auth.member.id, input);
       if (input.action === "delivered" && request.status !== "answered")
         fail("request_run_not_delivered", "The original request has no recorded answer");
       // Intermediate host reports are only meaningful while the request is
@@ -199,10 +246,49 @@ export class RequestRuns {
           || row.state === "needs_attention" && input.action === "working") fail("request_run_terminal", "An uncertain attempt cannot silently resume execution");
         this.store.db.prepare("UPDATE request_runs SET state=?,updated_at=? WHERE room_id=? AND opening_id=?").run(input.action, this.store.now(), roomId, request.openingEventId);
       }
+      const stop = input.action === "working" && controlTableExists(this.store.db)
+        ? this.store.db.prepare("SELECT stop_requested_at FROM request_run_control WHERE room_id=? AND opening_id=?")
+          .get(roomId, request.openingEventId) : null;
       return { contractVersion: 1, roomId, viewerId: auth.member.id, requestMessageId: request.id, attemptId: input.attemptId,
-        state: ["claim", "activity"].includes(input.action) ? "working" : input.action };
+        state: ["claim", "activity"].includes(input.action) ? "working" : input.action,
+        ...(stop?.stop_requested_at == null ? {} : { stopRequested: true }) };
     });
   }
+  control(roomId, request, row, memberId, input) {
+    if (!controlTableExists(this.store.db)) fail("request_run_control_unavailable", "This service cannot control the host", 422);
+    const db = this.store.db, now = this.store.now(), key = [roomId, request.openingEventId];
+    const basis = row?.member_id === request.recipientId && row.request_id === request.id && db.prepare("SELECT 1 FROM request_run_activity WHERE room_id=? AND opening_id=? AND request_revision=? AND context_event_id=?")
+      .get(...key, input.expectedRequestRevision, input.contextEventId);
+    if (!basis) fail("request_run_changed", "Control requires the basis of the original attempt");
+    const read = db.prepare("SELECT * FROM request_run_control WHERE room_id=? AND opening_id=?");
+    let control = read.get(...key);
+    const response = { contractVersion: 1, roomId, viewerId: memberId, requestMessageId: request.id };
+    if (input.action === "stop") {
+      if (!control || control.control_id !== input.controlId || !projectControl(control, row, now))
+        fail("request_run_control_unavailable", "This attempt is unavailable to stop");
+      if (control.stop_requested_at === null) {
+        db.prepare("UPDATE request_run_control SET stop_requested_at=? WHERE room_id=? AND opening_id=?").run(now, ...key);
+        control = read.get(...key);
+      }
+      return { ...response, control: projectControl(control, row, now) };
+    }
+    if (input.action === "interruptible") {
+      if (row.state !== "working") fail("request_run_terminal", "Only an active attempt can accept control");
+      if (!control) {
+        db.prepare("INSERT INTO request_run_control VALUES(?,?,?,NULL,NULL)").run(...key, randomUUID());
+        control = read.get(...key);
+      }
+    }
+    if (!control) fail("request_run_control_unavailable", "This attempt does not support Stop");
+    if (input.action === "interrupted") {
+      if (control.stop_requested_at === null) fail("request_run_control_unavailable", "No stop was requested for this attempt");
+      if (control.interrupted_at === null)
+        db.prepare("UPDATE request_run_control SET interrupted_at=? WHERE room_id=? AND opening_id=?").run(now, ...key);
+    }
+    return { ...response, attemptId: input.attemptId, state: "working",
+      stopRequested: control.stop_requested_at !== null && control.interrupted_at === null && input.action !== "interrupted" };
+  }
+
 }
 
 // Internal observation only: callers supply canonical requests already filtered

@@ -4583,10 +4583,12 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       const auth = roomAuth(selected, roomId, fence);
       if (selected.bearer && auth.credentialScope !== "room") reject(403, "access_denied", "Bearer account sessions are not accepted");
       if (!selected.bearer && auth.kind !== "session") reject(401, "unauthenticated", "Browser session required");
+      let requestRunInput;
       if (["GET", "HEAD"].includes(req.method)) {
         spendCredential("read", auth.credentialHash);
       } else {
         protectWrite(req, auth, selected.bearer);
+        if (route === "request-runs" && req.method === "POST") requestRunInput = await body(req);
         // Housekeeping writes (read markers, saves, presence, cursor)
         // fire as a side effect of reading and typing. They keep a wide
         // per-minute window so a fast typist does not spend the credential
@@ -4595,7 +4597,8 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         const guestCommand = route === "commands"
           && typeof selected.token === "string"
           && selected.token.startsWith(GUEST_AGENT_TOKEN_PREFIX);
-        if (housekeeping) rate(`write-hk:${auth.credentialHash}`, HOUSEKEEPING_WRITE_PER_MINUTE);
+        if (requestRunInput?.action === "control") spendCredential("read", auth.credentialHash);
+        else if (housekeeping) rate(`write-hk:${auth.credentialHash}`, HOUSEKEEPING_WRITE_PER_MINUTE);
         else if (!guestCommand) spendCredential("write", auth.credentialHash);
       }
       // RC-2026-09-18-012: API-key callers are confined to their stored
@@ -5047,7 +5050,11 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           const requested = url.searchParams.getAll("requestMessageId");
           return json(res, 200, store.requestRuns.list(selected.token, roomId, fence, requested.length ? requested : undefined));
         }
-        if (req.method === "POST") return json(res, 200, store.requestRuns.apply(selected.token, roomId, await body(req), fence));
+        if (req.method === "POST") {
+          if (requestRunInput?.action === "stop" && selected.bearer)
+            reject(403, "request_run_denied", "Use the requester's signed-in browser to stop the agent");
+          return json(res, 200, store.requestRuns.apply(selected.token, roomId, requestRunInput, fence));
+        }
       }
       if (["reply-requests", "reply-context", "reply-history"].includes(route) && req.method === "GET") {
         const params = url.searchParams, names = route === "reply-requests" ? ["direction", "status", "cursor", "limit", "states"]

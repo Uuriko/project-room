@@ -96,7 +96,7 @@ import { Notifications } from "./notifications.mjs";
 import { Moderation, moderationSchema, mutedEvent } from "./moderation.mjs";
 import { accountTermsSchema, publicAbuseSchema, publicUnpublishSchema, recordSignupTerms } from "./legal-store.mjs"; // terms, public reports, unpublish (G-SEC-11, G-SEC-14)
 import { roomAssistantSchema } from "./room-assistant.mjs";
-import { RequestRuns, requestRunSchema, requestRunActivitySchema } from "./request-runs.mjs";
+import { RequestRuns, requestRunSchema, requestRunActivitySchema, requestRunControlSchema } from "./request-runs.mjs";
 import { reviewRuntimeSchema, recordReviewRuntime, reviewRuntimeFor } from "./review-runtime.mjs";
 import { WakeQueue, wakeQueueSchema, wakeQueuePauseSchema, wakeQueuePauseBySchema } from "./wake-queue.mjs";
 import { Attention, attentionSchema } from "./attention.mjs";
@@ -2067,6 +2067,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       this.db.exec(gmailSchema);
       this.db.exec(requestRunSchema);
       this.db.exec(requestRunActivitySchema);
+      this.db.exec(requestRunControlSchema);
       this.db.exec(reviewRuntimeSchema);
       this.db.exec(roomAssistantSchema);
       // Fresh recovery stores must include the same additive growth columns

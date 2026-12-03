@@ -34,8 +34,8 @@ async function close(server) {
   if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 
-function bounded(promise, description) {
-  return Promise.race([promise, deadline(15000, undefined, { ref: false }).then(() => {
+function bounded(promise, description, timeoutMs = 15000) {
+  return Promise.race([promise, deadline(timeoutMs, undefined, { ref: false }).then(() => {
     throw new Error(`Did not observe ${description}`);
   })]);
 }
@@ -110,6 +110,8 @@ async function qualify(executable, hideTerminal) {
     await signInFixture(page, fixture.keys.owner);
     const row = await revealRecord(page, requestMessageId);
     await row.getByText("Reply requested", { exact: true }).waitFor();
+    const stopButton = row.getByRole("button", { name: "Stop agent", exact: true });
+    assert.equal(await stopButton.count(), 0, "an unclaimed request has no native stop control");
 
     const root = realpathSync(fixture.directory);
     const cwd = join(root, "checkout"), codexHome = join(root, "codex-home"), journalPath = join(root, "native.sqlite");
@@ -127,18 +129,27 @@ async function qualify(executable, hideTerminal) {
       { flag: "wx", mode: 0o700 });
     const raw = openCodexStdio({ command, cwd, codexHome, policy, model, turnTimeoutMs: 20000 });
     let run;
+    const allowNativeInterrupt = Promise.withResolvers();
     cleanup.push(async () => {
+      allowNativeInterrupt.resolve();
       try { await raw.close(); } finally { await run?.catch(() => {}); }
     });
     const admitted = Promise.withResolvers(), nativeTerminal = Promise.withResolvers();
+    const acknowledgedInterrupt = Promise.withResolvers();
     const calls = [], interrupts = [];
     let discarded = 0;
     const matchesStop = event => event.method === "turn/completed" && interrupts.some(target =>
       target.threadId === event.params?.threadId && target.turnId === event.params.turn?.id);
-    const rpc = { ...raw, request(method, params) {
+    const rpc = { ...raw, async request(method, params) {
       calls.push(method);
-      if (method === "turn/interrupt") interrupts.push(params);
-      return raw.request(method, params);
+      if (method !== "turn/interrupt") return raw.request(method, params);
+      interrupts.push(params);
+      // The real host may poll as soon as the UI submits. Hold the native RPC
+      // until the browser can show the service's pending stop state.
+      await allowNativeInterrupt.promise;
+      const result = await raw.request(method, params);
+      acknowledgedInterrupt.resolve();
+      return result;
     }, subscribe(listener) {
       return raw.subscribe(event => {
         if (hideTerminal && matchesStop(event)) { discarded++; return; }
@@ -146,16 +157,16 @@ async function qualify(executable, hideTerminal) {
       });
     } };
     raw.subscribe(event => { if (matchesStop(event)) nativeTerminal.resolve(event.params); });
-    const createHost = journal => roomCodexHost({ connection, db: journal, rpc, cwd, policy, timeoutMs: 25000,
+    const createHost = journal => roomCodexHost({ connection, db: journal, rpc, cwd, policy, timeoutMs: 40000,
       emit: event => { if (event.type === "runtime_turn_received") admitted.resolve(event); } });
     const host = createHost(db);
     let binding;
-    const input = { connection, db, requestMessageId, execute(args, scope) {
+    const execute = Object.assign((args, scope) => {
       binding = scope.binding;
       return host(args, scope);
-    } };
-    run = assert.rejects(runRequestOnce(input), hideTerminal ? /Runtime outcome uncertain/ : /Runtime turn interrupted/);
-    void run.catch(() => {});
+    }, host);
+    const input = { connection, db, requestMessageId, execute };
+    run = runRequestOnce(input).then(result => ({ result }), error => ({ error }));
     const receipt = await bounded(admitted.promise, "native turn admission");
     assert.equal(receipt.triggeringEventId, opening.id);
     assert.equal(receipt.requestMessageId, requestMessageId);
@@ -165,15 +176,31 @@ async function qualify(executable, hideTerminal) {
     await row.getByText("Agent started", { exact: true }).waitFor({ timeout: 15000 });
     const current = () => fixture.store.room(roomId).state.replyRequests[requestMessageId];
     assert.equal(current().status, "open");
-    const ack = await host.interrupt(binding);
+    const stopResponse = page.waitForResponse(response => {
+      const request = response.request();
+      return response.url() === `${origin}/api/rooms/${roomId}/request-runs` && request.method() === "POST" &&
+        request.postDataJSON()?.action === "stop";
+    });
+    await stopButton.click();
+    const response = await stopResponse;
+    assert.equal(response.status(), 200);
+    const stopReceipt = await response.json();
+    assert.equal(stopReceipt.requestMessageId, requestMessageId);
+    assert.equal(stopReceipt.viewerId, current().requesterId);
+    assert.equal(stopReceipt.control?.state, "requested");
+    await row.getByText("Stop requested", { exact: true }).waitFor({ timeout: 15000 });
+    allowNativeInterrupt.resolve();
+    await bounded(acknowledgedInterrupt.promise, "real native interrupt acknowledgment");
     const terminal = await bounded(nativeTerminal.promise, "real native interrupt terminal");
     assert.deepEqual(interrupts, [{ threadId: receipt.threadId, turnId: receipt.turnId }]);
     assert.equal(terminal.turn.status, "interrupted");
     assert.equal(discarded, hideTerminal ? 1 : 0);
-    assert.ok(hideTerminal ? ack.status === "stopping" : ["stopping", "interrupted"].includes(ack.status));
     await bounded(offline.disconnected, "native cancellation of the model stream");
     await raw.close();
-    await run;
+    const stopStatus = hideTerminal ? "Stop unconfirmed" : "Agent turn interrupted";
+    await row.getByText(stopStatus, { exact: true }).waitFor({ timeout: 45000 });
+    const { error } = await bounded(run, "formal host settlement after stop", 45000);
+    assert.match(error?.message ?? "", hideTerminal ? /Runtime outcome uncertain/ : /Runtime turn interrupted/);
 
     const fresh = openRequestJournal(journalPath);
     cleanup.push(() => fresh.close());
@@ -190,16 +217,21 @@ async function qualify(executable, hideTerminal) {
     await assert.rejects(runRequestOnce(input), /Host outcome is unknown/);
     const storedRun = fixture.store.requestRuns.list(fixture.keys.owner, roomId).runs[requestMessageId];
     assert.equal(storedRun.state, "needs_attention");
+    assert.deepEqual(storedRun.control, { id: stopReceipt.control.id,
+      state: hideTerminal ? "unconfirmed" : "interrupted" });
+    assert.equal(await stopButton.count(), 0);
     assert.equal(current().status, "open");
     assert.ok(!current().responseMessageId);
     assert.equal(fresh.prepare("SELECT response FROM request_runs WHERE attempt_id=?").get(receipt.attemptId).response, null);
     assert.equal(offline.calls(), 1);
     assert.equal(calls.filter(method => method === "turn/start").length, 1);
+    assert.deepEqual(interrupts, [{ threadId: receipt.threadId, turnId: receipt.turnId }]);
     return { requestMessageId, openingEventId: opening.id, attemptId: receipt.attemptId,
-      threadId: receipt.threadId, turnId: receipt.turnId, interruptAcknowledgment: ack.status,
+      threadId: receipt.threadId, turnId: receipt.turnId, interruptAcknowledged: true,
+      authenticatedBrowserStop: true, browserObservedPendingStop: true, browserStopStatus: stopStatus,
       nativeTerminal: terminal.turn.status, terminalDeliveredToAdapter: !hideTerminal,
       durableRuntimeState: before.state, freshReconciliation: hideTerminal ? "unconfirmed" : "interrupted",
-      roomRequest: current().status, storedRun: storedRun.state, modelCalls: offline.calls(),
+      roomRequest: current().status, storedRun: storedRun.state, storedStop: storedRun.control.state, modelCalls: offline.calls(),
       duplicateTurn: false, roomAnswer: false };
   } catch (error) {
     failure = error;

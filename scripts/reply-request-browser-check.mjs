@@ -396,6 +396,71 @@ test("original conversation distinguishes host pickup from results and recovery"
   assert.deepEqual(f.errors, []);
 });
 
+test("one-click Stop targets the running request and preserves the draft at 320px", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  const requestMessageId = "stoppable-request";
+  f.request(requestMessageId, "producer");
+  const request = f.state().replyRequests[requestMessageId];
+  const basis = {
+    requestMessageId, attemptId: "stoppable-native-turn",
+    expectedRequestRevision: request.revision, contextEventId: request.contextEventId,
+  };
+  const report = action => f.store.requestRuns.apply(f.keys.producer, "commons", { ...basis, action });
+  report("claim");
+  report("interruptible");
+  const control = f.store.requestRuns.list(f.keys.owner, "commons").runs[requestMessageId].control;
+  assert.equal(control.state, "available");
+
+  const owner = await f.login("owner");
+  await enterConversation(owner);
+  const row = await record(owner, requestMessageId);
+  const draft = "Keep this separate conversation draft.";
+  await input(owner).fill(draft);
+  const runStatus = row.locator("[data-request-run]");
+  const stop = row.getByRole("button", { name: "Stop agent", exact: true });
+  await stop.waitFor();
+  assert.ok((await stop.boundingBox()).height >= 44);
+  assert.equal(await stop.evaluate(node => getComputedStyle(node).opacity), "1");
+  await row.getByRole("button", { name: "Close request", exact: true }).waitFor();
+  await owner.screenshot({ path: "test-results/request-stop-320.png", fullPage: true });
+  const gate = Promise.withResolvers();
+  await owner.route("**/api/rooms/commons/request-runs", async route => {
+    if (route.request().method() === "POST") await gate.promise;
+    await route.continue();
+  });
+  const posted = owner.waitForRequest(request => request.method() === "POST" &&
+    new URL(request.url()).pathname === "/api/rooms/commons/request-runs");
+  let command;
+  try {
+    await stop.press("Enter");
+    command = await posted;
+    assert.deepEqual(command.postDataJSON(), {
+      action: "stop", requestMessageId, controlId: control.id,
+      expectedRequestRevision: request.revision, contextEventId: request.contextEventId,
+    });
+    assert.equal(await stop.getAttribute("aria-disabled"), "true");
+    assert.equal(await stop.evaluate(node => document.activeElement === node), true);
+    assert.equal(await input(owner).inputValue(), draft);
+    assert.doesNotMatch(await runStatus.textContent(), /requested|interrupted/i);
+  } finally {
+    gate.resolve();
+  }
+  assert.equal((await command.response()).status(), 200);
+  await runStatus.filter({ hasText: /^Stop requested$/ }).waitFor();
+  assert.equal(await runStatus.evaluate(node => document.activeElement === node), true);
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.equal(f.state().replyRequests[requestMessageId].status, "open");
+
+  await input(owner).focus();
+  report("interrupted");
+  await runStatus.filter({ hasText: /^Agent turn interrupted$/ }).waitFor({ timeout: 15000 });
+  assert.equal(await input(owner).evaluate(node => document.activeElement === node), true);
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.ok(await row.getByRole("button", { name: "Close request", exact: true }).isVisible());
+  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  assert.deepEqual(f.errors, []);
+});
+
 test("normalized conversation polls the selected request and distinguishes pickup from activity", { timeout: 60000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "room-selected-run-browser-"));
   const store = new RoomStore(join(directory, "room.sqlite"));
@@ -457,6 +522,12 @@ test("normalized conversation polls the selected request and distinguishes picku
   await runStatus.filter({ hasText: /^Agent started$/ }).waitFor();
   assert.equal(head(), sequence, "run status changes reach the browser without a new Room event");
 
+  report("interruptible");
+  await row.getByRole("button", { name: "Stop agent", exact: true }).click({ timeout: 15000 });
+  await runStatus.filter({ hasText: /^Stop requested$/ }).waitFor();
+  assert.equal(report("control").stopRequested, true, "the exact host observes the normalized browser command");
+  assert.equal(head(), sequence, "recording Stop leaves the request's conversation basis unchanged");
+
   // Hold the old observation in the cache while the authoritative request
   // event moves forward. Chat must stop displaying first output immediately.
   await owner.route(/\/request-runs(?:\?|$)/, route => route.abort());
@@ -465,6 +536,9 @@ test("normalized conversation polls the selected request and distinguishes picku
   await record(owner, "activity-clarification");
   const clarified = await record(owner, requestMessageId);
   await clarified.locator("[data-request-run]").filter({ hasText: /^Host picked up request$/ }).waitFor();
+  assert.equal(await clarified.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
+  assert.equal(report("control").stopRequested, true, "the original host still receives its already-issued stop");
+  report("interrupted");
   assert.deepEqual(f.errors, []);
 });
 

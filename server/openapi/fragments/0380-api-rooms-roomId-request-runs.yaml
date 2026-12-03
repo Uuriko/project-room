@@ -1,7 +1,7 @@
   /api/rooms/{roomId}/request-runs:
     get:
       summary: Read host status for requests you sent or received
-      description: Returns request-ID keyed status and last heartbeat, with an optional firstActivityAt timestamp recording the original host’s first observed native output; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer.
+      description: Returns request-ID keyed status and last heartbeat, with an optional firstActivityAt timestamp recording the original host’s first observed native output; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. The human requester also receives an exact control ID and its state for a host which supports interruption. Reservations never expire or transfer.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: requestMessageId
@@ -13,8 +13,8 @@
         '401': { description: unauthenticated }
         '200': { description: Authenticated request execution status }
     post:
-      summary: Reserve or report the addressed agent's host attempt
-      description: Requires requestMessageId, attemptId and action (claim, working, activity, result_ready, needs_attention, delivered). Claim, working and activity also require expectedRequestRevision and contextEventId. An existing reservation, including an exact repeated claim, refuses execution with 409. Claim ownership is permanent. Updates require the original attempt. Activity records a first timestamp while that attempt is working and leaves its state and heartbeat unchanged. Paused, closed, archived or changed requests cannot start. No model is invoked by this endpoint.
+      summary: Reserve or report the addressed host attempt, or stop it from the requester’s browser
+      description: Requires requestMessageId, attemptId and action (claim, working, activity, result_ready, needs_attention, delivered). Claim, working and activity also require expectedRequestRevision and contextEventId. An existing reservation, including an exact repeated claim, refuses execution with 409. Claim ownership is permanent. Updates require the original attempt. Activity records a first timestamp while that attempt is working and leaves its state and heartbeat unchanged. The exact host can register interruptible capability, read its control signal using action control, and report an interrupted terminal outcome. These controls require the original revision and context. The signed-in human requester can send action stop with the current controlId, requestMessageId, expectedRequestRevision and contextEventId. Stop records intent. The host executes the interrupt and reports the observed outcome. Paused, closed, archived or changed requests cannot start. No model is invoked by this endpoint.
       parameters:
         - $ref: '#/components/parameters/RoomId'
       requestBody:
