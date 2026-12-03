@@ -177,7 +177,10 @@ export class RequestRuns {
         const basis = activity?.get(roomId, row.opening_id, request.revision, request.contextEventId);
         const controls = request.status === "open" && request.requesterId === auth.member.id && basis && !state.room.archivedAt
           ? projectControl(control?.get(roomId, row.opening_id), row, now) : null;
-        runs[row.request_id] = projectRun(row, now, basis, controls);
+        runs[row.request_id] = {
+          ...projectRun(row, now, basis, controls),
+          ...(requestIds ? { requestRevision: request.revision, requestContext: request.contextEventId } : {}),
+        };
       }
       return { contractVersion: 1, roomId, viewerId: auth.member.id, runs };
     });

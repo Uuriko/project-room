@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChatView, type ChatTask, type ChatAgent, type ChatSendContext } from "../chat-ui/ChatView";
 import { GroupedFind, type FindEntry } from "../find-ui/GroupedFind";
@@ -287,4 +287,9 @@ function Room() {
   </div>;
 }
 
-createRoot(document.getElementById("root")!).render(<Room />);
+const entry = new URLSearchParams(location.search);
+const roomId = entry.get("room"), requestId = entry.get("request");
+const AuthenticatedRequest = lazy(() => import("./AuthenticatedRequest").then(module => ({ default: module.AuthenticatedRequest })));
+createRoot(document.getElementById("root")!).render(roomId && requestId
+  ? <Suspense fallback={<p role="status">Opening request…</p>}><AuthenticatedRequest roomId={roomId} requestId={requestId} /></Suspense>
+  : <Room />);

@@ -24,6 +24,7 @@ export type ChatTask = {
   activity?: PresentationEntry;
   blocker?: string;
   control?: ChatStopControl;
+  statusLabel?: string;
 };
 
 export type ChatSendContext = { audience: string; repository: string; baseRef: string };
@@ -157,7 +158,9 @@ function StopAction({ controlId, statusId, buttonRef, onStop }: {
   </>;
 }
 
-function TaskCard({ task, onOpen, onStop }: Pick<ChatViewProps, "onOpen" | "onStop"> & { task: ChatTask }) {
+export function TaskCard({ task, onOpen, onStop, children }: Pick<ChatViewProps, "onStop"> & {
+  task: ChatTask; onOpen?: ChatViewProps["onOpen"]; children?: ReactNode;
+}) {
   const titleId = useId();
   const statusId = useId();
   const status = useRef<HTMLParagraphElement>(null);
@@ -177,11 +180,11 @@ function TaskCard({ task, onOpen, onStop }: Pick<ChatViewProps, "onOpen" | "onSt
   const stopStatus = control && control.state !== "available" ? stopLabels[control.state] : undefined;
   const reviewable = task.state === "ready" || task.state === "accepted";
   return (
-    <article className="room-chat-task" aria-labelledby={titleId}>
-      <h2 id={titleId}>{task.title}</h2>
+    <article className="room-chat-task" aria-labelledby={children ? undefined : titleId} aria-label={children ? task.title : undefined}>
+      {children ?? <h2 id={titleId}>{task.title}</h2>}
       <div className="room-chat-activity">
         <p id={statusId} ref={status} className="room-chat-status" role="status" aria-atomic="true" tabIndex={-1}>
-          {reviewable || !stopStatus ? taskLabels[task.state] : stopStatus} <span>· {task.agent}{task.host ? ` · ${task.host}` : ""}</span>
+          {reviewable || !stopStatus ? task.statusLabel ?? taskLabels[task.state] : stopStatus} <span>· {task.agent}{task.host ? ` · ${task.host}` : ""}</span>
           {reviewable && stopStatus && <span> · {stopStatus}</span>}
         </p>
         {control?.state === "available" && onStop && !reviewable &&
@@ -191,7 +194,7 @@ function TaskCard({ task, onOpen, onStop }: Pick<ChatViewProps, "onOpen" | "onSt
       {(task.state === "working" || task.state === "blocked") && activity && control?.state !== "interrupted" && (
         <p className="room-chat-tool">{activity.title}{activity.target && ` · ${activity.target}`}</p>
       )}
-      {reviewable && (
+      {reviewable && onOpen && (
         <button className="room-chat-primary" type="button" onClick={onOpen}>
           {task.state === "ready" ? "Review changes" : "View accepted changes"}
         </button>

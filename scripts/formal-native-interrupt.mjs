@@ -13,8 +13,10 @@ import { roomCodexHost } from "../client/codex-runtime.mjs";
 import { openCodexStdio } from "../client/codex-stdio.mjs";
 import { openRequestJournal, runRequestOnce } from "../client/request-runner.mjs";
 import { createRoomServer } from "../server/http.mjs";
+import { mountCandidateAssets } from "../server/attempt-host/candidate-browser-assets.mjs";
 import { createAcceptanceFixture } from "./acceptance-fixture.mjs";
 import { signInFixture } from "./auth-signin.mjs";
+import { signInFixtureInPlace } from "./in-place-fixture-signin.mjs";
 import { revealRecord } from "./reveal-record.mjs";
 
 const roomId = "commons";
@@ -22,6 +24,7 @@ const model = "room-offline-interrupt";
 const shell = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const sse = event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 const policy = { approvalPolicy: "never", sandbox: "read-only" };
+const candidate = process.argv[3] === "--chat-candidate";
 
 async function start(server) {
   server.listen(0, "127.0.0.1");
@@ -107,9 +110,20 @@ async function qualify(executable, hideTerminal) {
     page.setDefaultTimeout(8000);
     await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await page.goto(origin);
-    await signInFixture(page, fixture.keys.owner);
-    const row = await revealRecord(page, requestMessageId);
-    await row.getByText("Reply requested", { exact: true }).waitFor();
+    let row;
+    if (candidate) {
+      await signInFixtureInPlace(page, fixture.store, fixture.keys.owner, roomId);
+      const prefix = await mountCandidateAssets(page, origin);
+      await page.goto(`${prefix}?room=${roomId}&request=${requestMessageId}`);
+      row = page.getByRole("article", { name: "Reply request" });
+    } else {
+      await signInFixture(page, fixture.keys.owner);
+      row = await revealRecord(page, requestMessageId);
+    }
+    function status(label) {
+      return row.getByRole("status").filter({ hasText: candidate ? label + " · Test producer" : label });
+    }
+    await status("Reply requested").waitFor();
     const stopButton = row.getByRole("button", { name: "Stop agent", exact: true });
     assert.equal(await stopButton.count(), 0, "an unclaimed request has no native stop control");
 
@@ -173,7 +187,7 @@ async function qualify(executable, hideTerminal) {
     assert.equal(receipt.memberId, connection.memberId);
     assert.equal(receipt.attemptId, binding.attemptId);
     await bounded(offline.connected, "held native model stream");
-    await row.getByText("Agent started", { exact: true }).waitFor({ timeout: 15000 });
+    await status("Agent started").waitFor({ timeout: 15000 });
     const current = () => fixture.store.room(roomId).state.replyRequests[requestMessageId];
     assert.equal(current().status, "open");
     const stopResponse = page.waitForResponse(response => {
@@ -188,7 +202,7 @@ async function qualify(executable, hideTerminal) {
     assert.equal(stopReceipt.requestMessageId, requestMessageId);
     assert.equal(stopReceipt.viewerId, current().requesterId);
     assert.equal(stopReceipt.control?.state, "requested");
-    await row.getByText("Stop requested", { exact: true }).waitFor({ timeout: 15000 });
+    await status("Stop requested").waitFor({ timeout: 15000 });
     allowNativeInterrupt.resolve();
     await bounded(acknowledgedInterrupt.promise, "real native interrupt acknowledgment");
     const terminal = await bounded(nativeTerminal.promise, "real native interrupt terminal");
@@ -198,7 +212,7 @@ async function qualify(executable, hideTerminal) {
     await bounded(offline.disconnected, "native cancellation of the model stream");
     await raw.close();
     const stopStatus = hideTerminal ? "Stop unconfirmed" : "Agent turn interrupted";
-    await row.getByText(stopStatus, { exact: true }).waitFor({ timeout: 45000 });
+    await status(stopStatus).waitFor({ timeout: 45000 });
     const { error } = await bounded(run, "formal host settlement after stop", 45000);
     assert.match(error?.message ?? "", hideTerminal ? /Runtime outcome uncertain/ : /Runtime turn interrupted/);
 
@@ -228,7 +242,7 @@ async function qualify(executable, hideTerminal) {
     assert.deepEqual(interrupts, [{ threadId: receipt.threadId, turnId: receipt.turnId }]);
     return { requestMessageId, openingEventId: opening.id, attemptId: receipt.attemptId,
       threadId: receipt.threadId, turnId: receipt.turnId, interruptAcknowledged: true,
-      authenticatedBrowserStop: true, browserObservedPendingStop: true, browserStopStatus: stopStatus,
+      authenticatedBrowserStop: true, surface: candidate ? "chat-task-card" : "conversation", browserObservedPendingStop: true, browserStopStatus: stopStatus,
       nativeTerminal: terminal.turn.status, terminalDeliveredToAdapter: !hideTerminal,
       durableRuntimeState: before.state, freshReconciliation: hideTerminal ? "unconfirmed" : "interrupted",
       roomRequest: current().status, storedRun: storedRun.state, storedStop: storedRun.control.state, modelCalls: offline.calls(),
@@ -245,8 +259,8 @@ async function qualify(executable, hideTerminal) {
   }
 }
 
-if (process.platform !== "darwin" || process.argv.length !== 3 || !isAbsolute(process.argv[2]))
-  throw new Error("Pass the absolute path to the local macOS Codex executable.");
+if (process.platform !== "darwin" || (!candidate && process.argv.length !== 3) || process.argv.length > 4 || !isAbsolute(process.argv[2] ?? ""))
+  throw new Error("Pass the absolute path to the local macOS Codex executable, with optional --chat-candidate.");
 const executable = realpathSync(process.argv[2]);
 const evidence = [];
 for (const hideTerminal of [false, true]) evidence.push(await qualify(executable, hideTerminal));
