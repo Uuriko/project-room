@@ -85,6 +85,13 @@ export function mayTalk({ authorId, members, me, ownerId, respondTo }) {
   return Boolean(author && author.kind === "agent" && author.active !== false && author.accountableHumanId === boss);
 }
 
+function addressedFollowUp(selected, root, memberId) {
+  const message = selected.thread;
+  return Boolean(typeof selected.sharedAskOpeningEventId === 'string' && message.sharedAgentId === memberId
+    && !message.toMemberId && !message.deletedAt && message.replyToId === root.id && root.sharedAgentId === memberId
+    && root.authorId === message.authorId && root.channelId === message.channelId && !root.replyToId && !root.toMemberId && !root.deletedAt);
+}
+
 // Keep execution separate from delivery. An interrupted prompt may already have
 // changed the outside world, so an unfinished receipt requires human recovery.
 class TurnReceipts {
@@ -398,6 +405,11 @@ export class Bridge {
       // Include terminal requests so a committed answer can reconcile its saved
       // receipt after a lost response. Out-of-scope wakes remain available.
       if (this.formalOnly && rootSelection.replyRequest?.recipientId !== this.connection.memberId) return;
+      const followUp = addressedFollowUp(selected, root, this.connection.memberId);
+      if (message.sharedAgentId === this.connection.memberId && message.replyToId && !followUp) {
+        await this.ack([signal.signalId]);
+        return;
+      }
       // An "@agent allow" answer to a pending permission ask is not a new turn.
       if (this.permissions?.isPending(root.id) && decisionOf(message.body)) { await this.ack([signal.signalId]); return; }
       if (this.formalAckAvailable && !this.formalAckInFlight && rootSelection.replyRequest?.firstAckPending === true
@@ -406,7 +418,7 @@ export class Bridge {
         this.formalAckInFlight = this.acknowledgeFormalReceipt(root.id, signal.signalId)
           .finally(() => { this.formalAckInFlight = null; });
       }
-      if (signal.kind === 'mention' && !message.replyToId && !message.toMemberId && !message.deletedAt
+      if (signal.kind === 'mention' && (!message.replyToId || followUp) && !message.toMemberId && !message.deletedAt
         && message.sharedAgentId === this.connection.memberId && typeof selected.sharedAskOpeningEventId === 'string') {
         await this.acknowledgeSharedAsk(message.id, selected.sharedAskOpeningEventId);
       }
@@ -420,7 +432,8 @@ export class Bridge {
         if (fact?.rootHash === createHash('sha256').update(JSON.stringify(root)).digest('hex')) eligible = false;
       }
       if (eligible) eligible = (await this.messageAuthority([message.id])).get(message.id) === 'allowed';
-      const added = this.queue.push(root.id, { signalId: signal.signalId, messageId: message.id, author: message.author ?? message.authorId, body: message.body },
+      const added = this.queue.push(root.id, { signalId: signal.signalId, messageId: message.id, author: message.author ?? message.authorId,
+        body: message.body, ...(followUp ? { sharedFollowUpId: message.id } : {}) },
         {priority:eligible, priorityPosition:eligible ? {createdAt:signal.createdAt, signalId:signal.signalId} : null});
       return added && eligible;
     } catch (error) { this.seen.delete(signal.signalId); throw error; }
@@ -789,6 +802,21 @@ export class Bridge {
       return;
     }
     if (threadKey.startsWith(CLAIM_KEY)) return this.claimTurn(threadKey, batch);
+    // An addressed follow-up keeps the original session but owns its exact reply.
+    // A batch of regular chat can still share a turn and one reply to the root.
+    let ordinary = [];
+    for (const item of batch) {
+      if (item.sharedFollowUpId) {
+        if (ordinary.length) await this.turnChat(threadKey, ordinary);
+        ordinary = [];
+        await this.turnChat(threadKey, [item]);
+      } else ordinary.push(item);
+    }
+    if (ordinary.length) await this.turnChat(threadKey, ordinary);
+  }
+
+  async turnChat(threadKey, batch) {
+    if (this.controller.signal.aborted) return;
     try {
       const fresh = [], replay = new Map(), unique = new Set();
       for (const item of batch) {
@@ -797,7 +825,8 @@ export class Bridge {
         // A crash even before grouping must retain a complete, executable
         // pre-execution record. Claim receipts keep their existing default.
         const saved = this.chatReceipts.begin(item.signalId, {phase:'queued', threadKey,
-          signalIds:[item.signalId], messageIds:[item.messageId], wakes:[{author:item.author, body:item.body}]});
+          signalIds:[item.signalId], messageIds:[item.messageId], wakes:[{author:item.author, body:item.body}],
+          ...(item.sharedFollowUpId ? { sharedFollowUpId: item.sharedFollowUpId } : {})});
         if (saved.fresh) {
           if (this.chatReceipts.dir) this.stageObserver.mark([item.signalId], 'durable_queued', saved.receipt.requestId);
           fresh.push({ ...saved, item });
@@ -867,6 +896,14 @@ export class Bridge {
       requestId:receipt.requestId, selectedRead}});
   }
 
+  async currentSharedFollowUp(receipt, root = null) {
+    if (receipt.sharedFollowUpId === undefined) return true;
+    if (receipt.messageIds?.length !== 1 || receipt.messageIds[0] !== receipt.sharedFollowUpId) return false;
+    const selected = await this.readThread(receipt.sharedFollowUpId, {selected:true});
+    const original = root ?? (await this.readThread(receipt.threadKey, {selected:true})).thread;
+    return addressedFollowUp(selected, original, this.connection.memberId);
+  }
+
   async executeQueuedChatReceipt(key, receipt) {
     // Repair a crash during the per-signal link writes. An unlinked queued
     // sibling has never executed and can join this group. A sibling already
@@ -902,6 +939,9 @@ export class Bridge {
     await this.agentReady();
     if (this.controller.signal.aborted) return;
     const selected = await this.readThread(receipt.threadKey, {selected:true});
+    if (!(await this.currentSharedFollowUp(receipt, selected.thread))) {
+      this.chatReceipts.save(key, {...receipt, phase:'discarded'}); return;
+    }
     const incomingRequest = selected.replyRequest?.recipientId === this.connection.memberId
       ? selected.replyRequest : null;
     if (incomingRequest && incomingRequest.status !== 'open') {
@@ -947,7 +987,7 @@ export class Bridge {
     if (formal && (formal.request.status !== 'open' || formal.current?.actions?.answer !== true)) {
       this.chatReceipts.save(key, {...receipt, phase:'discarded'}); return;
     }
-    if (!(await this.authorized({messageIds:receipt.messageIds}))) {
+    if (!(await this.authorized({messageIds:receipt.messageIds})) || !(await this.currentSharedFollowUp(receipt))) {
       this.chatReceipts.save(key, {...receipt, phase:'discarded'}); return;
     }
     const wakes = receipt.wakes ?? [];
@@ -990,7 +1030,7 @@ export class Bridge {
     // Reuse the terminal ACK-only phase so an older reader cannot replay a
     // silent turn as new work. The explicit disposition records why no post exists.
     this.chatReceipts.save(key, silent ? {...result, phase:'discarded', disposition:'silent'}
-      : {...result, phase:'result', body, ordinaryChat:!formal, ...(formalDelivery ? {formalDelivery} : {}),
+      : {...result, phase:'result', body, ordinaryChat:!formal && !receipt.sharedFollowUpId, ...(formalDelivery ? {formalDelivery} : {}),
         ...(formalPending ? {formalPending} : {}), ...(formalDraft ? {formalDraft} : {}), ...(formalFailure ? {formalFailure} : {})});
     if (!silent && this.chatReceipts.dir) this.stageObserver.mark(receipt.signalIds, 'durable_result_saved', receipt.requestId);
   }
@@ -1050,7 +1090,7 @@ export class Bridge {
     }
     if (!Array.isArray(receipt.signalIds) || typeof receipt.threadKey !== "string") throw new Error("Invalid chat execution receipt; manual recovery required");
     try {
-      if (receipt.phase === "result" && !(await this.authorized({ messageIds: receipt.messageIds }))) {
+      if (receipt.phase === "result" && (!(await this.authorized({ messageIds: receipt.messageIds })) || !(await this.currentSharedFollowUp(receipt)))) {
         const { body: _body, formalDelivery:_delivery, ...discarded } = receipt;
         receipt = { ...discarded, phase: "discarded" };
         this.chatReceipts.save(key, receipt);
@@ -1099,7 +1139,7 @@ export class Bridge {
             this.chatReceipts.save(key, receipt);
           }
         }
-        if (!receipt.formalDelivery || receipt.formalReview) await this.room.post({ body: receipt.body, replyToId: receipt.threadKey,
+        if (!receipt.formalDelivery || receipt.formalReview) await this.room.post({ body: receipt.body, replyToId: receipt.sharedFollowUpId ?? receipt.threadKey,
           messageId: `acp-${receipt.requestId}`, requestId: receipt.requestId, listenerToken: this.fencingToken });
         this.stats.posted++;
         const { body: _body, formalDelivery:_delivery, ...delivered } = receipt;

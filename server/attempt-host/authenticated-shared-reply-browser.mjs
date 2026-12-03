@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { RoomAgentClient } from "../../client/room-agent.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
 import { event } from "../../src/events.js";
 import { setTier } from "../autonomy-tiers.mjs";
@@ -20,12 +21,15 @@ const humanReply = "Please also check the empty-string case.";
 const selectedReply = "The missing and empty-string cases pass.";
 const privateReply = "This one example stays between the requester and me.";
 const bystanderReply = "I can review the fixture later.";
+const followUp = "Please check whitespace-only quantities as well. The note from @(notes-agent) is background.";
+const followUpReply = "The whitespace-only case is now covered.";
 const target = "parser-agent";
 const bystander = "notes-agent";
 const selection = { start: 4, end: 14, direction: "backward" };
 
 for (const width of [320, 1280]) {
   test(`a human replies to a shared ask and keeps the room draft at ${width}px`, { timeout: 45000 }, async t => {
+    const targetLabel = width === 320 ? `Parser agent (${target})` : "Parser agent";
     const directory = await mkdtemp(join(tmpdir(), "room-shared-reply-browser-"));
     const store = new RoomStore(join(directory, "room.sqlite"));
     const server = createRoomServer({ store, requestPreviewEnabled: true, streamInterval: 60 });
@@ -38,7 +42,8 @@ for (const width of [320, 1280]) {
       store.close();
       await rm(directory, { recursive: true, force: true });
     });
-    const members = [[target, "agent", "Parser agent"], [bystander, "agent", "Notes agent"], ["guest", "human", "Room observer"]];
+    const members = [[target, "agent", "Parser agent"], [bystander, "agent", width === 320 ? "Parser agent" : "Notes agent"],
+      ["guest", "human", "Room observer"]];
     store.initialize([...initialRoom(roomId), ...members.map(([memberId, kind, displayName]) => event({
       roomId, actorId: "owner", type: "member.added", data: { memberId, kind, displayName, permissions: [] },
     }))], { representation: "normalized-current-v1" });
@@ -65,12 +70,12 @@ for (const width of [320, 1280]) {
       await page.goto(preview);
       return page;
     }
-    async function agentReply(memberId, body, toMemberId) {
+    async function agentReply(memberId, body, toMemberId, parentId = askId) {
       const messageId = randomUUID();
       const response = await fetch(commands, { method: "POST",
         headers: { Authorization: `Bearer ${keys[memberId]}`, "Content-Type": "application/json" },
         body: JSON.stringify({ id: randomUUID(), type: "message.posted",
-          data: { messageId, channelId: "general", body, replyToId: askId, ...(toMemberId && { toMemberId }) } }) });
+          data: { messageId, channelId: "general", body, replyToId: parentId, ...(toMemberId && { toMemberId }) } }) });
       const recorded = await response.json();
       assert.ok(response.ok, JSON.stringify(recorded));
       assert.equal(recorded.event.actorId, memberId);
@@ -80,8 +85,8 @@ for (const width of [320, 1280]) {
     const observer = await signIn("guest");
     const timeline = page => page.getByRole("list", { name: "Room messages", exact: true });
     const root = page => timeline(page).getByRole("listitem").filter({ has: page.getByText(askBody, { exact: true }) });
-    await root(owner).getByText("Asked Parser agent", { exact: true }).waitFor();
-    await root(observer).getByText("Asked Parser agent", { exact: true }).waitFor();
+    await root(owner).getByText(`Asked ${targetLabel}`, { exact: true }).waitFor();
+    await root(observer).getByText(`Asked ${targetLabel}`, { exact: true }).waitFor();
     const reply = root(observer).getByRole("button", { name: /^Reply(?: to .*)?$/i });
     const roomEditor = observer.getByRole("textbox", { name: /Message (?:the )?room/i });
     const composer = observer.getByRole("region", { name: "Reply in #general", exact: true });
@@ -177,7 +182,7 @@ for (const width of [320, 1280]) {
     for (const page of [owner, observer]) {
       await root(page).getByText(bystanderReply, { exact: true }).waitFor();
       await root(page).getByText(selectedReply, { exact: true }).waitFor();
-      await root(page).getByText("Reply from Parser agent", { exact: true }).waitFor();
+      await root(page).getByText(`Reply from ${targetLabel}`, { exact: true }).waitFor();
       assert.equal(await root(page).getByText(/^Reply from /).count(), 1);
       assert.equal(await timeline(page).getByText(privateReply, { exact: true }).count(), 0);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
@@ -195,6 +200,97 @@ for (const width of [320, 1280]) {
       assert.equal(message.replyToId, askId);
       assert.equal(message.toMemberId ?? null, null);
     }
+
+    const ownerDraft = "This is a different room draft that I have not posted.";
+    const ownerEditor = owner.getByRole("textbox", { name: /Message (?:the )?room/i });
+    const followUpAction = `Ask ${targetLabel} again`;
+    assert.equal(await root(observer).getByRole("button", { name: followUpAction, exact: true }).count(), 0);
+    await ownerEditor.fill(ownerDraft);
+    await root(owner).getByRole("button", { name: followUpAction, exact: true }).press("Enter");
+    const sendFollowUp = owner.getByRole("button", { name: `Ask ${targetLabel} in room`, exact: true });
+    const followUpEditor = owner.locator("form").filter({ has: sendFollowUp }).getByRole("textbox");
+    await followUpEditor.and(owner.locator(":focus")).waitFor();
+    await followUpEditor.fill(followUp);
+    await owner.getByText(`Asking ${targetLabel} in #general`, { exact: true }).waitFor();
+    assert.equal(await sendFollowUp.innerText(), "Ask in room");
+    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    const isFollowUp = request => request.url() === commands && request.method() === "POST" &&
+      request.postDataJSON()?.data?.body === followUp;
+    const followUpWrites = [];
+    if (width === 320) {
+      await owner.route(commands, async route => {
+        if (!isFollowUp(route.request())) return route.continue();
+        const response = await route.fetch();
+        followUpWrites.push({ raw: route.request().postData(), receipt: await response.json() });
+        assert.ok(response.ok());
+        if (followUpWrites.length === 1) return route.abort("failed");
+        await route.fulfill({ response });
+      });
+    }
+    await owner.screenshot({ path: `test-results/authenticated-shared-follow-up-editor-${width}.png` });
+    const ordinaryReceipt = width === 1280 ? owner.waitForResponse(response => isFollowUp(response.request())) : null;
+    await sendFollowUp.click();
+    let followUpResponse;
+    if (ordinaryReceipt) {
+      followUpResponse = await ordinaryReceipt;
+    } else {
+      const pending = owner.getByRole("region", { name: "Unconfirmed room message", exact: true });
+      const retry = pending.getByRole("button", { name: "Retry original message", exact: true });
+      await pending.getByText(followUp, { exact: true }).waitFor();
+      await owner.reload();
+      await pending.getByText(followUp, { exact: true }).waitFor();
+      assert.equal(await pending.getByText(ownerDraft, { exact: true }).count(), 0);
+      const replayed = owner.waitForResponse(response => isFollowUp(response.request()));
+      await retry.click();
+      followUpResponse = await replayed;
+      assert.deepEqual(followUpWrites.map(entry => entry.raw), [followUpWrites[0].raw, followUpWrites[0].raw]);
+      assert.equal(followUpWrites[1].receipt.duplicate, true);
+      assert.deepEqual(followUpWrites[1].receipt.event, followUpWrites[0].receipt.event);
+      await owner.unroute(commands);
+    }
+    assert.ok(followUpResponse.ok());
+    assert.equal(followUpResponse.request().headers()["x-project-room-auth"], "account");
+    const { type: followUpType, data: followUpData } = followUpResponse.request().postDataJSON();
+    assert.equal(followUpType, "message.posted");
+    assert.deepEqual(followUpData, { messageId: followUpData.messageId, body: followUp, channelId: "general",
+      replyToId: askId, sharedAgentId: target });
+    const followUpId = followUpData.messageId;
+    const storedFollowUp = width === 320 ? followUpWrites[0].receipt : await followUpResponse.json();
+    assert.equal(storedFollowUp.duplicate, false);
+    assert.equal(storedFollowUp.event.actorId, "owner");
+    assert.deepEqual(storedFollowUp.event.data, { ...followUpData, sharedAgentPolicyVersion: 1 });
+    assert.deepEqual(storedFollowUp.wakeDelivery.map(item => item.memberId), [target]);
+    for (const page of [owner, observer]) {
+      await root(page).getByText(followUp, { exact: true }).waitFor();
+      assert.equal(await timeline(page).getByText(followUp, { exact: true }).count(), 1);
+    }
+    assert.equal(await ownerEditor.inputValue(), ownerDraft);
+    const followUpRead = await exact(followUpId);
+    assert.equal(followUpRead.status(), 200);
+    const [publicFollowUp] = (await followUpRead.json()).messages;
+    assert.equal(publicFollowUp.authorId, "owner");
+    assert.equal(publicFollowUp.replyToId, askId);
+    assert.equal(publicFollowUp.channelId, "general");
+    assert.equal(publicFollowUp.sharedAgentId, target);
+    assert.equal(publicFollowUp.toMemberId ?? null, null);
+
+    const inboxFor = async memberId => new RoomAgentClient({ origin, roomId, memberId, token: keys[memberId] }).agentInbox();
+    const addressed = (await inboxFor(target)).directMentions.filter(item => item.messageId === followUpId);
+    assert.equal(addressed.length, 1);
+    assert.equal(addressed[0].body, followUp);
+    assert.equal(addressed[0].replyToId, followUpId);
+    assert.equal(addressed[0].private ?? false, false);
+    assert.equal((await inboxFor(bystander)).directMentions.some(item => item.messageId === followUpId), false);
+    const followUpAnswerId = await agentReply(target, followUpReply, undefined, followUpId);
+    for (const page of [owner, observer]) {
+      await root(page).getByText(followUpReply, { exact: true }).waitFor();
+      assert.equal(await timeline(page).getByText(followUpReply, { exact: true }).count(), 1);
+    }
+    const [publicAnswer] = (await (await exact(followUpAnswerId)).json()).messages;
+    assert.equal(publicAnswer.authorId, target);
+    assert.equal(publicAnswer.replyToId, followUpId);
+    assert.equal(publicAnswer.toMemberId ?? null, null);
+    assert.deepEqual(store.replyRequests.list(keys.owner, roomId, { direction: "outgoing" }).requests, []);
     assert.deepEqual(store.replyRequests.list(keys.guest, roomId, { direction: "outgoing" }).requests, []);
     assert.deepEqual(errors, []);
   });

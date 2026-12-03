@@ -27,7 +27,7 @@
                   messageContextVersion: { type: integer, enum: [1], description: Present for view=message; listeners must not treat an older full-thread response as addressed context. }
                   sharedAskOpeningEventId:
                     type: string
-                    description: Opening event ID for a visible shared ask in view=message. Returned only to the agent explicitly addressed by the ask.
+                    description: Event ID of the selected public ask or addressed follow-up in view=message. Returned only to its explicitly selected agent while the required source is visible.
                   replyRequest:
                     type: object
                     properties:

@@ -886,9 +886,10 @@ export function validateCommand(command) {
   if (command.type === T.MESSAGE_POSTED) {
     try { replyPostMode(command.data); } catch (error) { fail(422, "invalid_command", error.message); }
     if (Object.hasOwn(command.data, "sharedAgentId") && (!validId(command.data.sharedAgentId)
-      || Object.keys(command.data).some(key => !["messageId", "body", "channelId", "sharedAgentId"].includes(key))
-      || !validId(command.data.messageId) || !validId(command.data.channelId)))
-      fail(422, "invalid_command", "A shared ask needs one agent and a top-level room message");
+      || Object.keys(command.data).some(key => !["messageId", "body", "channelId", "sharedAgentId", "replyToId"].includes(key))
+      || !validId(command.data.messageId) || !validId(command.data.channelId)
+      || Object.hasOwn(command.data, "replyToId") && !validId(command.data.replyToId)))
+      fail(422, "invalid_command", "A shared ask needs one agent and a public message in the room");
   }
   // F2: every new owner decision must cite the public room message carrying
   // its rationale. The reducer validates the cited message when present so
@@ -7482,6 +7483,15 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       }
       room = prepareMessageCommand(this, roomId, room, command, auth.member.id);
       if (sharedAgentId) {
+        if (command.data.replyToId) {
+          const root = (room.state.messages ?? []).find(message => message.id === command.data.replyToId);
+          if (root?.authorId !== auth.member.id || root.sharedAgentId !== sharedAgentId || root.replyToId || root.toMemberId
+            || (root.channelId ?? DEFAULT_CHANNEL_ID) !== command.data.channelId
+            || !messageVisibleToViewer(root, auth.member.id, this.historyFloor(roomId, auth.member.id))
+            || !messageVisibleToViewer(root, sharedAgentId, this.historyFloor(roomId, sharedAgentId))) {
+            fail(409, "shared_follow_up_unavailable", "The original shared ask is unavailable for this follow-up");
+          }
+        }
         const agent = ownMember(room.state.members, sharedAgentId);
         const revoked = this.db.prepare(`SELECT 1 FROM identity_links l JOIN agent_identities i ON i.identity_id=l.identity_id
           WHERE l.room_id=? AND l.member_id=? AND i.revoked_at IS NOT NULL LIMIT 1`).get(roomId, sharedAgentId);
@@ -8561,12 +8571,19 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       if (listenerToken !== undefined) {
         const data = messageEvent.data;
         const message = data?.sharedAgentPolicyVersion === 1 && data.sharedAgentId === auth.member.id
-          && !data.toMemberId && !data.replyToId && data.messageId
+          && !data.toMemberId && data.messageId
           ? selectedMessageRecord(this, roomId, data.messageId, true) : null;
+        const floor = this.historyFloor(roomId, auth.member.id);
         if (!message || message.sharedAgentId !== auth.member.id || message.authorId !== messageEvent.actorId
-          || message.createdAt !== messageEvent.at || message.toMemberId || message.replyToId || message.deletedAt
-          || typeof message.body !== "string" || !messageInHistory(message, this.historyFloor(roomId, auth.member.id))) {
+          || message.createdAt !== messageEvent.at || message.toMemberId
+          || (message.replyToId ?? null) !== (data.replyToId ?? null) || !messageVisibleToViewer(message, auth.member.id, floor)) {
           fail(404, "mention_not_found", "No mention found for this message");
+        }
+        if (message.replyToId) {
+          const root = selectedMessageRecord(this, roomId, message.replyToId, true);
+          if (root?.authorId !== message.authorId || root.sharedAgentId !== auth.member.id || root.replyToId || root.toMemberId
+            || root.channelId !== message.channelId
+            || !messageVisibleToViewer(root, auth.member.id, floor)) fail(404, "mention_not_found", "No mention found for this message");
         }
       }
       this.flipExpiredMentions(roomId);

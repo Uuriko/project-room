@@ -2100,7 +2100,7 @@ paths:
                   messageContextVersion: { type: integer, enum: [1], description: Present for view=message; listeners must not treat an older full-thread response as addressed context. }
                   sharedAskOpeningEventId:
                     type: string
-                    description: Opening event ID for a visible shared ask in view=message. Returned only to the agent explicitly addressed by the ask.
+                    description: Event ID of the selected public ask or addressed follow-up in view=message. Returned only to its explicitly selected agent while the required source is visible.
                   replyRequest:
                     type: object
                     properties:
@@ -20987,7 +20987,7 @@ components:
           description: Event type, e.g. message.posted, message.edited, message.deleted, message.pinned, message.unpinned, channel.created, channel.renamed, channel.archived, notifications.preferences_set, capabilities.advertised
         data:
           type: object
-          description: Event payload. For a signed-in human's top-level shared agent ask, message.posted accepts messageId, body, channelId and one sharedAgentId. The ask stays visible in the channel and only the selected agent is addressed. The service stamps the admitted event with sharedAgentPolicyVersion.
+          description: Event payload. For a signed-in human's shared agent ask, message.posted accepts messageId, body, channelId and one sharedAgentId. To continue their own public ask with the same agent, the requester also supplies the original ask's message ID in replyToId. The ask stays visible in the channel and only the selected agent is addressed. The service stamps the admitted event with sharedAgentPolicyVersion.
         privateDecisionReason:
           type: string
           maxLength: 4000

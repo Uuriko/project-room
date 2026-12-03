@@ -4,7 +4,7 @@ import { captureReadingAnchor, restoreReadingAnchor, type ReadingAnchor } from "
 
 type Message = { id: string; body: string; authorId: string; createdAt: string; deletedAt?: string;
   sharedAgentId?: string; replyToId?: string; toMemberId?: string };
-export type ReplySource = Pick<Message, "id" | "body" | "authorId">;
+export type ReplySource = Pick<Message, "id" | "body" | "authorId"> & { targetAgentId?: string };
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const ACK_REFRESH_MS = 2_000;
 const ACK_WATCH_MS = 60_000;
@@ -141,6 +141,27 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     attached.add(message.id);
   }
 
+  function askSummary(message: Message) {
+    if (!message.sharedAgentId) return null;
+    const acknowledged = acknowledgments?.session === client.session
+      && message.authorId === client.session?.member.id
+      && acknowledgments?.bySource.get(message.id) === message.sharedAgentId
+      && !replies.get(message.id)?.some(reply => reply.authorId === message.sharedAgentId);
+    return <span className="room-shared-summary"><span>Asked {name(message.sharedAgentId)}</span>
+      {acknowledged && <span role="status">Acknowledged</span>}
+    </span>;
+  }
+
+  function replyRow(reply: Message, parent: Message, showAnswers: boolean): React.ReactNode {
+    return <div key={reply.id} className="room-shared-reply">
+      <header><strong>{reply.authorId === parent.sharedAgentId ? "Reply from " : ""}{name(reply.authorId)}</strong>
+        <time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
+      <p>{reply.body}</p>
+      {askSummary(reply)}
+      {showAnswers && replies.get(reply.id)?.map(answer => replyRow(answer, reply, false))}
+    </div>;
+  }
+
   const loadingEarlier = !!window?.nextCursor && window.pages < pageCount;
 
   return <div ref={timeline} className="room-live-timeline" data-room-timeline onScroll={event => {
@@ -168,20 +189,16 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
         <p>{message.body}</p>
         {message.sharedAgentId && <div className="room-shared-ask">
           <div className="room-shared-actions">
-            <span className="room-shared-summary"><span>Asked {name(message.sharedAgentId)}</span>
-              {acknowledgments && acknowledgments.session === client.session && message.authorId === client.session?.member.id
-                && acknowledgments.bySource.get(message.id) === message.sharedAgentId
-                && !replies.get(message.id)?.some(reply => reply.authorId === message.sharedAgentId)
-                && <span role="status">Acknowledged</span>}
-            </span>
-            <button type="button" data-room-reply={message.id} aria-disabled={replyUnavailable || undefined}
-              onClick={() => { if (!replyUnavailable) onReply(message); }}>Reply</button>
+            {askSummary(message)}
+            {!message.replyToId && client.session?.member.id === message.authorId && <button type="button" data-room-followup={message.id}
+              aria-label={`Ask ${name(message.sharedAgentId)} again`}
+              aria-disabled={replyUnavailable || undefined} onClick={() => {
+                if (!replyUnavailable) onReply({ ...message, targetAgentId: message.sharedAgentId });
+              }}>Ask again</button>}
+            {!message.replyToId && <button type="button" data-room-reply={message.id} aria-disabled={replyUnavailable || undefined}
+              onClick={() => { if (!replyUnavailable) onReply(message); }}>Reply</button>}
           </div>
-          {replies.get(message.id)?.map(reply => <div key={reply.id} className="room-shared-reply">
-            <header><strong>{reply.authorId === message.sharedAgentId ? "Reply from " : ""}{name(reply.authorId)}</strong>
-              <time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
-            <p>{reply.body}</p>
-          </div>)}
+          {replies.get(message.id)?.map(reply => replyRow(reply, message, !message.replyToId))}
         </div>}
       </li>)}
     </ol> : !failed && <p className="room-live-empty">Loading conversation…</p>}

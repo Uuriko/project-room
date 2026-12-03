@@ -112,9 +112,10 @@ button { cursor: pointer; }
   color: var(--chrome-muted);
 }
 .room-shared-reply { margin-block-start: .4rem; color: #f2f0e9; }
-.room-shared-actions { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.room-shared-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .room-shared-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .5rem; }
-.room-shared-actions > button { flex-shrink: 0; white-space: nowrap; }
+.room-shared-actions > .room-shared-summary { margin-inline-end: auto; }
+.room-shared-actions > button { max-inline-size: 100%; overflow-wrap: anywhere; }
 .room-shared-actions button, .room-reply-context button {
   min-height: 2.75rem;
   padding-inline: .5rem;
@@ -124,6 +125,10 @@ button { cursor: pointer; }
   color: var(--chrome-muted);
   font: inherit;
 }
+/* The reply heading already names the fixed recipient and audience. */
+.room-reply-composer[data-fixed-recipient] .buzz-composer-actions > .room-chat-target,
+.room-reply-composer[data-fixed-recipient] .buzz-composer-tools { display: none; }
+.room-reply-composer[data-fixed-recipient] .buzz-composer-send { margin-inline-start: auto; }
 .room-shared-actions button:hover, .room-reply-context button:hover { background: #27292e; color: inherit; }
 .room-shared-actions button[aria-disabled="true"], .room-reply-context button:disabled { cursor: default; opacity: .6; }
 .room-reply-context {

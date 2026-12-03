@@ -60,16 +60,19 @@ async function verifySharedAskReceiver(t, representation) {
   const trace = join(directory, "acp-methods.txt");
   const stages = [];
   const ack = Promise.withResolvers();
+  const followUpAck = Promise.withResolvers();
   const polling = Promise.withResolvers();
   let ackAfterReply;
   let sharedReceipt;
+  let followUpReceipt;
   const askId = "shared-question-receiver";
+  const followUpId = "shared-question-follow-up";
   const body = "Can you check the parser boundary for an empty input?";
   const senderHeaders = {
     Cookie: `account_session=${slot.token}`, "X-Project-Room-Auth": "account", "X-Session-Binding": login.sessionBinding,
   };
-  const readSenderReceipt = async () => {
-    const response = await fetch(`${origin}/api/rooms/${roomId}/mentions?view=shared-acknowledgments&messageIds=${askId}`,
+  const readSenderReceipt = async (messageId = askId) => {
+    const response = await fetch(`${origin}/api/rooms/${roomId}/mentions?view=shared-acknowledgments&messageIds=${messageId}`,
       { headers: senderHeaders });
     assert.equal(response.status, 200);
     return (await response.json()).acknowledgments;
@@ -79,6 +82,18 @@ async function verifySharedAskReceiver(t, representation) {
     if (path === "/api/agent-wakes/poll") polling.resolve();
     if (path.startsWith(`/api/rooms/${roomId}/mentions/`) && path.endsWith("/ack")) {
       assert.ok(options.headers["x-room-listener-token"]);
+      const eventId = decodeURIComponent(path.split("/").at(-2));
+      const isFollowUp = store.db.prepare("SELECT json_extract(body,'$.data.messageId') AS id FROM events WHERE room_id=? AND id=?")
+        .get(roomId, eventId)?.id === followUpId;
+      if (isFollowUp) {
+        assert.deepEqual(await readSenderReceipt(followUpId), []);
+        const response = await fetch(url, options);
+        assert.equal(response.status, 200);
+        const [receipt] = await readSenderReceipt(followUpId);
+        assert.deepEqual((await readFile(trace, "utf8")).trim().split("\n"), ["initialize", "session/new", "session/prompt"]);
+        followUpReceipt = receipt;
+        return response;
+      }
       const stale = await fetch(url, { ...options, headers: { ...options.headers, "x-room-listener-token": "previous-listener" } });
       assert.equal(stale.status, 409);
       assert.equal((await stale.json()).error.code, "stale_listener");
@@ -92,8 +107,12 @@ async function verifySharedAskReceiver(t, representation) {
       sharedReceipt = receipt;
       return response;
     }
-    if (path === "/api/agent-heartbeats/ack")
-      ackAfterReply = store.messageThread(observerKey, roomId, askId).thread.replies.length === 1;
+    if (path === "/api/agent-heartbeats/ack") {
+      const replies = store.messageThread(observerKey, roomId, askId).thread.replies;
+      ackAfterReply = replies.length === 1;
+      const followUp = replies.find(message => message.id === followUpId);
+      if (followUp?.replies.length === 1) followUpAck.resolve(followUp.replies[0]);
+    }
     const response = await fetch(url, options);
     if (path === "/api/agent-heartbeats/ack") ack.resolve(await response.clone().json());
     return response;
@@ -109,13 +128,12 @@ async function verifySharedAskReceiver(t, representation) {
   assert.deepEqual((await readFile(trace, "utf8")).trim().split("\n"), ["initialize"]);
   assert.ok(bridge.fencingToken);
 
-  const posted = await fetch(`${origin}/api/rooms/${roomId}/commands`, { method: "POST", headers: {
+  const post = data => fetch(`${origin}/api/rooms/${roomId}/commands`, { method: "POST", headers: {
     ...senderHeaders,
     "X-CSRF-Token": store.authenticateAccountSession(slot.token).csrf,
     "Content-Type": "application/json", Origin: origin,
-  }, body: JSON.stringify({ id: "send-shared-question-receiver", type: "message.posted", data: {
-    channelId: "general", messageId: askId, sharedAgentId: selected, body,
-  } }) });
+  }, body: JSON.stringify({ id: `send-${data.messageId}`, type: "message.posted", data }) });
+  const posted = await post({ channelId: "general", messageId: askId, sharedAgentId: selected, body });
   assert.equal(posted.status, 201);
   const opening = await posted.json();
   assert.equal(opening.event.data.sharedAgentPolicyVersion, 1);
@@ -149,6 +167,21 @@ async function verifySharedAskReceiver(t, representation) {
   const [seen] = observed.result.structuredContent.messages;
   assert.equal(seen.body, reply.body);
   assert.equal(seen.replyToId, askId);
+
+  const followUpBody = "Does whitespace-only input follow the same branch?";
+  const sentFollowUp = await post({ channelId: "general", messageId: followUpId, sharedAgentId: selected,
+    replyToId: askId, body: followUpBody });
+  assert.equal(sentFollowUp.status, 201);
+  const answeredFollowUp = await Promise.race([followUpAck.promise, endedEarly,
+    delay(5000, undefined, { ref: false }).then(() => assert.fail("ACP did not answer the addressed follow-up"))]);
+  assert.equal(followUpReceipt?.messageId, followUpId);
+  assert.equal(answeredFollowUp.authorId, selected);
+  assert.equal(answeredFollowUp.replyToId, followUpId);
+  assert.equal(answeredFollowUp.toMemberId ?? null, null);
+  assert.ok(answeredFollowUp.body.includes(followUpBody));
+  assert.deepEqual((await readFile(trace, "utf8")).trim().split("\n"),
+    ["initialize", "session/new", "session/prompt", "session/prompt"]);
+  assert.deepEqual(store.agentHeartbeats.pendingWakes(other.identityId), []);
 }
 
 for (const representation of [null, "normalized-current-v1"]) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { initialRoom } from "../server/bootstrap.mjs";
-import { readConversation } from "../server/conversation-sync.mjs";
+import { readConversation, readMessageContext } from "../server/conversation-sync.mjs";
 import { readSharedAskAcknowledgments } from "../server/mention-receipts.mjs";
 import { RoomStore } from "../server/store.mjs";
 import { event, EVENT_TYPES as T } from "../src/events.js";
@@ -143,7 +143,7 @@ for (const representation of [null, "normalized-current-v1"]) {
     for (const sharedAgentId of [observerId, "unknown-agent"])
       assert.throws(() => f.send({ ...f.command, data: { ...f.command.data, sharedAgentId } }),
         { code: "shared_ask_unavailable", status: 409 });
-    for (const data of [{ toMemberId: targetId }, { replyToId: "elsewhere" }, { sharedAgentPolicyVersion: 1 },
+    for (const data of [{ toMemberId: targetId }, { replyToId: null }, { sharedAgentPolicyVersion: 1 },
       { messageId: null }, { channelId: null }, { body: "" }])
       assert.throws(() => f.send({ ...f.command, data: { ...f.command.data, ...data } }),
         { code: "invalid_command", status: 422 });
@@ -169,5 +169,45 @@ for (const representation of [null, "normalized-current-v1"]) {
     assert.equal(f.store.headSequence(roomId), head);
     assert.deepEqual(f.wakes(targetId), beforeRetry);
     assert.deepEqual(f.wakes(otherId), []);
+  });
+
+  test(`${label} exact shared follow-up keeps the original requester and selected agent`, t => {
+    const f = setup(t, representation);
+    const opening = f.send();
+    const command = { id: "follow-up-command", type: T.MESSAGE_POSTED, data: {
+      ...f.command.data, messageId: "follow-up", replyToId: f.askId,
+    } };
+    const observer = f.store.bindHumanAccount(roomId, observerId);
+    const slot = f.store.createAccountSessionSlot();
+    const auth = f.store.loginAccountSession(slot.token, f.store.issueAccountAccessKey(observer.id), slot.session.sessionRevision);
+    assert.throws(() => f.send(command, slot.token, auth.sessionBinding), { code: "shared_follow_up_unavailable" });
+    assert.throws(() => f.send(command, f.targetKey, null), { code: "shared_ask_account_required" });
+    assert.throws(() => f.send({ ...command, data: { ...command.data, sharedAgentId: otherId } }), { code: "shared_follow_up_unavailable" });
+    assert.throws(() => f.send({ ...command, data: { ...command.data, replyToId: "unavailable" } }), { code: "shared_follow_up_unavailable" });
+    assert.deepEqual(f.wakes(otherId), []);
+    const followUp = f.send(command);
+    assert.equal(followUp.event.data.sharedAgentPolicyVersion, 1);
+    assert.deepEqual(followUp.wakeDelivery, [{ memberId: targetId, status: "queued" }]);
+    assert.deepEqual(f.wakes(targetId).map(({ messageId }) => messageId).sort(), ["follow-up", f.askId]);
+    assert.deepEqual(f.mentionRows(followUp.event.id), [{ memberId: targetId, state: "delivered" }]);
+    assert.equal(readMessageContext(f.store, f.observerKey, roomId, "follow-up").sharedAskOpeningEventId, undefined);
+    assert.equal(readMessageContext(f.store, f.targetKey, roomId, "follow-up").sharedAskOpeningEventId, followUp.event.id);
+
+    f.store.acknowledgeMention(f.targetKey, roomId, followUp.event.id);
+    assert.equal(f.acknowledged([f.askId, "follow-up"])[0]?.messageId, "follow-up");
+    f.reply(f.targetKey, "answer-root");
+    assert.deepEqual(f.mentionRows(followUp.event.id), [{ memberId: targetId, state: "acknowledged" }]);
+    f.reply(f.targetKey, "answer-follow-up", { replyToId: "follow-up" });
+    assert.deepEqual(f.mentionRows(followUp.event.id), [{ memberId: targetId, state: "responded" }]);
+    assert.deepEqual(f.mentionRows(opening.event.id), [{ memberId: targetId, state: "responded" }]);
+    assert.deepEqual(f.wakes(otherId), []);
+    const thread = f.store.messageThread(f.observerKey, roomId, f.askId).thread;
+    assert.equal(thread.replies.find(message => message.id === "follow-up").replies[0].id, "answer-follow-up");
+
+    f.send({ id: "withdraw-original", type: T.MESSAGE_DELETED, data: { messageId: f.askId, expectedMessageRevision: 0 } });
+    assert.equal(readMessageContext(f.store, f.targetKey, roomId, "follow-up").sharedAskOpeningEventId, undefined);
+    assert.throws(() => f.send({ id: "next-follow-up", type: T.MESSAGE_POSTED,
+      data: { ...command.data, messageId: "next-follow-up" } }), { code: "shared_follow_up_unavailable" });
+    assert.equal(f.send(command).duplicate, true);
   });
 }
