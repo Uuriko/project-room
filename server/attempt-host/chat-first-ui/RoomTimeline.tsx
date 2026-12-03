@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { replyTree } from "../../../vendor/buzz/reading-position/reply-tree";
 import type { RoomClient } from "../../../src/client.js";
 import { captureReadingAnchor, restoreReadingAnchor, type ReadingAnchor } from "../../../vendor/buzz/reading-position/reading-anchor";
@@ -10,6 +10,7 @@ const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-di
 const ACK_REFRESH_MS = 2_000;
 const ACK_WATCH_MS = 60_000;
 const PAGE_SIZE = 32;
+const WIDE_THREAD_QUERY = "(min-width: 70rem)";
 type TimelineWindow = { messages: Message[]; nextCursor: string | null; pages: number; observedSequence: number };
 
 async function readTimeline(client: RoomClient, pages: number, observedSequence: number, current: () => boolean,
@@ -53,6 +54,44 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
   const anchor = useRef<ReadingAnchor | undefined>(undefined);
   const keyboardPagingControl = useRef<HTMLButtonElement | null>(null);
   const reachedEnd = useRef(true);
+  const [wide, setWide] = useState(() => matchMedia(WIDE_THREAD_QUERY).matches);
+  const [thread, setThread] = useState<{ rootId: string; replyId: string }>();
+  const activeThread = wide && visible ? thread : undefined;
+  const threadHeadingId = useId();
+  const threadId = useId();
+  const questionId = (messageId: string) => `${threadId}-question-${encodeURIComponent(messageId)}`;
+  const panel = useRef<HTMLElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const restoreThreadTrigger = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    const media = matchMedia(WIDE_THREAD_QUERY);
+    function update(event: MediaQueryListEvent) {
+      if (!event.matches && panel.current?.contains(document.activeElement)) {
+        restoreThreadTrigger.current = thread?.replyId;
+      }
+      setWide(event.matches);
+      if (!event.matches) setThread(undefined);
+    }
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [thread]);
+
+  useEffect(() => { if (!visible) setThread(undefined); }, [visible]);
+
+  useLayoutEffect(() => {
+    if (activeThread) {
+      closeButton.current?.focus({ preventScroll: true });
+      const item = panel.current?.querySelector(`[data-message-id="${CSS.escape(activeThread.replyId)}"]`);
+      const content = panel.current?.querySelector(".room-thread-content");
+      if (item && item !== content?.querySelector("[data-message-id]")) item.scrollIntoView({ block: "nearest" });
+      else if (content) content.scrollTop = 0;
+    } else if (restoreThreadTrigger.current) {
+      timeline.current?.querySelector<HTMLElement>(`[data-thread-trigger="${CSS.escape(restoreThreadTrigger.current)}"]`)
+        ?.focus({ preventScroll: true });
+      restoreThreadTrigger.current = undefined;
+    }
+  }, [activeThread]);
 
   useEffect(() => {
     let active = true;
@@ -84,7 +123,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     const visibleAnchor = restored ? saved : captureReadingAnchor(element);
     if (visibleAnchor) element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(visibleAnchor.id)}"]`)
       ?.focus({ preventScroll: true });
-  }, [messages]);
+  }, [messages, activeThread]);
 
   useEffect(() => {
     const session = client.session, generation = client.generation;
@@ -131,6 +170,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
   }, [client, messages, visible]);
 
   const byId = new Map(messages?.map(message => [message.id, message]));
+  const panelRoot = activeThread && byId.get(activeThread.rootId);
   const answered = new Set<string>();
   const branches = replyTree((messages ?? []).map(message => {
     const parent = message.replyToId ? byId.get(message.replyToId) : undefined;
@@ -158,8 +198,29 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     </div>;
   }
 
+  function rememberReadingPosition(movingRootId?: string) {
+    const element = timeline.current;
+    if (!element?.clientHeight || reachedEnd.current) return;
+    const current = captureReadingAnchor(element);
+    if (current && movingRootId) {
+      const root = element.querySelector(`[data-message-id="${CSS.escape(movingRootId)}"]`);
+      if (root?.querySelector(`[data-message-id="${CSS.escape(current.id)}"]`)) {
+        anchor.current = { id: movingRootId, y: root.getBoundingClientRect().top - element.getBoundingClientRect().top };
+        return;
+      }
+    }
+    anchor.current = current;
+  }
+
+  function closeThread() {
+    rememberReadingPosition();
+    restoreThreadTrigger.current = activeThread?.replyId;
+    setThread(undefined);
+  }
+
   function threadReplies(root: Message) {
     const replies = branches.get(root.id) ?? [];
+    const inPanel = panelRoot?.id === root.id;
     const rows = [];
     for (let i = 0; i < replies.length;) {
       const first = i++;
@@ -168,12 +229,23 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
       }
       const count = i - first;
       if (count > 2) {
-        rows.push(<details key={`earlier-${replies[first].id}`} className="room-earlier-replies">
-          <summary>{count - 1} earlier replies</summary>
+        const replyId = replies[first].id;
+        const expanded = activeThread?.replyId === replyId;
+        rows.push(wide ? <button type="button" key={`earlier-${replyId}`} className="room-thread-trigger"
+          data-thread-trigger={replyId} aria-expanded={expanded} aria-controls={expanded ? threadId : undefined}
+          aria-describedby={questionId(root.id)}
+          onClick={() => {
+            if (expanded) closeThread();
+            else {
+              rememberReadingPosition(root.id);
+              setThread({ rootId: root.id, replyId });
+            }
+          }}>{count - 1} earlier replies</button> : <details key={`earlier-${replyId}`} className="room-earlier-replies">
+          <summary data-thread-trigger={replyId} aria-describedby={questionId(root.id)}>{count - 1} earlier replies</summary>
           {replies.slice(first, i - 1).map(replyRow)}
         </details>);
-        rows.push(replyRow(replies[i - 1]));
-      } else {
+        if (!inPanel) rows.push(replyRow(replies[i - 1]));
+      } else if (!inPanel) {
         rows.push(...replies.slice(first, i).map(replyRow));
       }
     }
@@ -182,7 +254,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
 
   const loadingEarlier = !!window?.nextCursor && window.pages < pageCount;
 
-  return <div ref={timeline} className="room-live-timeline" data-room-timeline onScroll={event => {
+  return <><div ref={timeline} className="room-live-timeline" data-room-timeline onScroll={event => {
     const node = event.currentTarget;
     reachedEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
   }}>
@@ -204,7 +276,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     {messages ? <ol aria-label="Room messages">
       {(branches.get(undefined) ?? []).map(message => <li key={message.id} data-message-id={message.id} tabIndex={-1}>
         <header><strong>{name(message.authorId)}</strong><time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time></header>
-        <p>{message.body}</p>
+        <p id={message.sharedAgentId ? questionId(message.id) : undefined}>{message.body}</p>
         {message.sharedAgentId && <div className="room-shared-ask">
           <div className="room-shared-actions">
             {askSummary(message)}
@@ -220,5 +292,18 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
       </li>)}
     </ol> : !failed && <p className="room-live-empty">Loading conversation…</p>}
     {messages?.length === 0 && !failed && <p className="room-live-empty">No room messages yet.</p>}
-  </div>;
+  </div>
+  {panelRoot && <aside key={panelRoot.id} ref={panel} id={threadId} className="room-thread-pane" aria-labelledby={threadHeadingId}
+    onKeyDown={event => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        closeThread();
+      }
+    }}>
+    <header><h2 id={threadHeadingId}>Thread</h2><button type="button" ref={closeButton} onClick={closeThread}>Close thread</button></header>
+    <div className="room-thread-content" tabIndex={0} role="region" aria-label="Thread messages">
+      <p>{panelRoot.body}</p>
+      {branches.get(panelRoot.id)?.map(replyRow)}
+    </div>
+  </aside>}</>;
 }

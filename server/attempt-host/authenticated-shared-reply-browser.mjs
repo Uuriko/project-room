@@ -4,7 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
+import { expect } from "playwright/test";
 import { RoomAgentClient } from "../../client/room-agent.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
 import { event } from "../../src/events.js";
@@ -62,7 +64,8 @@ async function sharedReplyFixture(t, width) {
   const browser = await chromium.launch({ executablePath: process.env.ROOM_TEST_CHROMIUM_PATH });
   t.after(() => browser.close());
   async function signIn(member) {
-    const page = await browser.newPage({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
+    const context = await browser.newContext({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
+    const page = await context.newPage();
     page.setDefaultTimeout(10000);
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(`${origin}/?room=${roomId}`);
@@ -179,10 +182,11 @@ for (const width of [390, 1280]) {
     const secondAskId = "shared-reply-pager-root";
     const questionId = "separate-release-question";
     const questionBody = "Who can verify the release notes?";
+    const secondAskBody = "Check pagination after an empty page.";
     const firstReplies = Array.from({ length: 5 }, (_, index) => `Parser fixture update ${index + 1}.`);
     const secondReplies = Array.from({ length: 5 }, (_, index) => `Pagination fixture update ${index + 1}.`);
     for (const body of firstReplies) await agentReply(target, body);
-    postAsOwner({ messageId: secondAskId, body: "Check pagination after an empty page.", sharedAgentId: bystander });
+    postAsOwner({ messageId: secondAskId, body: secondAskBody, sharedAgentId: bystander });
     for (const body of secondReplies) await agentReply(bystander, body, undefined, secondAskId);
     postAsOwner({ messageId: questionId, body: questionBody });
 
@@ -190,15 +194,18 @@ for (const width of [390, 1280]) {
     const first = observer.locator(`[data-message-id="${askId}"]`);
     const second = observer.locator(`[data-message-id="${secondAskId}"]`);
     const question = observer.locator(`[data-message-id="${questionId}"]`).getByText(questionBody, { exact: true });
-    const firstSummary = first.locator("details > summary");
-    const secondSummary = second.locator("details > summary");
+    const desktop = width === 1280;
+    const firstSummary = first.locator("[data-thread-trigger]");
+    const secondSummary = second.locator("[data-thread-trigger]");
+    await expect(firstSummary).toHaveAccessibleDescription(askBody);
+    await expect(secondSummary).toHaveAccessibleDescription(secondAskBody);
     for (const [thread, replies, summary] of [[first, firstReplies, firstSummary], [second, secondReplies, secondSummary]]) {
       await thread.getByText(replies.at(-1), { exact: true }).waitFor();
       assert.equal(await summary.innerText(), "4 earlier replies");
-      assert.equal(await summary.evaluate(node => node.parentElement.open), false);
+      assert.equal(await summary.evaluate(node => node.parentElement.open ?? node.getAttribute("aria-expanded")), desktop ? "false" : false);
       for (const body of replies.slice(0, -1)) {
         const earlier = thread.getByText(body, { exact: true });
-        assert.equal(await earlier.count(), 1);
+        assert.equal(await earlier.count(), desktop ? 0 : 1);
         assert.equal(await earlier.isVisible(), false);
       }
     }
@@ -218,6 +225,66 @@ for (const width of [390, 1280]) {
     await observer.keyboard.press("Tab");
     await firstSummary.and(observer.locator(":focus")).waitFor();
     await observer.keyboard.press("Enter");
+    if (desktop) {
+      const panel = observer.getByRole("complementary", { name: "Thread", exact: true });
+      const close = panel.getByRole("button", { name: "Close thread", exact: true });
+      const thread = panel.getByRole("region", { name: "Thread messages", exact: true });
+      await close.and(observer.locator(":focus")).waitFor();
+      assert.equal(await firstSummary.getAttribute("aria-expanded"), "true");
+      assert.equal(await firstSummary.getAttribute("aria-controls"), await panel.getAttribute("id"));
+      assert.equal(await secondSummary.getAttribute("aria-expanded"), "false");
+      for (const body of firstReplies) {
+        await thread.getByText(body, { exact: true }).waitFor();
+        assert.equal(await observer.getByText(body, { exact: true }).count(), 1);
+      }
+      assert.deepEqual(await thread.locator(".room-shared-reply p").allTextContents(), firstReplies);
+      assert.equal(await thread.getByText(firstReplies[0], { exact: true }).evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        const body = node.closest(".room-thread-content").getBoundingClientRect();
+        return bounds.top >= body.top && bounds.bottom <= body.bottom;
+      }), true);
+      assert.equal(await inTimelineViewport(question), true);
+      assert.equal(await roomEditor.evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        const owner = node.ownerDocument;
+        return owner.elementFromPoint((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2) === node;
+      }), true);
+      const axe = await new AxeBuilder({ page: observer }).include(".room-thread-pane")
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      assert.deepEqual(axe.violations.map(violation => violation.id), []);
+      await observer.screenshot({ path: "test-results/authenticated-shared-replies-pane-1280.png" });
+
+      await observer.keyboard.press("Tab");
+      await thread.and(observer.locator(":focus")).waitFor();
+      await observer.keyboard.press("Escape");
+      await panel.waitFor({ state: "hidden" });
+      await firstSummary.and(observer.locator(":focus")).waitFor();
+      assert.equal(await inTimelineViewport(question), true);
+
+      await firstSummary.press("Enter");
+      const lateReply = "Parser fixture update 6.";
+      postAsOwner({ messageId: randomUUID(), body: humanReply, replyToId: askId });
+      await agentReply(bystander, bystanderReply);
+      await agentReply(target, lateReply);
+      await thread.getByText(lateReply, { exact: true }).waitFor();
+      assert.deepEqual(await thread.locator(".room-shared-reply p").allTextContents(),
+        [...firstReplies, humanReply, bystanderReply, lateReply]);
+      await secondSummary.press("Enter");
+      await close.and(observer.locator(":focus")).waitFor();
+      assert.deepEqual(await thread.locator(".room-shared-reply p").allTextContents(), secondReplies);
+      assert.equal(await firstSummary.getAttribute("aria-expanded"), "false");
+      await observer.setViewportSize({ width: 390, height: 700 });
+      await panel.waitFor({ state: "hidden" });
+      await second.locator("summary").and(observer.locator(":focus")).waitFor();
+      assert.equal(await roomEditor.inputValue(), roomDraft);
+      assert.deepEqual(await roomEditor.evaluate(node => ({
+        start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection,
+      })), selection);
+      assert.deepEqual(errors, []);
+      t.diagnostic(JSON.stringify({ width, earlierImmediatelyInViewport: true, questionWhileOpen: true,
+        questionOnReturn: true, controlActivations: 2, appSwitches: 0, scopedAxeViolations: 0 }));
+      return;
+    }
     for (const body of firstReplies) await first.getByText(body, { exact: true }).waitFor();
     assert.deepEqual(await first.locator(".room-shared-reply p").allTextContents(), firstReplies);
     assert.equal(await firstSummary.evaluate(node => node.parentElement.open), true);

@@ -119,6 +119,50 @@ button { cursor: pointer; }
   color: var(--chrome-muted);
 }
 .room-earlier-replies summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.room-thread-trigger, .room-thread-pane header button {
+  width: fit-content;
+  min-height: 2.75rem;
+  padding: .35rem .5rem;
+  border: 0;
+  border-radius: .4rem;
+  color: var(--chrome-muted);
+  background: transparent;
+  font-size: .85rem;
+}
+.room-thread-trigger:is(:hover, [aria-expanded="true"]), .room-thread-pane header button:hover {
+  background: var(--chrome-active);
+  color: inherit;
+}
+.room-live-conversation:has(> .room-thread-pane):not([hidden]) {
+  grid-template-columns: minmax(0, 1fr) clamp(20rem, 30vw, 26rem);
+  grid-template-areas: "timeline thread" "composer thread";
+}
+.room-live-conversation:has(> .room-thread-pane) > .room-live-timeline { grid-area: timeline; }
+.room-live-conversation:has(> .room-thread-pane) > .room-live-composer { grid-area: composer; }
+.room-thread-pane {
+  grid-area: thread;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--chrome-line);
+}
+.room-thread-pane > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .25rem 1rem;
+  border-bottom: 1px solid var(--chrome-line);
+}
+.room-thread-pane h2 { margin: 0; font-size: .95rem; }
+.room-thread-content { overflow: auto; padding: 1rem; overflow-wrap: anywhere; }
+.room-thread-content:focus-visible { outline: 2px solid #e9b865; outline-offset: -3px; }
+.room-thread-content p { margin: 0; white-space: pre-wrap; font-size: .94rem; }
+.room-thread-content > p { padding-block-end: .75rem; border-block-end: 1px solid var(--chrome-line); }
+.room-thread-content .room-shared-reply { margin-block-start: .8rem; }
+.room-thread-content strong { font-size: .83rem; font-weight: 650; }
+.room-thread-content time { margin-inline-start: .45rem; font-size: .75rem; color: var(--chrome-muted); }
 .room-shared-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .room-shared-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .5rem; }
 .room-shared-actions > .room-shared-summary { margin-inline-end: auto; }
