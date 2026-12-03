@@ -6,11 +6,13 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
-import { hostPatchAttachmentReplyBody } from "../../client/host-result.mjs";
+import { publishManagedPatch } from "../../client/managed-patch-publication.mjs";
 import { createAcceptanceFixture } from "../../scripts/acceptance-fixture.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
 import { EVENT_TYPES as T } from "../../src/events.js";
+import { parseReportedPatchAttachment } from "../../src/work-packet.js";
 import { createRoomServer } from "../http.mjs";
+import { issueSpendGrantRoute } from "../spend-grants.mjs";
 import { textVersion } from "../text-results.mjs";
 
 const exec = promisify(execFile);
@@ -48,11 +50,9 @@ async function createPatches(directory) {
     const bytes = Buffer.from(patch, "utf8");
     assert.ok(bytes.byteLength > 4096 && bytes.byteLength > patch.length);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const fileId = randomUUID();
-    const body = hostPatchAttachmentReplyBody({ body: title, codeResult: { repositoryUrl: "https://example.invalid/room/parser-fixture",
-      baseRevision, revision, patch, files, checks: [] } }, { id: fileId, byteLength: bytes.byteLength, sha256 });
-    assert.ok(Buffer.byteLength(body) < 4096 && !body.includes("diff --git"));
-    return { line, revision, body, bytes, sha256, fileId, tail: `Parser sample 130 – ${values}` };
+    const result = { body: title, codeResult: { repositoryUrl: "https://example.invalid/room/parser-fixture",
+      baseRevision, revision, patch, files, checks: [] } };
+    return { line, revision, result, bytes, sha256, tail: `Parser sample 130 – ${values}` };
   }
   return { original: await submission(originalLine, "default to zero", "Default blank quantity to zero"),
     replacement: await submission(replacementLine, "report missing value", "Keep missing quantity separate") };
@@ -76,31 +76,36 @@ for (const width of [320, 1280]) {
     const item = () => store.room(roomId).state.workItems[workItemId];
     const change = (actor, type, data = {}) => send(actor, type, { workItemId, expectedRevision: item().revision, ...data });
 
-    function submit(submission) {
-      const messageId = randomUUID();
-      const staged = store.roomAttachments.stage(keys.producer, roomId, {
-        id: submission.fileId, filename: "parser-changes.patch", mediaType: "text/x-diff", data: submission.bytes.toString("base64"),
-      });
-      assert.equal(staged.status, "staged");
-      const evidence = send("producer", T.MESSAGE_POSTED, { messageId, workItemId, toMemberId: "owner", body: submission.body });
-      const committed = store.roomAttachments.commit(keys.producer, roomId, { id: submission.fileId, messageId });
-      assert.equal(committed.status, "committed");
-      change("producer", T.WORK_COMPLETED, { evidenceKind: "room_text", evidenceMessageId: messageId,
-        evidenceMessageEventId: evidence.event.id, previousCompletionEventId: item().receipt?.eventId ?? null,
-        evidenceVersion: textVersion(submission.body), producerId: "producer", summary: "Attached parser changes", nextAction: "Read exact patch." });
-      return { ...submission, messageId, completionId: item().receipt.eventId };
-    }
-
     send("owner", T.WORK_PROPOSED, { workItemId, title: "Review the attached private changes", definitionOfDone: "Review exact Git bytes.",
       mode: "read", accountableMemberId: "producer", verifierMemberId: "reviewer", independentVerificationRequired: true });
     send("owner", T.MESSAGE_POSTED, { messageId: requestId, workItemId, toMemberId: "producer", requestKind: "reply",
       body: "Show the exact private parser patch as a Room file." });
     change("producer", T.WORK_ACCEPTED);
     change("producer", T.WORK_STARTED);
-    const first = submit(original);
-
     await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
     const origin = `http://127.0.0.1:${server.address().port}`;
+    issueSpendGrantRoute(store, keys.owner, roomId, { agentId: "producer", capCents: "20", perTxCapCents: "5",
+      allowlist: ["room_put_file"] });
+    const journalDirectory = join(directory, "publication-journal");
+    await mkdir(journalDirectory, { mode: 0o700 });
+    const connection = { origin, roomId, memberId: "producer", token: keys.producer };
+    async function submit(submission) {
+      const expectedRevision = item().revision;
+      const published = await publishManagedPatch({ connection, requestMessageId: requestId, expectedRevision,
+        journalDirectory, result: submission.result });
+      assert.equal(published.status, "recorded");
+      const completionId = published.completionEventId;
+      const packet = store.workResult(keys.producer, roomId, workItemId, { completionEventId: completionId });
+      assert.equal(packet.result.kind, "room_text");
+      const { body, messageId } = packet.result.text;
+      assert.ok(Buffer.byteLength(body) < 4096 && !body.includes("diff --git"));
+      const pin = parseReportedPatchAttachment(body);
+      assert.equal(pin.byteLength, submission.bytes.byteLength);
+      assert.equal(pin.sha256, submission.sha256);
+      return { ...submission, body, messageId, completionId, expectedRevision, fileId: pin.id, operationId: published.operationId };
+    }
+    const first = await submit(original);
+
     const candidate = `${origin}/request-preview/?room=${roomId}`;
     const requestURL = `${candidate}&request=${requestId}`;
     const exactHash = submission => `#pr-record/result/${workItemId}/${submission.completionId}`;
@@ -153,14 +158,17 @@ for (const width of [320, 1280]) {
       evidenceVersion: textVersion(first.body), summary: "Keep missing input distinct.", nextAction: "Revise the patch." });
     change("producer", T.WORK_BLOCKER_RESOLVED, { resolution: "Updated how the parser handles missing input." });
     change("producer", T.WORK_STARTED);
-    const second = submit(replacement);
+    const second = await submit(replacement);
+    assert.ok(second.expectedRevision > first.expectedRevision);
+    assert.notEqual(second.operationId, first.operationId);
+    assert.notEqual(second.fileId, first.fileId);
     await latest.waitFor();
     await owner.getByText("Earlier submission", { exact: false }).waitFor();
     assert.equal(new URL(owner.url()).hash, exactHash(first));
     assert.equal(await code.getByText(first.revision, { exact: true }).isVisible(), true);
     assert.equal(await code.getByText(originalLine, { exact: false }).isVisible(), true);
     assert.equal(await code.getByText(replacementLine, { exact: false }).count(), 0);
-    await owner.getByRole("heading", { name: "Attached parser changes", exact: true }).scrollIntoViewIfNeeded();
+    await owner.getByRole("heading", { name: "Submitted code changes", exact: true }).scrollIntoViewIfNeeded();
     await owner.screenshot({ path: `test-results/authenticated-file-code-result-${width}.png` });
 
     const receivedSecond = owner.waitForResponse(response => response.url() === filesURL + second.fileId);

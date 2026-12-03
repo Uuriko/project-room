@@ -836,9 +836,20 @@ export class RoomAgentClient {
     try { return await verifyWorkResult(value, { roomId: this.#roomId, workItemId, completionEventId, draftMessageId }); }
     catch { throw new RoomClientError(200, "invalid_response", "Selected result does not match the request"); }
   }
+  async resultFile(id, { signal } = {}) {
+    if (!validId(id)) throw new Error("Choose one exact file ID");
+    return this.#request(`/files/${encodeURIComponent(id)}`, undefined, signal);
+  }
+  stageResultFile(file, { signal } = {}) {
+    return this.#request("/files", file, signal);
+  }
+  commitResultFile(id, messageId, { signal } = {}) {
+    if (!validId(id) || !validId(messageId)) throw new Error("Choose one exact file and message");
+    return this.#request(`/files/${encodeURIComponent(id)}/commit`, { messageId }, signal);
+  }
   async readReviewedPatch(pin, messageId, { signal } = {}) {
     if (!validId(pin?.id) || !validId(messageId)) throw new Error("Choose an exact reviewed patch");
-    const value = await this.#request(`/files/${encodeURIComponent(pin.id)}`, undefined, signal);
+    const value = await this.resultFile(pin.id, { signal });
     return verifyReportedPatchAttachment(value, pin, { roomId: this.#roomId, messageId, authorId: this.#memberId });
   }
   async workDefinition(workItemId, options = {}) {
