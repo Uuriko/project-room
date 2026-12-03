@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RoomStore } from "../server/store.mjs";
 import { initialRoom } from "../server/bootstrap.mjs";
+import { redactSelectedEventPage } from "../server/current-room-events.mjs";
 import { EVENT_TYPES as T } from "../src/events.js";
 import {
   MENTION_STATES, isMentionState, isTerminalMentionState, canTransitionMention,
@@ -297,6 +298,38 @@ for (const representation of [null, "normalized-current-v1"]) {
       const owner = f.store.eventsAfter(f.keys.owner, "commons", 0, 100, { compact });
       assert.ok(!owner.events.some(({ event }) => event.id === privateReply));
     }
+  });
+}
+
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} canonical mention labels use only visible current message text`, t => {
+    const f = setup(t, representation);
+    const send = (messageId, body, extra = {}) => f.send("alice", T.MESSAGE_POSTED, { messageId, body, ...extra }).event.id;
+    const exact = send("canonical-label-source", "<@bob> check the draft. <@missing> is an unknown identity.");
+    const plain = send("plain-label-source", "@bob check this other draft.");
+    f.store.dmConsents.request("commons", "alice", "bob", "Fixture direct conversation");
+    f.store.dmConsents.decide("commons", "bob", "alice", "approve");
+    const direct = send("private-label-source", "<@bob> a private draft", { toMemberId: "bob" });
+
+    const events = (viewer, compact = false) => redactSelectedEventPage(f.store, "commons",
+      f.store.eventsAfter(f.keys[viewer], "commons", 0, 100, { compact })).events;
+    const at = (eventsPage, id) => eventsPage.find(({ event }) => event.id === id)?.event;
+    const visible = events("owner");
+    assert.deepEqual(at(visible, exact).mentions, [{ memberId: "bob", displayName: "Bobby Tables" }]);
+    assert.equal(at(visible, plain).mentions, undefined, "ordinary names do not create label metadata");
+    assert.equal(at(visible, direct), undefined, "a private source produces no label for another viewer");
+    assert.equal(at(events("owner", true), exact).mentions, undefined, "compact reads omit presentation-only labels");
+    assert.deepEqual(at(events("bob"), exact).mentions, [{ memberId: "bob", displayName: "Bobby Tables", state: "delivered" }]);
+
+    f.send("alice", T.MESSAGE_EDITED, { messageId: "canonical-label-source", expectedMessageRevision: 0, body: "Revised for <@alice>." });
+    const edited = at(events("owner"), exact);
+    assert.equal(edited.data.body, "Revised for <@alice>.");
+    assert.deepEqual(edited.mentions, [{ memberId: "alice", displayName: "Alice" }]);
+
+    f.send("alice", T.MESSAGE_DELETED, { messageId: "canonical-label-source", expectedMessageRevision: 1 });
+    const deleted = at(events("owner"), exact);
+    assert.equal(deleted.data.body, null);
+    assert.equal(deleted.mentions, undefined);
   });
 }
 

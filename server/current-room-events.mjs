@@ -22,6 +22,34 @@ import {ServiceError} from './service-error.mjs';
 export const CURRENT_EVENT_WINDOW=16;
 export const CURRENT_EVENT_SOURCE_BYTES=64*1024;
 const contexts=new WeakMap();
+const legacyMentionLabels=new WeakMap();
+const CANONICAL_MENTION=/<@([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})>/g;
+const MAX_CANONICAL_LABELS=24;
+
+function labelCanonicalMentions(event, viewerId, displayName) {
+ if(event.type!=='message.posted'||typeof event.data?.body!=='string')return event;
+ const chips=event.mentions??[];
+ const seen=new Set(chips.map(({memberId})=>memberId));
+ seen.add(viewerId); // A label must never imply delivery to the viewer.
+ const labels=[];
+ let candidates=0;
+ for(const [,memberId] of event.data.body.matchAll(CANONICAL_MENTION)){
+  if(seen.has(memberId))continue;
+  seen.add(memberId);
+  if(++candidates>MAX_CANONICAL_LABELS)break;
+  const name=displayName(memberId);
+  if(typeof name==='string'&&name)labels.push({memberId,displayName:name});
+ }
+ return labels.length?{...event,mentions:[...chips,...labels]}:event;
+}
+
+// The legacy page already has room authority. Carry the name projection to
+// the ordinary redaction pass so labels can only refer to the returned body.
+// Key on the event so tail and stream assembly do not discard its context.
+export function retainLegacyEventMentionLabels(events, viewerId, members) {
+ const context={viewerId,displayName:id=>ownMember(members,id)?.displayName};
+ for(const {event} of events)if(event.type==='message.posted')legacyMentionLabels.set(event,context);
+}
 const fail=(status,code,message)=>{throw new ServiceError(status,code,message);};
 const unavailable=()=>fail(409,'current_room_context_unavailable','Event source exceeds bounded input or is malformed; cursor was not advanced');
 export function currentEventRedactionMessages(roomId,page){
@@ -158,9 +186,37 @@ export function readCurrentEventWindow(store,roomId,viewerId,{after=0,limit=100,
   }
   let page=redactEventPage({events,next,hasMore:next<ceiling},messages);
   if(opts.compact===true)page={...page,events:page.events.map(row=>({...row,event:compactEvent(row.event)}))};
+  else {
+   const names=new Map();
+   let exhausted=false;
+   const displayName=id=>{
+    if(names.has(id))return names.get(id);
+    if(exhausted||names.size>=MAX_CANONICAL_LABELS)return undefined;
+    try {
+     const member=readCurrentRecord(db,roomId,'members',id,b);
+     if(member!==undefined&&member.id!==id)unavailable();
+     names.set(id,member?.displayName);
+     return names.get(id);
+    } catch(error) {
+     // Label lookups are optional. Keep the selected page and cursor when
+     // its existing shared read allowance has already been spent.
+     if(!(error instanceof CurrentReadBudgetExceeded))throw error;
+     exhausted=true;
+     return undefined;
+    }
+   };
+   page={...page,events:page.events.map(row=>({...row,event:labelCanonicalMentions(row.event,viewerId,displayName)}))};
+  }
   contexts.set(page,{roomId,messages});
   return page;
  });
 }
 
-export function redactSelectedEventPage(store,roomId,page){return redactEventPage(page,store.redactionMessages(roomId,page));}
+export function redactSelectedEventPage(store,roomId,page){
+ const redacted=redactEventPage(page,store.redactionMessages(roomId,page));
+ if(!redacted?.events?.some((_row,index)=>legacyMentionLabels.has(page.events[index].event)))return redacted;
+ return {...redacted,events:redacted.events.map((row,index)=>{
+  const context=legacyMentionLabels.get(page.events[index].event);
+  return context?{...row,event:labelCanonicalMentions(row.event,context.viewerId,context.displayName)}:row;
+ })};
+}

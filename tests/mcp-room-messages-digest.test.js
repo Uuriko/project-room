@@ -151,7 +151,7 @@ test('digest preserves opaque metadata, unknown replies, own trust and astral he
   assert.ok(digest.addressed.every(m=>m.untrusted===true));assert.match(digest.expand,/BOTH the exact sequence and messageId/);
 });
 
-for(const normalized of [false,true])test(`implicit reply mentions persist with cold reopen and zero extra reads (${normalized?'current ACK refusal':'legacy ACK success'})`,async t=>{
+for(const normalized of [false,true])test(`implicit reply mentions persist with cold reopen and zero extra reads (${normalized?'normalized':'legacy'})`,async t=>{
   const directory=mkdtempSync(join(tmpdir(),'message-digest-')),path=join(directory,'room.sqlite');let store=new RoomStore(path);
   t.after(()=>{store.close();rmSync(directory,{recursive:true,force:true});});
   store.initialize(initialRoom(),normalized?{representation:'normalized-current-v1'}:{});
@@ -163,8 +163,7 @@ for(const normalized of [false,true])test(`implicit reply mentions persist with 
   store.command(owner,'commons',{id:'implicit-answer',type:'message.posted',data:{messageId:'implicit-answer',replyToId:'old-question',body:'Actual useful answer'}});
   const read=async view=>(await callHostedStdioTool(store,viewer,'room_read_messages',{roomId:'commons',after,limit:1,...(view?{view}:{})})).value;
   const full=await read();assert.ok(full.messages[0].mentions.some(m=>m.memberId==='viewer'),'implicit parent author is a persisted mention');
-  if(normalized)assert.throws(()=>store.acknowledgeMention(viewer,'commons',full.messages[0].eventId),e=>e.code==='current_room_context_required','existing normalized ACK response hydration refuses and rolls back');
-  else store.acknowledgeMention(viewer,'commons',full.messages[0].eventId);
+  assert.equal(store.acknowledgeMention(viewer,'commons',full.messages[0].eventId).state,'acknowledged');
   const prove=async()=>{
     if(normalized)store.room=()=>{throw Error('whole room hydration forbidden');};
     const before=await read(),explicit=await read('full');assert.equal(JSON.stringify(explicit),JSON.stringify(before),'full default stays byte-identical');

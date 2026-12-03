@@ -6,7 +6,7 @@ import {readCurrentWorkSnapshot} from './current-work-snapshot.mjs';
 import { assertSponsorTransferCommand } from "./agent-sponsor-transfer.mjs";
 import {readCurrentNativeInbox} from './current-native-inbox.mjs';
 import {ensureDefaultChannelState} from '../src/default-channel-state.js';
-import {readCurrentEventWindow,currentEventRedactionMessages} from './current-room-events.mjs';
+import {readCurrentEventWindow,currentEventRedactionMessages,retainLegacyEventMentionLabels} from './current-room-events.mjs';
 import { assertRestoreAdmitted, restorePending, verifyRestoreControl } from './restore-admission.mjs';
 import {readCurrentWorkListing} from './current-work-list.mjs';
 import { isUnfilledIntroBody } from './first-connect-task.mjs';
@@ -6955,8 +6955,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       for (const { event } of visible) {
         if (event?.type === T.MESSAGE_POSTED && chips.has(event.id)) event.mentions = chips.get(event.id);
       }
-      // B4 agent read-path: compact is opt-in per request; without it the
-      // page is byte-identical to the pre-filter read.
+      if (compact !== true) retainLegacyEventMentionLabels(visible, viewerId, authority.members);
+      // B4 agent read-path: compact is opt-in per request.
       const shaped = compact === true
         ? visible.map(row => ({ sequence: row.sequence, event: compactEventForPoll(row.event) }))
         : visible;
