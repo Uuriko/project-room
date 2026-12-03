@@ -16,12 +16,13 @@ const targetId = "requested-agent";
 const otherId = "bystander-agent";
 const observerId = "observer";
 
-function setup(t, representation) {
+function setup(t, representation, historyVisibility) {
   const store = new RoomStore(":memory:");
   t.after(() => store.close());
   const history = initialRoom(roomId);
   history.push(event({ roomId, actorId: "owner", type: T.MEMBER_ADDED,
     data: { memberId: observerId, kind: "human", displayName: "Observer", permissions: [] } }));
+  if (historyVisibility) history.push(event({ roomId, actorId: "owner", type: T.ROOM_HISTORY_VISIBILITY_SET, data: { historyVisibility } }));
   store.initialize(history, representation ? { representation } : undefined);
   const ownerKey = store.issueAccessKey(roomId, "owner");
   const observerKey = store.issueAccessKey(roomId, observerId);
@@ -52,7 +53,7 @@ function setup(t, representation) {
     data: { channelId: "general", messageId, replyToId: askId, body: "Parser checked", ...extra } }, token, null);
   const conversation = token => readConversation(store, token, roomId, { messageId: askId, limit: 1, resolveAddressing: true });
   const acknowledged = (ids = [askId]) => readSharedAskAcknowledgments(store, slot.token, roomId, ids, login.sessionBinding).acknowledgments;
-  return { store, send, command, ownerKey, observerKey, askId, targetKey, otherKey, wakes, mentionRows, reply, conversation, acknowledged };
+  return { store, send, command, targetIdentity: agents.get(targetId), ownerKey, observerKey, askId, targetKey, otherKey, wakes, mentionRows, reply, conversation, acknowledged };
 }
 
 for (const representation of [null, "normalized-current-v1"]) {
@@ -213,6 +214,64 @@ for (const representation of [null, "normalized-current-v1"]) {
     assert.throws(() => f.send({ id: "next-follow-up", type: T.MESSAGE_POSTED,
       data: { ...command.data, messageId: "next-follow-up" } }), { code: "shared_follow_up_unavailable" });
     assert.equal(f.send(command).duplicate, true);
+  });
+
+  test(`${label} a human brings one selected agent into another human's public thread`, t => {
+    const f = setup(t, representation);
+    const postRoot = (id, token = f.observerKey, fields = {}) => f.send({ id: `${id}-post`, type: T.MESSAGE_POSTED,
+      data: { messageId: id, channelId: "general", body: "Review the parser in this thread.", ...fields } }, token, null);
+    postRoot("human-root");
+    postRoot("agent-root", f.otherKey);
+    postRoot("private-root", f.observerKey, { toMemberId: "owner" });
+    postRoot("nested-message", f.observerKey, { replyToId: "human-root" });
+    const ask = { ...f.command, data: { ...f.command.data, replyToId: "human-root" } };
+    for (const changes of [{ replyToId: "missing" }, { replyToId: "agent-root" }, { replyToId: "nested-message" },
+      { replyToId: "private-root" }, { channelId: "different" }])
+      assert.throws(() => f.send({ ...ask, data: { ...ask.data, ...changes } }), { code: "shared_follow_up_unavailable" });
+    assert.deepEqual(f.wakes(targetId), []);
+    const accepted = f.send(ask);
+    assert.deepEqual(accepted.event.data, { ...ask.data, sharedAgentPolicyVersion: 1 });
+    assert.deepEqual(f.wakes(targetId).map(wake => wake.messageId), [f.askId]);
+    assert.deepEqual(f.wakes(otherId), []);
+    assert.deepEqual(f.mentionRows(accepted.event.id), [{ memberId: targetId, state: "delivered" }]);
+    assert.equal(readMessageContext(f.store, f.targetKey, roomId, f.askId).sharedAskOpeningEventId, accepted.event.id);
+    assert.equal(readMessageContext(f.store, f.otherKey, roomId, f.askId).sharedAskOpeningEventId, undefined);
+    const lease = f.store.agentHeartbeats.acquireListenerLease({ agentId: f.targetIdentity.identityId, roomId, listenerId: "thread-review" });
+    assert.equal(lease.acquired, true);
+    const ackFromListener = () => f.store.acknowledgeMention(f.targetKey, roomId, accepted.event.id, null, lease.fencingToken);
+    ackFromListener();
+    assert.equal(f.acknowledged()[0]?.memberId, targetId);
+    f.reply(f.targetKey, "agent-answer");
+    assert.deepEqual(f.mentionRows(accepted.event.id), [{ memberId: targetId, state: "responded" }]);
+    const thread = f.store.messageThread(f.observerKey, roomId, "human-root").thread;
+    assert.equal(thread.replies.find(message => message.id === f.askId).replies[0].id, "agent-answer");
+
+    f.send({ id: "withdraw-human-root", type: T.MESSAGE_DELETED,
+      data: { messageId: "human-root", expectedMessageRevision: 0 } }, f.observerKey, null);
+    assert.equal(readMessageContext(f.store, f.targetKey, roomId, f.askId).sharedAskOpeningEventId, undefined);
+    assert.throws(ackFromListener, { code: "mention_not_found" });
+    assert.throws(() => f.store.acknowledgeMention(f.targetKey, roomId, accepted.event.id), { code: "mention_not_found" });
+    assert.equal(f.send(ask).duplicate, true);
+    assert.equal(f.wakes(targetId).length, 1);
+  });
+
+  test(`${label} agent recruitment checks the selected agent's current access to the human root`, t => {
+    const f = setup(t, representation, "since_join");
+    f.send({ id: "human-post", type: T.MESSAGE_POSTED, data: { messageId: "human-root",
+      body: "Context from before reactivation", channelId: "general" } }, f.observerKey, null);
+    const ask = { ...f.command, data: { ...f.command.data, replyToId: "human-root" } };
+    const first = f.send(ask);
+    for (const active of [false, true]) {
+      const member = f.store.roomAuthority(roomId, { memberId: targetId }).members[targetId];
+      f.send({ id: `agent-active-${active}`, type: T.MEMBER_ACCESS_CHANGED,
+        data: { memberId: targetId, expectedMemberRevision: member.revision, permissions: member.permissions, active } }, f.ownerKey, null);
+      const fresh = { ...ask, id: "fresh-ask", data: { ...ask.data, messageId: "fresh-message" } };
+      assert.throws(() => f.send(fresh), { code: active ? "shared_follow_up_unavailable" : "shared_ask_unavailable" });
+      const receipt = f.send(ask);
+      assert.equal(receipt.duplicate, true);
+      assert.equal(receipt.event.id, first.event.id);
+    }
+    assert.deepEqual(f.wakes(otherId), []);
   });
 
   test(`${label} literal replies bind only to visible public roots in their channel`, t => {

@@ -26,6 +26,7 @@ import { MESSAGE_REPLAY_SNAPSHOT_SCHEMA, migrateMessageReplaySnapshots, discardM
 import { prepareMessageCommand, assertMessageCommandReferences, prepareMessageWrite, refusePausedAgentWrite } from "./message-command-service.mjs";
 import { assertAssignmentAvailable } from "./agent-pause.mjs";
 import { readCurrentMessageThread } from './conversation-sync.mjs';
+import { canAddressAgentInThread } from "./mention-receipts.mjs";
 import { selectedMessageRecord, messageRepository } from "./message-repository.mjs";
 import { invalidateEditedAssistantInput, invokeFromPlainPost } from './room-assistant.mjs';
 import { dmEventVisibility, dmConsentEventVisible } from "./dm-event-visibility.mjs";
@@ -7502,11 +7503,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       if (sharedAgentId) {
         if (command.data.replyToId) {
           const root = (room.state.messages ?? []).find(message => message.id === command.data.replyToId);
-          if (root?.authorId !== auth.member.id || root.sharedAgentId !== sharedAgentId || root.replyToId || root.toMemberId
-            || (root.channelId ?? DEFAULT_CHANNEL_ID) !== command.data.channelId
-            || !messageVisibleToViewer(root, auth.member.id, this.historyFloor(roomId, auth.member.id))
-            || !messageVisibleToViewer(root, sharedAgentId, this.historyFloor(roomId, sharedAgentId))) {
-            fail(409, "shared_follow_up_unavailable", "The original shared ask is unavailable for this follow-up");
+          if (!canAddressAgentInThread(this, roomId, root, auth.member.id, sharedAgentId, command.data.channelId)) {
+            fail(409, "shared_follow_up_unavailable", "The original room message is unavailable for this addressed reply");
           }
         }
         const agent = ownMember(room.state.members, sharedAgentId);
@@ -8587,9 +8585,10 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       if (messageEvent?.type !== T.MESSAGE_POSTED || (messageEvent.data?.toMemberId && messageEvent.data.toMemberId !== auth.member.id && messageEvent.actorId !== auth.member.id)) {
         fail(404, "mention_not_found", "No mention found for this message");
       }
-      if (listenerToken !== undefined) {
-        const data = messageEvent.data;
-        const message = data?.sharedAgentPolicyVersion === 1 && data.sharedAgentId === auth.member.id
+      const data = messageEvent.data;
+      const selectedAsk = data?.sharedAgentPolicyVersion === 1 && data.sharedAgentId === auth.member.id;
+      if (listenerToken !== undefined || selectedAsk) {
+        const message = selectedAsk
           && !data.toMemberId && data.messageId
           ? selectedMessageRecord(this, roomId, data.messageId, true) : null;
         const floor = this.historyFloor(roomId, auth.member.id);
@@ -8600,9 +8599,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         }
         if (message.replyToId) {
           const root = selectedMessageRecord(this, roomId, message.replyToId, true);
-          if (root?.authorId !== message.authorId || root.sharedAgentId !== auth.member.id || root.replyToId || root.toMemberId
-            || root.channelId !== message.channelId
-            || !messageVisibleToViewer(root, auth.member.id, floor)) fail(404, "mention_not_found", "No mention found for this message");
+          if (!canAddressAgentInThread(this, roomId, root, message.authorId, auth.member.id, message.channelId))
+            fail(404, "mention_not_found", "No mention found for this message");
         }
       }
       this.flipExpiredMentions(roomId);

@@ -10,13 +10,27 @@
 // Deadline state is independent of read/response evidence. False means no
 // recorded evidence; legacy timeout rows cannot reconstruct lost history.
 
-import { validId } from "../src/events.js";
+import { DEFAULT_CHANNEL_ID, validId } from "../src/events.js";
 import { isCurrentRoom, readCurrentMessage, withCurrentReadContext } from "./current-room-repository.mjs";
-import { messageInHistory } from "./history-visibility.mjs";
+import { messageInHistory, messageVisibleToViewer } from "./history-visibility.mjs";
 import { selectedMessageRecord } from "./message-repository.mjs";
 import { ServiceError } from "./service-error.mjs";
 
 const READ_STATES = new Set(["acknowledged", "responded"]);
+
+// Admission, receiver pickup and the listener's acknowledgment must see the same root.
+export function canAddressAgentInThread(store, roomId, root, authorId, sharedAgentId, channelId) {
+  if (!root || root.toMemberId || root.replyToId ||
+    (root.channelId ?? DEFAULT_CHANNEL_ID) !== (channelId ?? DEFAULT_CHANNEL_ID)) return false;
+  if (root.sharedAgentId) {
+    if (root.authorId !== authorId || root.sharedAgentId !== sharedAgentId) return false;
+  } else if (root.kind || root.workItemId ||
+    store.roomAuthority(roomId, { memberId: root.authorId }).members[root.authorId]?.kind !== "human") {
+    return false;
+  }
+  return messageVisibleToViewer(root, authorId, store.historyFloor(roomId, authorId)) &&
+    messageVisibleToViewer(root, sharedAgentId, store.historyFloor(roomId, sharedAgentId));
+}
 
 export function readSharedAskAcknowledgments(store, token, roomId, messageIds, expectedSessionBinding = null) {
   if (!Array.isArray(messageIds) || !messageIds.length || messageIds.length > 32
