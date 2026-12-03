@@ -231,6 +231,7 @@ h3 { margin: .8rem 0 .45rem; font-size: 1.05rem; line-height: 1.3; letter-spacin
 .work-focus-summary { overflow-wrap: anywhere; }
 .work-facts { display: grid; gap: .35rem; margin: .8rem 0; }
 .result-work-context { margin: var(--space-3) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+#result-review-details > summary:not([hidden]) { display: list-item; width: fit-content; padding-block: .4rem; font-size: var(--text-sm); cursor: pointer; }
 .result-work-context dt { font-weight: 650; }
 .result-work-context dd { margin: 0 0 var(--space-2); color: var(--muted); }
 .attention-item[data-duplicate-update] { display: none; }
@@ -1839,6 +1840,10 @@ body:has(#account-rooms-panel:not([hidden])) #invite-people-button { display: no
 @media (min-width: 1100px) {
   .community-shell:has(> .result-docked:not([hidden])) { grid-template-columns: 12rem minmax(0, 1fr) var(--result-width, 340px); }
   #main > .result-docked { position: relative; grid-column: 3; grid-row: 1; min-width: 0; min-height: 0; overflow: visible; margin: 0; padding: var(--space-3); border: 0; border-left: 1px solid var(--line); border-radius: 0; background: var(--panel); display: flex; flex-direction: column; }
+  /* Scroll the diff independently while the resize handle tracks the pane border. */
+  #main:has(> .result-docked #result-exact-text) { position: relative; }
+  #main > .result-docked:has(#result-exact-text) { position: static; overflow-y: auto; display: block; }
+  .result-docked:has(#result-exact-text) > #result-resize { left: auto; right: calc(var(--result-width) - 4px); }
   #main > .result-docked[hidden] { display: none; }
   #main > .result-docked #result-body { max-height: none; border: 0; padding: 0; min-height: 0; overflow: auto; flex: 1; }
   #main > .result-docked .portable-actions { flex-shrink: 0; }
@@ -1847,6 +1852,7 @@ body:has(#account-rooms-panel:not([hidden])) #invite-people-button { display: no
   #main:has(> .result-mobile:not([hidden])) { display: block; }
   #main:has(> .result-mobile:not([hidden])) > :not(.result-mobile) { display: none; }
   #main > .result-mobile { margin: 0; height: 100%; overflow: auto; border: 0; border-radius: 0; }
+  .app-shell > #main:has(> .result-mobile #result-exact-text) { flex: 1 1 0; }
   .result-mobile .result-header { flex-wrap: wrap; }
   .result-mobile #close-result { min-height: 44px; }
 }
