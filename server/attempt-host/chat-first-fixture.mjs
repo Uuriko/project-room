@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
@@ -66,6 +66,11 @@ export async function startChatFirstFixture({
   producer = scriptedProducer,
   additionalRunners = [],
 } = {}) {
+  // A rebuild can replace hashed chunks while an open tab still imports them.
+  // Each disposable fixture serves the complete build it started with.
+  const names = await readdir(join(uiDir, "assets"));
+  const paths = ["index.html", ...names.filter(name => /^[A-Za-z0-9_.-]+$/.test(name)).map(name => `assets/${name}`)];
+  const ui = new Map(await Promise.all(paths.map(async path => [path, await readFile(join(uiDir, path))])));
   const repo = await mkdtemp(join(tmpdir(), "room-chat-first-"));
   const store = new RoomStore(":memory:");
   const git = async (...args) => (await run("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: repo })).stdout.trim();
@@ -282,12 +287,12 @@ export async function startChatFirstFixture({
           return respond(response, 404, { error: "Not found" });
         }
         const path = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-        const content = await readFile(join(uiDir, path));
+        const content = ui.get(path);
+        if (!content) return respond(response, 404, { error: "Asset unavailable in this preview build" });
         response.writeHead(200, { "Content-Type": path.endsWith(".js") ? "text/javascript" :
           path.endsWith(".css") ? "text/css" : "text/html; charset=utf-8" });
         response.end(content);
       } catch (error) {
-        if (error.code === "ENOENT") return respond(response, 404, { error: "Build the fixture UI first" });
         console.error(error);
         respond(response, 500, { error: "Fixture error" });
       }

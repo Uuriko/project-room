@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { startChatFirstFixture } from "./chat-first-fixture.mjs";
@@ -12,6 +15,26 @@ async function readCurrent(page, origin) {
   assert.equal(response.status(), 200);
   return response.json();
 }
+
+test("a rebuilt UI cannot remove lazy assets from an open preview", async t => {
+  const uiDir = await mkdtemp(join(tmpdir(), "room-preview-build-"));
+  t.after(() => rm(uiDir, { recursive: true, force: true }));
+  const assets = join(uiDir, "assets");
+  await mkdir(assets);
+  await writeFile(join(uiDir, "index.html"), '<script type="module" src="./assets/old.js"></script>');
+  await writeFile(join(assets, "old.js"), 'import("./find-old.js");');
+  const lazy = join(assets, "find-old.js");
+  await writeFile(lazy, 'export const title = "Find";');
+  const fixture = await startChatFirstFixture({ uiDir });
+  t.after(() => fixture.close());
+
+  await rm(lazy);
+  await writeFile(join(assets, "find-new.js"), 'export const title = "New Find";');
+  await writeFile(join(uiDir, "index.html"), '<script type="module" src="./assets/find-new.js"></script>');
+  assert.match(await (await fetch(fixture.origin)).text(), /assets\/old\.js/);
+  assert.equal(await (await fetch(`${fixture.origin}/assets/find-old.js`)).text(), 'export const title = "Find";');
+  assert.equal((await fetch(`${fixture.origin}/assets/find-new.js`)).status, 404);
+});
 
 test("chat-first review binds corrections and acceptance to the displayed Git revision", { timeout: 90_000 }, async t => {
   const playwrightModule = process.env.ROOM_TEST_PLAYWRIGHT_MODULE;
