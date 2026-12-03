@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium, webkit } from "playwright";
@@ -32,8 +32,8 @@ test("a signed-in human returns a point from a sandboxed publication to its orig
   const head = "c".repeat(40);
   const response = await fetch(`${origin}/api/rooms/${roomId}/workspace-previews`, {
     method: "POST", headers: { Authorization: `Bearer ${store.issueAccessKey(roomId, "publisher")}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ id, title: "Review control", base: "b".repeat(40), head, expectedRevision: 0,
-      html: "<main><h1>Review parser changes</h1><button>Accept revision</button></main>" }),
+    body: JSON.stringify({ id, title: "Statement import", base: "b".repeat(40), head, expectedRevision: 0,
+      html: await readFile(new URL("../tests/fixtures/workspace/import-review.html", import.meta.url), "utf8") }),
   });
   assert.ok(response.ok, await response.text());
   const browser = await (process.env.ROOM_PREVIEW_BROWSER === "webkit" ? webkit : chromium).launch();
@@ -45,23 +45,29 @@ test("a signed-in human returns a point from a sandboxed publication to its orig
   await page.goto(`${origin}/?room=${roomId}#pr-record/message/design-child`);
   await page.locator("#thread-title").waitFor();
   await page.getByRole("button", { name: "Workspace", exact: true }).click();
-  await page.locator(`[data-preview-id="${id}"]`).click();
+  await page.getByRole("heading", { name: "Statement import", exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Instruction for this version").isVisible(), false);
   assert.equal(await page.getByRole("tablist", { name: "Attempt views" }).count(), 0);
   await page.getByRole("region", { name: "Preview", exact: true }).waitFor();
   const frame = page.frameLocator(".workspace-frame-box iframe");
-  await frame.getByRole("button", { name: "Accept revision" }).waitFor();
+  await frame.getByText("View source rows", { exact: true }).waitFor();
   const directory = process.env.ROOM_POINT_EVIDENCE_DIR;
   if (directory) await mkdir(directory, { recursive: true });
   const shot = name => directory && page.screenshot({ path: join(directory, name + ".png") });
-  const viewport = () => page.locator(".workspace-frame-box iframe").evaluate(node => ({ width: node.clientWidth, height: node.clientHeight }));
+  const viewport = () => page.locator(".workspace-frame-box iframe").evaluate(node => ({ width: node.clientWidth, height: node.clientHeight, left: node.getBoundingClientRect().left, top: node.getBoundingClientRect().top }));
   const fit = await viewport();
+  assert.ok(fit.top < 150, `preview starts ${fit.top}px below the viewport top`);
+  assert.ok(fit.width > page.viewportSize().width * .85);
   await shot("fit");
-  await page.getByRole("button", { name: "Phone", exact: true }).click();
+  const phoneControl = page.getByRole("button", { name: "Phone", exact: true });
+  if (fit.width > 384) await phoneControl.click();
+  else assert.equal(await phoneControl.isVisible(), false);
   const phone = await viewport();
   await shot("phone");
+  await page.getByRole("button", { name: "Comment", exact: true }).click();
   await page.getByRole("button", { name: "Pin a point" }).click();
   await shot("picking");
-  const target = await frame.getByRole("button", { name: "Accept revision" }).boundingBox();
+  const target = await frame.getByText("View source rows", { exact: true }).boundingBox();
   const surface = page.locator("[data-pin-surface]");
   const bounds = await surface.boundingBox();
   await surface.click({ position: { x: target.x - bounds.x + target.width / 2, y: target.y - bounds.y + target.height / 2 } });
@@ -69,13 +75,13 @@ test("a signed-in human returns a point from a sandboxed publication to its orig
   assert.match(point, /^Preview point: [\d.]+% from left, [\d.]+% from top of the \d+ × \d+ CSS px viewport\.$/u);
   assert.equal(await page.getByRole("button", { name: "Pin a point" }).count(), 0);
   assert.equal(await page.locator("[data-pin-summary]").textContent(), `Point attached · ${phone.width} × ${phone.height}`);
-  await page.getByLabel("Instruction for this version").fill("Increase the accept button's spacing.");
+  await page.getByLabel("Instruction for this version").fill("Increase the space above the source rows control.");
   await shot("note");
   if (directory) await writeFile(join(directory, "measurements.json"), JSON.stringify({ fit, phone, point }, null, 2));
   if (process.env.ROOM_POINT_SCREENSHOT) await page.screenshot({ path: process.env.ROOM_POINT_SCREENSHOT });
   await page.getByRole("button", { name: "Add to thread draft" }).click();
   await page.locator("#room-project-workspace").waitFor({ state: "hidden" });
   const draft = await page.locator("#message-input").inputValue();
-  assert.ok(draft.includes(point) && draft.includes("Increase the accept button's spacing."));
+  assert.ok(draft.includes(point) && draft.includes("Increase the space above the source rows control."));
   assert.ok(draft.includes(`#pr-workspace/${id}/1/preview/`) && draft.endsWith("/" + head));
 });
