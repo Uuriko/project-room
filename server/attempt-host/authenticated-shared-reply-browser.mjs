@@ -203,15 +203,23 @@ for (const width of [320, 1280]) {
 
     const ownerDraft = "This is a different room draft that I have not posted.";
     const ownerEditor = owner.getByRole("textbox", { name: /Message (?:the )?room/i });
-    const followUpAction = `Ask ${targetLabel} again`;
-    assert.equal(await root(observer).getByRole("button", { name: followUpAction, exact: true }).count(), 0);
+    assert.equal(await root(owner).getByRole("button").count(), 1);
     await ownerEditor.fill(ownerDraft);
-    await root(owner).getByRole("button", { name: followUpAction, exact: true }).press("Enter");
+    await root(owner).getByRole("button", { name: "Reply", exact: true }).press("Enter");
+    const recipientControl = owner.getByRole("combobox", { name: "Reply recipient in #general" });
+    assert.equal(await recipientControl.inputValue(), target);
+    await recipientControl.selectOption("");
+    const roomOnly = owner.getByRole("textbox", { name: "Message reply in room" });
+    await roomOnly.fill("A public note draft");
+    await recipientControl.selectOption(target);
     const sendFollowUp = owner.getByRole("button", { name: `Ask ${targetLabel} in room`, exact: true });
     const followUpEditor = owner.locator("form").filter({ has: sendFollowUp }).getByRole("textbox");
     await followUpEditor.and(owner.locator(":focus")).waitFor();
+    assert.equal(await followUpEditor.evaluate(input =>
+      input.ownerDocument.getElementById(input.getAttribute("aria-describedby"))?.textContent),
+    `Asking ${targetLabel} in #general`);
     await followUpEditor.fill(followUp);
-    await owner.getByText(`Asking ${targetLabel} in #general`, { exact: true }).waitFor();
+    assert.equal(await recipientControl.locator("option:checked").textContent(), `${targetLabel} · #general`);
     assert.equal(await sendFollowUp.innerText(), "Ask in room");
     assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
     const isFollowUp = request => request.url() === commands && request.method() === "POST" &&

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { replyTree } from "../../../vendor/buzz/reading-position/reply-tree";
 import type { RoomClient } from "../../../src/client.js";
 import { captureReadingAnchor, restoreReadingAnchor, type ReadingAnchor } from "../../../vendor/buzz/reading-position/reading-anchor";
 
 type Message = { id: string; body: string; authorId: string; createdAt: string; deletedAt?: string;
   sharedAgentId?: string; replyToId?: string; toMemberId?: string };
-export type ReplySource = Pick<Message, "id" | "body" | "authorId"> & { targetAgentId?: string };
+export type ReplySource = Pick<Message, "id" | "body" | "authorId"> & { targetAgentId?: string; originalAgentId?: string };
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const ACK_REFRESH_MS = 2_000;
 const ACK_WATCH_MS = 60_000;
@@ -129,36 +130,31 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     return () => { active = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisibility); };
   }, [client, messages, visible]);
 
-  const asks = new Set(messages?.filter(message => message.sharedAgentId).map(message => message.id));
-  const replies = new Map<string, Message[]>();
-  const attached = new Set<string>();
-  for (const message of messages ?? []) {
-    const parent = message.replyToId;
-    if (!parent || !asks.has(parent)) continue;
-    const thread = replies.get(parent) ?? [];
-    thread.push(message);
-    replies.set(parent, thread);
-    attached.add(message.id);
-  }
+  const byId = new Map(messages?.map(message => [message.id, message]));
+  const answered = new Set<string>();
+  const branches = replyTree((messages ?? []).map(message => {
+    const parent = message.replyToId ? byId.get(message.replyToId) : undefined;
+    if (parent?.sharedAgentId === message.authorId) answered.add(parent.id);
+    return { ...message, replyParentId: parent?.sharedAgentId ? parent.id : undefined };
+  })).children;
 
   function askSummary(message: Message) {
     if (!message.sharedAgentId) return null;
     const acknowledged = acknowledgments?.session === client.session
       && message.authorId === client.session?.member.id
       && acknowledgments?.bySource.get(message.id) === message.sharedAgentId
-      && !replies.get(message.id)?.some(reply => reply.authorId === message.sharedAgentId);
+      && !answered.has(message.id);
     return <span className="room-shared-summary"><span>Asked {name(message.sharedAgentId)}</span>
       {acknowledged && <span role="status">Acknowledged</span>}
     </span>;
   }
 
-  function replyRow(reply: Message, parent: Message, showAnswers: boolean): React.ReactNode {
+  function replyRow(reply: Message) {
     return <div key={reply.id} className="room-shared-reply">
-      <header><strong>{reply.authorId === parent.sharedAgentId ? "Reply from " : ""}{name(reply.authorId)}</strong>
+      <header><strong>{reply.replyToId && byId.get(reply.replyToId)?.sharedAgentId === reply.authorId ? "Reply from " : ""}{name(reply.authorId)}</strong>
         <time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
       <p>{reply.body}</p>
       {askSummary(reply)}
-      {showAnswers && replies.get(reply.id)?.map(answer => replyRow(answer, reply, false))}
     </div>;
   }
 
@@ -184,21 +180,20 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
       </button>
     </div>}
     {messages ? <ol aria-label="Room messages">
-      {messages.filter(message => !attached.has(message.id)).map(message => <li key={message.id} data-message-id={message.id} tabIndex={-1}>
+      {(branches.get(undefined) ?? []).map(message => <li key={message.id} data-message-id={message.id} tabIndex={-1}>
         <header><strong>{name(message.authorId)}</strong><time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time></header>
         <p>{message.body}</p>
         {message.sharedAgentId && <div className="room-shared-ask">
           <div className="room-shared-actions">
             {askSummary(message)}
-            {!message.replyToId && client.session?.member.id === message.authorId && <button type="button" data-room-followup={message.id}
-              aria-label={`Ask ${name(message.sharedAgentId)} again`}
-              aria-disabled={replyUnavailable || undefined} onClick={() => {
-                if (!replyUnavailable) onReply({ ...message, targetAgentId: message.sharedAgentId });
-              }}>Ask again</button>}
             {!message.replyToId && <button type="button" data-room-reply={message.id} aria-disabled={replyUnavailable || undefined}
-              onClick={() => { if (!replyUnavailable) onReply(message); }}>Reply</button>}
+              onClick={() => {
+                if (replyUnavailable) return;
+                const agent = client.session?.member.id === message.authorId ? message.sharedAgentId : undefined;
+                onReply({ ...message, targetAgentId: agent, originalAgentId: agent });
+              }}>Reply</button>}
           </div>
-          {replies.get(message.id)?.map(reply => replyRow(reply, message, !message.replyToId))}
+          {branches.get(message.id)?.map(replyRow)}
         </div>}
       </li>)}
     </ol> : !failed && <p className="room-live-empty">Loading conversation…</p>}

@@ -125,6 +125,19 @@ button { cursor: pointer; }
   color: var(--chrome-muted);
   font: inherit;
 }
+.room-reply-recipient {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  max-inline-size: 100%;
+  min-block-size: 2.5rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.room-reply-recipient svg { flex: none; }
+.room-reply-recipient select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.room-reply-recipient:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
 /* The reply heading already names the fixed recipient and audience. */
 .room-reply-composer[data-fixed-recipient] .buzz-composer-actions > .room-chat-target,
 .room-reply-composer[data-fixed-recipient] .buzz-composer-tools { display: none; }

@@ -106,8 +106,9 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
   const [audience, setAudience] = useState<Audience>("room");
   const [pending, setPending] = useState<MessageCommand>();
   const [posting, setPosting] = useState(false);
+  const replyContextId = useId();
   const [replySource, setReplySource] = useState<ReplySource>();
-  const replyReturn = useRef<{ id: string; addressed: boolean } | undefined>(undefined);
+  const replyReturn = useRef<string | undefined>(undefined);
   const focusAudience = useRef(false);
   const clientRef = useRef<RoomClient | undefined>(undefined);
   const current = useRef<View | undefined>(undefined);
@@ -177,8 +178,8 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
     setReplySource(source);
   }
 
-  function returnFromReply(id: string, target?: string) {
-    replyReturn.current = { id, addressed: Boolean(target) };
+  function returnFromReply(id: string) {
+    replyReturn.current = id;
     setReplySource(undefined);
   }
 
@@ -195,9 +196,9 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
 
   useLayoutEffect(() => {
     if (replyReturn.current && !pending && !replySource) {
-      const { id, addressed } = replyReturn.current;
+      const id = replyReturn.current;
       replyReturn.current = undefined;
-      const source = workspace.current?.querySelector<HTMLElement>(`[data-room-${addressed ? "followup" : "reply"}="${CSS.escape(id)}"]`);
+      const source = workspace.current?.querySelector<HTMLElement>(`[data-room-reply="${CSS.escape(id)}"]`);
       const fallback = workspace.current?.querySelector<HTMLElement>("[data-active-audience] textarea");
       (source ?? fallback)?.focus({ preventScroll: true });
       return;
@@ -264,7 +265,7 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       else if (replyId) clearChatDraft(roomReplyScope(context.scope, replyId, command.data.sharedAgentId), command.data.sharedAgentId ?? "general");
       else if (command.data.sharedAgentId) clearChatDraft(sharedDraftScope(context.scope), command.data.sharedAgentId);
       else clearChatDraft(roomDraftScope(context.scope), "general");
-      if (replyId) returnFromReply(replyId, command.data.sharedAgentId);
+      if (replyId) returnFromReply(replyId);
       else if (retry && !isRequest) focusAudience.current = true;
       setPending(undefined);
       if (isRequest) openRequest(command.data.messageId);
@@ -385,25 +386,43 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
                 canSend={view.canSend} onSend={sendRequest} onOpen={() => {}} />
                 : <>{destination}<p role="status" tabIndex={-1}>No agents available in this room.</p></>}
             </div>
-            {replySource && <section className="room-reply-composer" data-fixed-recipient={replySource.targetAgentId || undefined} data-active-audience data-room-message-composer
-              aria-label="Reply in #general" onKeyDown={event => {
+            {replySource && <section className="room-reply-composer" data-fixed-recipient={replySource.originalAgentId || undefined} data-active-audience data-room-message-composer
+              aria-label={replySource.targetAgentId ? "Follow up in #general" : "Reply in #general"} onKeyDown={event => {
                 if (event.key !== "Escape" || event.nativeEvent.isComposing || posting) return;
                 event.preventDefault();
-                returnFromReply(replySource.id, replySource.targetAgentId);
+                returnFromReply(replySource.id);
               }}>
               <div className="room-reply-context">
                 <div>
-                  <strong>{replySource.targetAgentId ? `Asking ${view.name(replySource.targetAgentId)} in #general` : `Replying to ${view.name(replySource.authorId)}`}</strong>
+                  {replySource.originalAgentId ? <>
+                    <div className="room-reply-recipient">
+                      <span aria-hidden="true">{replySource.targetAgentId ? view.name(replySource.targetAgentId) : "Room only"} · #general</span>
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                      </svg>
+                      <select aria-label="Reply recipient in #general"
+                      value={replySource.targetAgentId ?? ""} disabled={posting}
+                      onChange={event => {
+                        focusAudience.current = true;
+                        setReplySource({ ...replySource, targetAgentId: event.currentTarget.value || undefined });
+                      }}>
+                      <option value={replySource.originalAgentId}>{view.name(replySource.originalAgentId)} · #general</option>
+                      <option value="">Room only · #general</option>
+                      </select>
+                    </div>
+                    <span className="room-review-a11y-title" id={replyContextId}>{replySource.targetAgentId
+                      ? `Asking ${view.name(replySource.targetAgentId)} in #general` : "Reply in #general, room only"}</span>
+                  </> : <strong id={replyContextId}>Replying to {view.name(replySource.authorId)}</strong>}
                   <p>{replySource.body}</p>
                 </div>
-                <button type="button" disabled={posting} onClick={() => returnFromReply(replySource.id, replySource.targetAgentId)}>Cancel</button>
+                <button type="button" disabled={posting} onClick={() => returnFromReply(replySource.id)}>Cancel</button>
               </div>
               <ChatView task={null} {...(replySource.targetAgentId ? {
                 agents: view.agents.filter(agent => agent.seatId === replySource.targetAgentId),
                 defaultSeatId: replySource.targetAgentId, sharedAsk: true,
               } : { roomTitle: view.title, replyInRoom: true })}
                 draftScope={roomReplyScope(view.scope, replySource.id, replySource.targetAgentId)}
-                sendContext={{ audience: "In #general" }} placeholder="Reply in #general…" compact
+                sendContext={{ audience: "In #general", descriptionId: replyContextId }} placeholder="Reply in #general…" compact
                 canSend={view.canSend} onSend={sendRoomReply} onOpen={() => {}} />
             </section>}
           </>}

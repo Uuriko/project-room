@@ -28,7 +28,7 @@ export type ChatTask = {
   statusLabel?: string;
 };
 
-export type ChatSendContext = { audience: string; repository?: string; baseRef?: string };
+export type ChatSendContext = { audience: string; descriptionId?: string; repository?: string; baseRef?: string };
 
 type ChatViewProps = {
   task: ChatTask | null;
@@ -143,7 +143,7 @@ function Composer({ agent, host, distinguishHost, sendContext, composerTool, rec
     sendDisabled={!canSend}
     status={!canSend ? unavailable : undefined}
     error={error || undefined}
-    textareaProps={{ onKeyDown(event) {
+    textareaProps={{ "aria-describedby": sendContext?.descriptionId, onKeyDown(event) {
       if (!sendsOnEnter(event.nativeEvent, matchMedia("(hover: none) and (pointer: coarse)").matches)) return;
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
