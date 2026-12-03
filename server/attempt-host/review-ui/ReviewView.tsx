@@ -33,6 +33,7 @@ export type ReviewViewProps = {
 } & ({
   readonly inspectOnly: true;
   readonly onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void;
+  readonly revealOpenedFileIn?: HTMLElement;
   readonly canDecide?: never;
   readonly workbench?: never;
   readonly onRequestChanges?: never;
@@ -40,6 +41,7 @@ export type ReviewViewProps = {
 } | {
   readonly inspectOnly?: false;
   readonly onSelectLine?: never;
+  readonly revealOpenedFileIn?: never;
   readonly canDecide?: boolean;
   readonly workbench?: { readonly scope: string; readonly Component: ComponentType<ReviewCodeWorkbenchProps> };
   readonly onRequestChanges: (revision: string, comments: readonly ReviewComment[]) => void | Promise<void>;
@@ -56,7 +58,7 @@ function parseFile(file: ReviewFile) {
   }
 }
 
-function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide = true, workbench, onRequestChanges, onAccept }: ReviewViewProps) {
+function ReviewRevision({ revision, files, inspectOnly, onSelectLine, revealOpenedFileIn, canDecide = true, workbench, onRequestChanges, onAccept }: ReviewViewProps) {
   const title = useId();
   const correctionLabel = useId();
   const filesPickerId = useId();
@@ -68,6 +70,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
   const navigationRef = useRef<HTMLDivElement>(null);
   const pickerButton = useRef<HTMLButtonElement>(null);
   const jumpTarget = useRef<string | null>(null);
+  const fileOpenedByUser = useRef<string | null>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [text, setText] = useState("");
   const [comments, setComments] = useState<readonly ReviewComment[]>([]);
@@ -120,6 +123,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
 
   function jumpToFile(path: string) {
     if (!summaries.current.has(path)) return;
+    fileOpenedByUser.current = null;
     jumpTarget.current = path;
     setFileOpen(path, true);
     setPickerOpen(false);
@@ -132,6 +136,24 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
     summary?.focus({ preventScroll: true });
     summary?.scrollIntoView({ block: "start" });
   }, [pickerOpen]);
+
+  useLayoutEffect(() => {
+    const path = fileOpenedByUser.current;
+    if (!path || !openFiles.has(path)) return;
+    fileOpenedByUser.current = null;
+    const reader = revealOpenedFileIn;
+    const summary = summaries.current.get(path);
+    if (!reader || !summary || !reader.contains(summary)) return;
+    const change = summary.parentElement?.querySelector('.room-review-line:is([data-change="delete"], [data-change="add"])');
+    if (!change) return;
+
+    // Scroll only the reader, and keep the focused file header visible.
+    const top = reader.getBoundingClientRect().top + reader.clientTop;
+    const clipped = Math.ceil(change.getBoundingClientRect().bottom - (top + reader.clientHeight));
+    const roomAboveHeader = Math.floor(summary.getBoundingClientRect().top - top);
+    const distance = Math.min(clipped, roomAboveHeader);
+    if (distance > 0) reader.scrollTop += distance;
+  }, [openFiles, revealOpenedFileIn]);
 
   useEffect(() => {
     if (anchor || !commentTrigger.current) return;
@@ -258,7 +280,9 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
         return (
           <details className="room-review-file" key={path} open={open}
             onToggle={event => setFileOpen(path, event.currentTarget.open)}>
-            <summary ref={node => {
+            <summary onClick={() => {
+              if (revealOpenedFileIn) fileOpenedByUser.current = open ? null : path;
+            }} ref={node => {
               if (node) summaries.current.set(path, node);
               else summaries.current.delete(path);
             }}><code>{path}</code></summary>

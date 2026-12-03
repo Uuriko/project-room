@@ -39,6 +39,7 @@ export async function mountReportedCodeReview(host: HTMLElement, {
   if (!owns()) return null;
   const root = createRoot(host, { onUncaughtError: () => queueMicrotask(fallback) });
   const description = body.slice(0, body.indexOf(resultCodeDivider));
-  flushSync(() => root.render(<ReportedCodeDiff report={report} description={description} />));
+  const reader = host.closest<HTMLElement>("#result-dialog");
+  flushSync(() => root.render(<ReportedCodeDiff report={report} description={description} revealOpenedFileIn={reader ?? undefined} />));
   return () => root.unmount();
 }

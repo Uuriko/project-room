@@ -75,13 +75,16 @@ export function SubmittedCodeDiff({ body, description, client, messageId, author
   return <ReportedCodeDiff report={verified.report} description={description} onSelectLine={onSelectLine} />;
 }
 
-export function ReportedCodeDiff({ report, description, onSelectLine }: {
-  report: ReportedPatch; description: string; onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void;
+export function ReportedCodeDiff({ report, description, onSelectLine, revealOpenedFileIn }: {
+  report: ReportedPatch;
+  description: string;
+  onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void;
+  revealOpenedFileIn?: HTMLElement;
 }) {
   const { base, revision, files, details } = report;
   return <>
     {description && <div className="room-code-description"><MarkdownResult body={description} /></div>}
-    <ReviewView revision={revision} files={files} inspectOnly onSelectLine={onSelectLine} />
+    <ReviewView revision={revision} files={files} inspectOnly onSelectLine={onSelectLine} revealOpenedFileIn={revealOpenedFileIn} />
     <details className="room-code-provenance">
       <summary>Reported submission details</summary>
       <p>Reported revision <code>{revision}</code><br />Base <code>{base}</code></p>
