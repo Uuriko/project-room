@@ -132,7 +132,7 @@ async function register(page, displayName) {
   await page.locator("#agent-create").click();
   assert.equal((await posted).status(), 201);
   await page.locator("#agent-private-details > summary").click();
-  await page.waitForFunction(() => document.querySelector("#agent-private-config").value.length > 0);
+  await page.waitForFunction(() => globalThis.document.querySelector("#agent-private-config").value.length > 0);
   const connection = JSON.parse(await page.locator("#agent-private-config").inputValue());
   await page.locator("#agent-connect-done").click();
   // Drop setup reference from the UI before entering the formal composer.
@@ -249,7 +249,7 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
         assert.equal(incoming.firstActivityAt, undefined, "reservation does not prove native activity");
         assert.equal(f.store.room(roomId).state.replyRequests[requestMessageId].status, "open");
         await revealRecord(owner, requestMessageId);
-        await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent
+        await owner.waitForFunction(id => globalThis.document.querySelector(`[data-request-run="${id}"]`)?.textContent
           === "Host picked up request", requestMessageId, { timeout: 15000 });
         assert.deepEqual(lifecycle, [], "reservation and heartbeat cannot prove native admission");
         const competing = openRequestJournal(join(directory, "competing.sqlite"));

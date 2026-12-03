@@ -324,7 +324,16 @@ export async function startChatFirstFixture({
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const fixture = await startChatFirstFixture();
+  const [mode, modelSource, delegatedRoot, helper, ...extra] = process.argv.slice(2);
+  let producer;
+  if (mode !== undefined) {
+    if (mode !== "--native" || !modelSource || !delegatedRoot || !helper || extra.length) {
+      throw new Error("Usage: npm run preview:attempt-host:chat [-- --native MODEL_SOURCE DELEGATED_ROOT HELPER]");
+    }
+    const { createNativeProducer } = await import("./chat-first-native-producer.mjs");
+    producer = createNativeProducer({ modelSource, delegatedRoot, helper });
+  }
+  const fixture = await startChatFirstFixture(producer ? { producer } : undefined);
   console.log(fixture.origin);
   process.once("SIGINT", () => void fixture.close());
   process.once("SIGTERM", () => void fixture.close());

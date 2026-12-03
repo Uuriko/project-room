@@ -40,7 +40,7 @@ async function find(page, query, shortcut) {
   const modal = dialog(page);
   const field = modal.getByRole("combobox", { name: "Find in this room" });
   await field.waitFor();
-  assert.ok(await field.evaluate(input => document.activeElement === input), "Find puts focus in the query");
+  assert.ok(await field.evaluate(input => globalThis.document.activeElement === input), "Find puts focus in the query");
   await field.fill(query);
   return modal;
 }
@@ -77,7 +77,7 @@ test("Find keeps colliding record types separate and opens exact historical resu
   await page.keyboard.press("Escape");
   await modal.waitFor({ state: "hidden" });
   assert.deepEqual(await composer.evaluate(editor =>
-    [document.activeElement === editor, editor.selectionStart, editor.selectionEnd]), [true, 6, 14]);
+    [globalThis.document.activeElement === editor, editor.selectionStart, editor.selectionEnd]), [true, 6, 14]);
 
   modal = await find(page, "Import guide", "Meta+k");
   const historicalRow = modal.getByRole("option", { name: "Import guide · Version 1", exact: true });
@@ -115,14 +115,14 @@ test("Find keeps colliding record types separate and opens exact historical resu
   assert.equal(new URL(page.url()).searchParams.has("result"), false);
   assert.equal(await composer.inputValue(), pendingDraft);
   assert.deepEqual(await composer.evaluate(editor =>
-    [document.activeElement === editor, editor.selectionStart, editor.selectionEnd]), [true, 6, 14]);
+    [globalThis.document.activeElement === editor, editor.selectionStart, editor.selectionEnd]), [true, 6, 14]);
 
   await page.setViewportSize({ width: 390, height: 844 });
   modal = await find(page, "Import guide");
   const bounds = await modal.boundingBox();
   assert.ok(bounds && bounds.width >= 350 && bounds.x >= 0 && bounds.x + bounds.width <= 390,
     "Find uses almost the full narrow viewport without spilling outside it");
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth));
   await modal.getByRole("group", { name: "Messages", exact: true })
     .getByRole("option", { name: "Import guide", exact: true }).click();
   await page.getByRole("heading", { name: "Room message", exact: true }).waitFor();

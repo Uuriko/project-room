@@ -225,7 +225,7 @@ for (const width of [320, 1280]) {
     });
     const rationale = f.privateNote(sent.data.sourceMessageId);
     assert.deepEqual([rationale.authorId, rationale.toMemberId, rationale.body], ["owner", "producer", reason]);
-    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     await owner.screenshot({ path: `test-results/authenticated-result-acceptance-${width}.png` });
 
     await owner.goto(f.candidate + f.exactHash(f.first.eventId));

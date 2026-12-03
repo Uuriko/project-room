@@ -69,7 +69,7 @@ test("Stop stays with the exact agent activity and waits for the projected outco
   const activity = card.getByRole("status");
   const draft = page.getByRole("textbox", { name: "Message to Codex" });
   const controlId = "linux-turn-control";
-  const project = state => page.evaluate(control => window.projectControl(control), { id: controlId, state });
+  const project = state => page.evaluate(control => globalThis.window.projectControl(control), { id: controlId, state });
   await activity.waitFor();
   assert.equal(await stop.count(), 0);
   await draft.fill("Keep this draft");
@@ -82,16 +82,16 @@ test("Stop stays with the exact agent activity and waits for the projected outco
 
   await stop.press("Enter");
   await stop.press("Enter");
-  assert.deepEqual(await page.evaluate(() => window.stopCalls), [controlId]);
+  assert.deepEqual(await page.evaluate(() => globalThis.window.stopCalls), [controlId]);
   assert.equal(await stop.getAttribute("aria-disabled"), "true");
   assert.match(await activity.textContent(), /^Working/);
-  await page.evaluate(() => window.rejectStop(new Error("Fixture failure")));
+  await page.evaluate(() => globalThis.window.rejectStop(new Error("Fixture failure")));
   await card.getByRole("alert").waitFor();
   assert.equal(await stop.getAttribute("aria-disabled"), "false");
   await stop.press("Enter");
-  await page.evaluate(() => window.completeStop());
+  await page.evaluate(() => globalThis.window.completeStop());
   await stop.press("Enter");
-  assert.deepEqual(await page.evaluate(() => window.stopCalls), [controlId, controlId]);
+  assert.deepEqual(await page.evaluate(() => globalThis.window.stopCalls), [controlId, controlId]);
   assert.match(await activity.textContent(), /^Working/);
 
   await project("requested");

@@ -103,11 +103,11 @@ for (const width of [320, 1280]) {
     assert.ok(history.messages.every(item => !item.toMemberId && (item.channelId ?? "general") === "general"));
     await message(22).waitFor();
     await earlier.waitFor();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
 
     const after = await oldestVisible.boundingBox();
     assert.ok(after && Math.abs(after.y - before.y) <= 2, `anchor moved from ${before.y} to ${after?.y}px`);
-    assert.equal(await oldestVisible.evaluate(node => document.activeElement === node.closest("li")), true,
+    assert.equal(await oldestVisible.evaluate(node => globalThis.document.activeElement === node.closest("li")), true,
       "keyboard paging leaves focus on the visible reading anchor");
     assert.equal(await oldestVisible.count(), 1);
     assert.equal(await message(publicCount).count(), 1);
@@ -142,11 +142,11 @@ for (const width of [320, 1280]) {
       await message(1).waitFor();
       await retry.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "Beginning of conversation", exact: true }).waitFor();
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
       const retryAfter = await retryAnchor.boundingBox();
       assert.ok(retryAfter && Math.abs(retryAfter.y - retryBefore.y) <= 2,
         `anchor moved on retry from ${retryBefore.y} to ${retryAfter?.y}px`);
-      assert.equal(await retryAnchor.evaluate(node => document.activeElement === node.closest("li")), true,
+      assert.equal(await retryAnchor.evaluate(node => globalThis.document.activeElement === node.closest("li")), true,
         "successful keyboard Retry leaves focus on the visible reading anchor");
       assert.equal(await message(22).count(), 1);
       assert.equal(await timeline.getByText("Private peer note", { exact: false }).count(), 0);
@@ -158,11 +158,11 @@ for (const width of [320, 1280]) {
       const pointerBefore = await pointerAnchor.boundingBox();
       await earlier.click();
       await message(1).waitFor();
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
       const pointerAfter = await pointerAnchor.boundingBox();
       assert.ok(pointerBefore && pointerAfter && Math.abs(pointerAfter.y - pointerBefore.y) <= 2,
         "pointer paging preserves the visible reading position");
-      assert.equal(await pointerAnchor.evaluate(node => document.activeElement === node.closest("li")), false,
+      assert.equal(await pointerAnchor.evaluate(node => globalThis.document.activeElement === node.closest("li")), false,
         "pointer paging does not move focus to a message");
       assert.equal(await composer.inputValue(), draft);
       assert.deepEqual(await composer.evaluate(node => ({ start: node.selectionStart, end: node.selectionEnd,

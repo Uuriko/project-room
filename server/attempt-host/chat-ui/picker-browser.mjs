@@ -99,7 +99,7 @@ test("the anchored picker keeps keyboard navigation separate from selection and 
   const bounds = await dialog.boundingBox();
   assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 320 &&
     bounds.y >= 0 && bounds.y + bounds.height <= 700, `popup outside the 320px viewport: ${JSON.stringify(bounds)}`);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth));
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Send to " + linux, exact: true }).press("Enter");

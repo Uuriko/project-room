@@ -3325,7 +3325,8 @@ function requestStopMarkup(id) {
   if (control?.state !== "available" || isRoomArchived(state)) return "";
   const pending = pendingRequestStops.get(id);
   const stopping = pending?.identity === session && pending.controlId === control.id;
-  return `<button type="button" class="message-to-work" data-message-id="${esc(id)}" data-message-action="request-stop" data-control-id="${esc(control.id)}" aria-describedby="${esc(recordDomId("message", id))}-agent"${stopping ? ' aria-disabled="true" aria-busy="true"' : ""}>Stop agent</button>`;
+  return uiText("request.stopButtonHtml", { messageId: esc(id), controlId: esc(control.id),
+    agentLabelId: esc(recordDomId("message", id)), pendingAttributes: stopping ? ' aria-disabled="true" aria-busy="true"' : "" });
 }
 function paintRequestRuns() {
   for (const node of document.querySelectorAll("[data-request-run]")) {

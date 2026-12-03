@@ -163,7 +163,7 @@ test("chat-first review binds corrections and acceptance to the displayed Git re
   await reviewChanges.click();
   await acceptRevision.waitFor();
   assert.equal(new URL(page.url()).searchParams.get("revision"), second.revision, "narrow layout opens the same result");
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "review fits a narrow viewport");
+  assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth), "review fits a narrow viewport");
 
   const narrowDiff = page.getByRole("region", { name: "Diff viewport" });
   await narrowDiff.locator("[data-line]").first().waitFor();

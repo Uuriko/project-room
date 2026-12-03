@@ -102,13 +102,13 @@ for (const width of [1280, 390, 320]) {
     assert.equal(await composer.inputValue(), draft);
     assert.equal(await chat.getAttribute("aria-current"), "page");
     assert.deepEqual(await composer.evaluate(editor =>
-      [document.activeElement === editor, editor.selectionStart, editor.selectionEnd, editor.selectionDirection]),
+      [globalThis.document.activeElement === editor, editor.selectionStart, editor.selectionEnd, editor.selectionDirection]),
     [true, ...range]);
 
     assert.equal(await navigation.evaluate((node, original) => node === original, mountedNavigation), true,
       "navigation stayed mounted across Tasks and Result");
     assert.equal(await page.getByRole("main").count(), 1);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth), true);
     for (const item of [chat, tasks]) {
       const rect = await item.boundingBox();
       assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width, "room navigation stays in the viewport");

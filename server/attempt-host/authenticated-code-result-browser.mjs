@@ -191,7 +191,7 @@ for (const width of [320, 1280]) {
     await checkRevision(replacement.revision);
     assert.equal(new URL(owner.url()).hash, exactHash(workItemId, second));
     assert.equal(await code.getByText(original.line, { exact: false }).count(), 0);
-    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
 
     assert.equal(replacement.patch.match(/^@@ /gm)?.length, 13, "the replacement contains distinct, navigable hunks");
     const laterComment = code.getByRole("button", { name: `Comment on added line ${replacement.laterLine} in ${file}`, exact: true });

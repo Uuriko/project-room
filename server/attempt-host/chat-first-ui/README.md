@@ -14,6 +14,8 @@ node --experimental-sqlite server/attempt-host/chat-first-fixture.mjs
 
 Open the printed loopback URL. Send “Fix blank quantities and add a test.” Review the added guard, comment on a changed line, and request changes. Open the replacement revision, review the additional missing-value case and accept it. The old version remains inspectable and cannot accept the new revision.
 
+In the qualified offline Linux guest, the same fixture supports `npm run preview:attempt-host:chat -- --native MODEL_SOURCE DELEGATED_ROOT HELPER`. Supply the absolute paths from the guest's native qualification setup.
+
 Open **Find** with the button or Cmd/Ctrl+K. Search “Import guide” and select its task, message, and either exact Result. Both Markdown versions have identical bytes, so the version and receipt still matter. Search “Parser preview” for the other renderer. Review accepts or requests changes against the selected completion and evidence with the current task revision. The original Git URL remains available for earlier fixture callers.
 
 With the project's Playwright and Chromium installed:

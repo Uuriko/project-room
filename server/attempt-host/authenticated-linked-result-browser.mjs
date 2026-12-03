@@ -155,7 +155,7 @@ for (const width of [320, 1280]) {
     assert.equal(new URL(owner.url()).hash, exactHash(second.eventId));
     assert.ok(reads.some(([work, completion, auth]) => work === workItemId && completion === second.eventId && auth === "account"));
     assert.equal(await owner.getByText(firstBody, { exact: true }).count(), 0);
-    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
 
     await owner.goBack();
     assert.equal(owner.url(), requestURL);

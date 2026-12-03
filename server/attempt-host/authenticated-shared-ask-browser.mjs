@@ -111,7 +111,7 @@ for (const width of [320, 1280]) {
       const recipient = owner.getByRole("button", { name: `Change agent: ${targetLabel}`, exact: true });
       const sharedLabel = await recipient.evaluate(button => {
         const label = button.firstElementChild;
-        const range = document.createRange();
+        const range = globalThis.document.createRange();
         range.selectNodeContents(label);
         const lines = Array.from(range.getClientRects());
         const bounds = button.getBoundingClientRect();
@@ -275,9 +275,9 @@ for (const width of [320, 1280]) {
       await observer.reload();
       await asked(observer).waitFor();
       assert.equal(await acknowledged(observer).count(), 0, "a room observer sees the public ask without the sender's acknowledgment");
-      assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+      assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
       const replyTextLines = await askRow(owner).getByRole("button", { name: "Reply", exact: true }).evaluate(button => {
-        const label = document.createRange();
+        const label = globalThis.document.createRange();
         label.selectNodeContents(button);
         return label.getClientRects().length;
       });
@@ -291,7 +291,7 @@ for (const width of [320, 1280]) {
       await askRow(page).getByText(answer, { exact: true }).waitFor();
       await replyByTarget(page).waitFor();
       assert.equal(await replyByTarget(page).count(), 1);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+      assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     }
     await observer.screenshot({ path: `test-results/authenticated-shared-reply-${width}.png` });
     assert.deepEqual(await mentions(selected), []);

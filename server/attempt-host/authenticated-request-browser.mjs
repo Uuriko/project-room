@@ -108,7 +108,7 @@ test("the React task card uses the real account and exact Stop route", { timeout
   await checkRoomMessages(owner);
   assert.equal(new URL(owner.url()).searchParams.has("request"), false);
   assert.equal(await editor(owner).inputValue(), draft);
-  assert.deepEqual(await editor(owner).evaluate(node => [node === document.activeElement,
+  assert.deepEqual(await editor(owner).evaluate(node => [node === globalThis.document.activeElement,
     node.selectionStart, node.selectionEnd, node.selectionDirection]), [true, 4, 9, "backward"]);
   await owner.screenshot({ path: "test-results/authenticated-room-320.png" });
   await history.click();
@@ -127,10 +127,10 @@ test("the React task card uses the real account and exact Stop route", { timeout
   assert.equal((await command.response()).status(), 200);
   const pending = task(owner).getByRole("status").filter({ hasText: "Stop requested" });
   await pending.waitFor();
-  assert.equal(await pending.evaluate(node => document.activeElement === node), true);
+  assert.equal(await pending.evaluate(node => globalThis.document.activeElement === node), true);
   report("interrupted");
   await task(owner).getByRole("status").filter({ hasText: "Agent turn interrupted" }).waitFor();
-  assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+  assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
   assert.equal(store.room(roomId).state.replyRequests[requestId].status, "open");
 
   const answerBody = "The parser notes name the blank-quantity regression and its test.";
@@ -184,8 +184,8 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   await signInFixtureInPlace(page, store, ownerKey, roomId);
   const cspViolations = [];
   await page.exposeFunction("reportPreviewCspViolation", rule => cspViolations.push(rule));
-  await page.addInitScript(() => document.addEventListener("securitypolicyviolation", event => {
-    window.reportPreviewCspViolation(event.violatedDirective);
+  await page.addInitScript(() => globalThis.document.addEventListener("securitypolicyviolation", event => {
+    globalThis.window.reportPreviewCspViolation(event.violatedDirective);
   }));
   await page.goto(`${origin}/request-preview/?room=${roomId}`);
   const destination = page.getByRole("button", { name: "Message destination", exact: true });
@@ -200,13 +200,13 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   await page.getByRole("button", { name: "Review agent (review-linux)", exact: true }).click();
   const target = page.getByRole("textbox", { name: "Message to Review agent (review-linux)", exact: true });
   assert.equal(await target.inputValue(), draft);
-  assert.equal(await target.evaluate(node => document.activeElement === node), true);
+  assert.equal(await target.evaluate(node => globalThis.document.activeElement === node), true);
   assert.equal(await target.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true);
   assert.equal(await destination.innerText(), "Private");
   const recipient = page.getByRole("button", { name: "Change agent: Review agent (review-linux)", exact: true });
   const privateLabel = await recipient.evaluate(button => {
     const label = button.firstElementChild;
-    const range = document.createRange();
+    const range = globalThis.document.createRange();
     range.selectNodeContents(label);
     const lines = Array.from(range.getClientRects());
     const bounds = button.getBoundingClientRect();
@@ -220,7 +220,7 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   const sendBounds = await send.boundingBox();
   assert.ok(sendBounds && sendBounds.x >= 0 && sendBounds.x + sendBounds.width <= 320);
   assert.equal(await send.textContent(), "Send privately");
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 320);
   await page.screenshot({ path: "test-results/authenticated-compose-320.png" });
   const posts = [];
   await page.route(`${origin}/api/rooms/${roomId}/commands`, async route => {

@@ -173,7 +173,7 @@ for (const width of [320, 1280]) {
       const point = await locator.evaluate(node => {
         const rect = node.getBoundingClientRect();
         const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-        const hit = document.elementFromPoint(x, y);
+        const hit = globalThis.document.elementFromPoint(x, y);
         return { x, y, hit: hit === node || (hit !== null && node.contains(hit)) };
       });
       assert.equal(point.hit, true, `${label} must be reachable at (${point.x}, ${point.y}) without scrolling`);
@@ -217,7 +217,7 @@ for (const width of [320, 1280]) {
     await jump.press("Enter");
     await search.and(focused).waitFor();
     assert.equal(pickerRequests.length, 1);
-    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     await search.fill("config.txt");
     await code.getByRole("option", { name: targetFile, exact: true }).waitFor();
     assert.equal(await code.getByRole("option").count(), extras.length);
@@ -318,7 +318,7 @@ for (const width of [320, 1280]) {
     assert.equal(await summary(adjacentFile).locator("..").locator("[data-review-line]").count(), 0);
     assert.equal(new URL(owner.url()).hash, exactHash(second));
     assert.equal(await code.getByText(originalLine, { exact: false }).count(), 0);
-    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     await owner.goBack();
     assert.equal(owner.url(), requestURL);
     await linked.and(owner.locator(":focus")).waitFor();

@@ -111,7 +111,7 @@ for (const width of [320, 1280]) {
     await roomEditor.and(owner.locator(":focus")).waitFor();
     assert.equal(await roomEditor.inputValue(), roomDraft);
     assert.equal(await privateEditor.count(), 0);
-    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
 
     const publicPosts = [];
     if (width === 320) {
