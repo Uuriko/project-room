@@ -107,6 +107,11 @@ export function installResultReader({ client, getState, getSession, sameSession,
       disposed = true;
       unmount?.();
       host.remove();
+      const details = resultElement("result-review-details");
+      if (details) {
+        details.open = true;
+        details.querySelector("summary").hidden = true;
+      }
     }
     clearMountedCodeReview = dispose;
     const url = new URL("/room-code-review/review.js", location.origin);
@@ -126,6 +131,11 @@ export function installResultReader({ client, getState, getSession, sameSession,
         return;
       }
       unmount = rendered;
+      const details = resultElement("result-review-details");
+      if (details) {
+        details.querySelector("summary").hidden = false;
+        details.open = details.contains(document.activeElement) || !resultElement("result-work-verification-row").hidden;
+      }
       const disclosure = document.createElement("details");
       disclosure.id = "result-exact-text";
       const selected = document.getSelection();

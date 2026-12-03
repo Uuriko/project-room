@@ -177,6 +177,13 @@ for (const width of [320, 1280]) {
     assert.equal(await owner.locator("#result-exact-text").evaluate(el => el.open), false);
     assert.equal(await owner.locator("#result-body").textContent(), a.body);
     assert.equal(await owner.locator("#result-dialog").evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+    const detailsToggle = owner.locator("#result-review-details > summary");
+    const criteria = owner.locator("#result-work-criteria");
+    assert.equal(await criteria.isVisible(), false);
+    await detailsToggle.press("Enter");
+    assert.equal(await criteria.isVisible(), true);
+    await detailsToggle.press("Space");
+    assert.equal(await criteria.isVisible(), false);
     const reportedDetails = owner.locator("#result-code-review").getByText("Reported submission details", { exact: true });
     await reportedDetails.press("Enter");
     await owner.locator("#result-code-review").getByText(a.revision, { exact: true }).waitFor();
@@ -235,6 +242,7 @@ for (const width of [320, 1280]) {
         await failed.locator("#result-code-review").waitFor({ state: "detached" });
         await failed.locator("#result-body").getByText(secondLine, { exact: false }).waitFor();
         assert.equal(await failed.locator("#result-body").textContent(), b.body);
+        assert.equal(await failed.locator("#result-review-details").evaluate(el => el.open), true);
       }
     } else {
       const workerAssets = [];
