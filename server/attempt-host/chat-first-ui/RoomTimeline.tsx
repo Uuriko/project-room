@@ -194,17 +194,16 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
       && message.authorId === client.session?.member.id
       && acknowledgments?.bySource.get(message.id) === message.sharedAgentId
       && !answered.has(message.id);
-    return <span className="room-shared-summary"><span>Asked {name(message.sharedAgentId)}</span>
+    return <span className="room-shared-summary"><span className="room-recipient"><span className="room-review-a11y-title">Asked </span>{name(message.sharedAgentId)}</span>
       {acknowledged && <span role="status">Acknowledged</span>}
     </span>;
   }
 
   function replyRow(reply: Message) {
     return <div key={reply.id} className="room-shared-reply" data-message-id={reply.id} tabIndex={-1}>
-      <header><strong>{reply.replyToId && byId.get(reply.replyToId)?.sharedAgentId === reply.authorId ? "Reply from " : ""}{name(reply.authorId)}</strong>
-        <time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
+      <header><strong>{reply.replyToId && byId.get(reply.replyToId)?.sharedAgentId === reply.authorId ? <span className="room-review-a11y-title">Reply from </span> : null}{name(reply.authorId)}</strong>
+        {askSummary(reply)}<time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
       <p>{reply.body}</p>
-      {askSummary(reply)}
     </div>;
   }
 
@@ -284,15 +283,11 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
       </button>
     </div>}
     {messages ? <ol aria-label="Room messages">
-      {(branches.get(undefined) ?? []).map(message => <li key={message.id} data-message-id={message.id} tabIndex={-1}>
-        <header><strong>{name(message.authorId)}</strong><time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time>
-          {!message.sharedAgentId && replyButton(message)}</header>
+      {(branches.get(undefined) ?? []).map(message => <li key={message.id} data-message-id={message.id} data-own-message={message.authorId === client.session?.member.id || undefined} tabIndex={-1}>
+        <header><strong>{name(message.authorId)}</strong>{askSummary(message)}<time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time>
+          {replyButton(message)}</header>
         <p id={questionId(message.id)}>{message.body}</p>
-        {(message.sharedAgentId || branches.has(message.id)) && <div className="room-shared-ask">
-          {message.sharedAgentId && <div className="room-shared-actions">
-            {askSummary(message)}
-            {replyButton(message)}
-          </div>}
+        {branches.has(message.id) && <div className="room-shared-ask">
           {threadReplies(message)}
         </div>}
       </li>)}
