@@ -181,7 +181,7 @@ function applyActivityFanOut(store, roomId, state, senderId, command, incoming, 
     const data = command.data ?? {};
     const messageId = data.messageId || incoming.id;
     const body = typeof data.body === "string" ? data.body : "";
-    const sharedAgentId = incoming.data.sharedAgentPolicyVersion === 1 ? data.sharedAgentId : null;
+    const sharedAgentId = incoming.data?.sharedAgentPolicyVersion === 1 ? data.sharedAgentId : null;
     const identityNames = !sharedAgentId && body.includes("@") ? identityNamesFor(store, roomId) : {};
     const recipients = new Map(); // userId -> { type, threadId }
     const targets = sharedAgentId ? [sharedAgentId]
@@ -264,10 +264,26 @@ export function retryActivityFanoutFailures(store, roomId, limit = 25) {
   for (const row of rows) {
     try {
       const payload = JSON.parse(row.payload);
-      const state = store.room(roomId)?.state;
+      const data = payload.command.data;
+      let incoming = { id: row.event_id };
+      let state;
+      if (payload.command.type === T.MESSAGE_POSTED && data.sharedAgentId) {
+        // Rebuild the server-only stamp from the committed event. Its target
+        // must match the journal before the original prose can be replayed.
+        const admission = db.prepare(`
+          SELECT json_extract(body, '$.data.sharedAgentPolicyVersion') AS version,
+                 json_extract(body, '$.data.sharedAgentId') AS memberId
+          FROM events WHERE room_id=? AND id=? AND json_extract(body, '$.actorId')=?
+            AND json_extract(body, '$.type')='message.posted'`)
+          .get(roomId, row.event_id, payload.senderId);
+        if (admission?.version !== 1 || admission.memberId !== data.sharedAgentId) continue;
+        incoming = { ...incoming, data: { sharedAgentPolicyVersion: admission.version } };
+        // Top-level exact asks only need their author's display name.
+        state = { members: store.roomAuthority(roomId, { memberId: payload.senderId }).members };
+      } else state = store.room(roomId)?.state;
       if (!state) continue;
       recordActivityEvents(store, roomId, state, payload.senderId,
-        { type: payload.command.type, data: payload.command.data }, { id: row.event_id });
+        { type: payload.command.type, data }, incoming);
       db.prepare("UPDATE activity_fanout_failures SET recovered_at=? WHERE id=?")
         .run(store.now(), row.id);
       recovered += 1;

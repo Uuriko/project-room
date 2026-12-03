@@ -52,6 +52,27 @@ function setup(t, representation) {
 for (const representation of [null, "normalized-current-v1"]) {
   const label = representation ? "normalized" : "legacy";
 
+  test(`${label} restores a faulted shared activity row for only the selected agent`, t => {
+    const f = setup(t, representation);
+    f.store.db.exec(`CREATE TEMP TRIGGER fail_shared_activity BEFORE INSERT ON activity_events
+      WHEN NEW.user_id='requested-agent'
+      BEGIN SELECT RAISE(ABORT, 'temporary shared activity fault'); END`);
+    const original = f.send();
+    const pending = () => f.store.db.prepare(
+      "SELECT recovered_at FROM activity_fanout_failures WHERE room_id=? AND event_id=?",
+    ).get(roomId, original.event.id);
+    assert.equal(pending().recovered_at, null);
+    f.store.db.exec("DROP TRIGGER fail_shared_activity");
+    f.send({ id: "ordinary-message-after-fault", type: T.MESSAGE_POSTED,
+      data: { messageId: "ordinary-follow-up", channelId: "general", body: "The activity writer is available again." } });
+    assert.notEqual(pending().recovered_at, null);
+    const recipients = f.store.db.prepare("SELECT user_id AS memberId FROM activity_events WHERE room_id=? AND message_id=? ORDER BY user_id")
+      .all(roomId, f.askId).map(row => row.memberId);
+    assert.deepEqual(recipients, [targetId]);
+    assert.equal(f.wakes(targetId).length, 1);
+    assert.deepEqual(f.wakes(otherId), []);
+  });
+
   test(`${label} shared ask reaches only the selected agent and settles on its public reply`, t => {
     const f = setup(t, representation);
     const receipt = f.send();

@@ -8,6 +8,7 @@ import { chromium } from "playwright";
 import { RoomAgentClient } from "../../client/room-agent.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
 import { event } from "../../src/events.js";
+import { linkWithProof } from "../../tests/helpers/link-with-proof.mjs";
 import { setTier } from "../autonomy-tiers.mjs";
 import { initialRoom } from "../bootstrap.mjs";
 import { createRoomServer } from "../http.mjs";
@@ -15,7 +16,6 @@ import { RoomStore } from "../store.mjs";
 
 const roomId = "commons";
 const target = "review-linux", namesake = "review-mac";
-const targetLabel = "Review agent (review-linux)";
 const ask = "Cross-check the parser. The earlier note from @(review-mac) is background.";
 const otherReply = "I saw the request, but I am not the selected reviewer.";
 const privateReply = "A private aside about one of the test inputs.";
@@ -23,6 +23,7 @@ const answer = "The parser now distinguishes an empty string from missing input.
 
 for (const width of [320, 1280]) {
   test(`a shared ask reaches one named agent and the public reply stays at its root at ${width}px`, { timeout: 45000 }, async t => {
+    const targetLabel = width === 320 ? "Linux review agent" : "Review agent (review-linux)";
     const directory = await mkdtemp(join(tmpdir(), "room-shared-ask-browser-"));
     const store = new RoomStore(join(directory, "room.sqlite"));
     const server = createRoomServer({ store, requestPreviewEnabled: true, streamInterval: 60 });
@@ -36,10 +37,22 @@ for (const width of [320, 1280]) {
       await rm(directory, { recursive: true, force: true });
     });
     const members = [[target, "agent", "Review agent"], [namesake, "agent", "Review agent"], ["guest", "human", "Room observer"]];
-    store.initialize([...initialRoom(roomId), ...members.map(([memberId, kind, displayName]) => event({
+    const startingMembers = width === 320 ? members.filter(([, kind]) => kind === "human") : members;
+    store.initialize([...initialRoom(roomId), ...startingMembers.map(([memberId, kind, displayName]) => event({
       roomId, actorId: "owner", type: "member.added", data: { memberId, kind, displayName, permissions: [] },
     }))], { representation: "normalized-current-v1" });
-    const keys = Object.fromEntries(["owner", ...members.map(([id]) => id)].map(id => [id, store.issueAccessKey(roomId, id)]));
+    const keys = { owner: store.issueAccessKey(roomId, "owner") };
+    const identities = new Map();
+    if (width === 320) {
+      for (const [memberId, displayName] of [[target, targetLabel], [namesake, "Mac review agent"]]) {
+        const identity = store.identities.create(displayName);
+        linkWithProof(store, keys.owner, roomId, identity, { memberId, displayName, permissions: [] });
+        store.agentHeartbeats.heartbeat({ agentId: identity.identityId, hostId: `${memberId}-fixture-host`, mode: "pull-only", cadenceSeconds: 60 });
+        identities.set(memberId, identity.identityId);
+      }
+    }
+    const wakes = memberId => store.agentHeartbeats.pendingWakes(identities.get(memberId));
+    for (const [id] of members) keys[id] = store.issueAccessKey(roomId, id);
     for (const id of [target, namesake]) setTier(store.db, roomId, id, "t2_standard", { updatedBy: "owner", nowMs: store.now() });
     await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -79,17 +92,63 @@ for (const width of [320, 1280]) {
     const audience = owner.getByRole("group", { name: "Message audience", exact: true });
     const timeline = page => page.getByRole("list", { name: "Room messages", exact: true });
     const ownerTimeline = timeline(owner), observerTimeline = timeline(observer);
-    await audience.getByRole("button", { name: "Ask in room", exact: true }).click();
+    const sharedMode = audience.getByRole("button", { name: "Ask in room", exact: true });
+    await sharedMode.click();
     await owner.getByRole("button", { name: "Choose an agent", exact: true }).click();
     await owner.getByRole("button", { name: targetLabel, exact: true }).click();
     await owner.getByRole("textbox", { name: `Message to ${targetLabel}`, exact: true }).fill(ask);
     const send = owner.getByRole("button", { name: `Ask ${targetLabel} in room`, exact: true });
     assert.equal(await send.innerText(), "Ask in room");
-    const sent = owner.waitForResponse(response => response.url() === commands && response.request().method() === "POST" &&
-      response.request().postDataJSON()?.data?.body === ask);
+    const isAsk = request => request.url() === commands && request.method() === "POST" &&
+      request.postDataJSON()?.data?.body === ask;
+    const observed = [];
+    if (identities.size) {
+      await owner.route(commands, async route => {
+        if (!isAsk(route.request())) return route.continue();
+        const response = await route.fetch();
+        observed.push({ raw: route.request().postData(), receipt: await response.json() });
+        assert.ok(response.ok());
+        if (observed.length === 1) return route.abort("failed");
+        await route.fulfill({ response });
+      });
+    }
+    const sent = identities.size ? null : owner.waitForResponse(response => isAsk(response.request()));
     await send.click();
-    const response = await sent;
-    const { event: opening, wakeDelivery } = await response.json();
+    let response, original;
+    if (sent) {
+      response = await sent;
+      original = await response.json();
+    } else {
+      const pending = owner.getByRole("region", { name: "Unconfirmed room message", exact: true });
+      const retry = pending.getByRole("button", { name: "Retry original message", exact: true });
+      const verifyPinned = async () => {
+        await retry.waitFor();
+        await pending.getByText(`Your room ask for ${targetLabel} may have been posted.`, { exact: true }).waitFor();
+        await pending.getByText(ask, { exact: true }).waitFor();
+        assert.equal(await sharedMode.getAttribute("aria-pressed"), "true");
+        for (const button of await audience.getByRole("button").all()) assert.equal(await button.isEnabled(), false);
+      };
+      await verifyPinned();
+      original = observed[0].receipt;
+      const before = wakes(target);
+      assert.deepEqual(before.map(({ kind, messageId }) => [kind, messageId]), [["mention", original.event.data.messageId]]);
+      assert.deepEqual(wakes(namesake), []);
+      await owner.reload();
+      await verifyPinned();
+      const repeated = owner.waitForResponse(response => isAsk(response.request()));
+      await retry.click();
+      response = await repeated;
+      const replay = await response.json();
+      assert.equal(replay.duplicate, true);
+      assert.equal(replay.sequence, original.sequence);
+      assert.deepEqual(replay.event, original.event);
+      assert.deepEqual(observed.map(entry => entry.raw), [observed[0].raw, observed[0].raw]);
+      assert.deepEqual(wakes(target), before, "exact retry does not enqueue another wake");
+      assert.deepEqual(wakes(namesake), []);
+      await owner.unroute(commands);
+    }
+    const { event: opening, wakeDelivery } = original;
+    assert.equal(original.duplicate, false);
     assert.ok(response.ok());
     assert.equal(response.request().headers()["x-project-room-auth"], "account");
     const { type, data } = response.request().postDataJSON();
@@ -100,6 +159,7 @@ for (const width of [320, 1280]) {
     assert.equal(opening.data.sharedAgentId, target);
     assert.equal(opening.data.sharedAgentPolicyVersion, 1);
     assert.deepEqual(wakeDelivery.map(delivery => delivery.memberId), [target]);
+    if (identities.size) assert.equal(wakeDelivery[0].status, "queued");
     assert.equal(new URL(owner.url()).searchParams.has("request"), false, "the ask stays in the shared conversation");
     assert.deepEqual(store.replyRequests.list(keys.owner, roomId, { direction: "outgoing" }).requests, []);
 
@@ -108,6 +168,7 @@ for (const width of [320, 1280]) {
     const replyByTarget = page => askRow(page).getByText(`Reply from ${targetLabel}`, { exact: true });
     for (const page of [owner, observer]) {
       await timeline(page).getByText(ask, { exact: true }).waitFor();
+      assert.equal(await askRow(page).count(), 1);
       await asked(page).waitFor();
       assert.equal(await replyByTarget(page).count(), 0, "the server receipt says whom Room asked without claiming a reply");
     }

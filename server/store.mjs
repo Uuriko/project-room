@@ -7457,6 +7457,10 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         const listed = this.roomAuthority(roomId, { memberId: auth.member.id });
         return { sequence: listed.sequence, duplicate: false, event: null, bonds: this.bonds.listForMember(roomId, auth.member.id) };
       }
+      // Current command admission fences pending activity failures. Try the
+      // bounded recovery before planning a new command in that format.
+      if (isCurrentRoom(this.db, roomId))
+        retryActivityFanoutFailures(this, roomId);
       const messageContext = currentCommandContext(this,roomId,command,{actorId:auth.member.id})
         ?? this.canonicalMessagePostContext(roomId, command, auth.member.id)
         ?? this.canonicalMessageEditContext(roomId, command);
