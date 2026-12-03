@@ -152,6 +152,7 @@ async function roomMessages(store, secret, roomId, args, memberId) {
     sequence, eventId: event.id, messageId: event.data?.messageId ?? event.id, from: event.actorId, at: event.at,
     body: event.data?.body ?? "", replyToId: event.data?.replyToId ?? null, workItemId: event.data?.workItemId ?? null, private: Boolean(event.data?.toMemberId),
     ...(event.data?.toMemberId ? { toMemberId: event.data.toMemberId } : {}),
+    ...(event.data?.mentionPolicy === "literal" ? { mentionPolicy: "literal" } : {}),
     ...(event.data?.requestKind === "reply" && event.data.requestPolicyVersion === 1
       && [event.actorId, event.data.toMemberId].includes(memberId) ? { requestKind: "reply", nextRead: { tool: "room_read_request", arguments: { roomId, requestMessageId: event.data.messageId ?? event.id } } } : {}),
     ...(Array.isArray(event.mentions) && event.mentions.length ? { mentions: event.mentions.map(mention => ({ memberId: mention.memberId, displayName: mention.displayName })) } : {})

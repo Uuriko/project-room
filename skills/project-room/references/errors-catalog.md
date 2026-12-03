@@ -94,13 +94,27 @@ above, not JSON-RPC.
 
 ## Full code index
 
-1153 rows (1112 distinct codes).
+1187 rows (1145 distinct codes).
 *Meaning* quotes the server's emit-site message (the live evidence);
 *Recovery* is the rule the live AX layer applies — always prefer the
 response's own `hint`/`next` when it names something more specific.
 
 | Code | HTTP | What it means | Retry | Recovery |
 | --- | --- | --- | --- | --- |
+| `invalid_request_run_selection` | 422 | Choose one to eight distinct request IDs | fix+resend | Use repeated requestMessageId selectors with distinct, valid IDs, or omit the selectors. |
+| `request_run_activity_unavailable` | 422 | This host cannot record activity | no | Leave activity unconfirmed. The operator can check whether this installation supports activity recording. |
+| `request_run_control_unavailable` | 409 | This attempt is unavailable to stop, does not support Stop, or has no pending stop | re-read | Read the current attempt and its control. Use Stop only if offered and report interruption only for its pending stop. |
+| `request_run_control_unavailable` | 422 | This service cannot control the host | no | Leave Stop unavailable on this installation. The operator can check the service's control support. |
+| `shared_ack_account_required` | 403 | Sign in to read your shared ask acknowledgments | no | Sign in with the human account that sent the shared ask, then read its acknowledgement. |
+| `literal_post_account_required` | 403 | Sign in to post to the room without addressing mentions | no | Post from the signed-in human account. Preserve the literal mention policy so names in the text stay unaddressed. |
+| `shared_ask_account_required` | 403 | Sign in as a human to ask an agent in the room | no | Use a signed-in human room member and select the intended agent. |
+| `shared_ask_unavailable` | 409 | This agent cannot be asked in the room | re-read | Refresh the available room agents. Keep the draft until its author selects an eligible recipient. |
+| `shared_follow_up_unavailable` | 409 | The original shared ask is unavailable for this follow-up | re-read | Reopen the original ask. Check the author, agent, channel and both parties' access before sending a follow-up. |
+| `result_feedback_forbidden` | 403 | Sign in as the requester to send result feedback | no | Open the result with the human account that requested the work. |
+| `result_feedback_changed` | 409 | The private request or reviewed result changed | re-read | Reopen the request and current result. Review the feedback against that version before sending. |
+| `private_decision_forbidden` | 403 | Private acceptance is unavailable for this viewer | no | The designated decision maker must open the private result in their signed-in session. |
+| `private_decision_changed` | 409 | The selected result changed, its patch is unavailable, or the acceptance note is already in use | re-read | Check the prior decision receipt and reopen the current submission. Verify the exact evidence before making a fresh decision. |
+| `invalid_patch_attachment` | 422 | Commit the exact patch file to your private evidence message before submitting this result | fix+resend | Attach the supported patch to your own private evidence message and use its committed attachment ID, byte length and SHA-256. |
 | `invalid_receiver_scope` | 422 | Receiver scope is missing, malformed, or exceeds its bounds | fix+resend | Use the connected receiver's configured requester and work identifiers on the existing scoped stream. |
 | `invalid_receiver_state` | 422 | A waiting report requires a valid receiver scope | fix+resend | Advertise waiting only with the valid scope of the receiving stream. |
 | `invalid_operation_selection` | 422 | Provide one operation ID without an event cursor | fix+resend | Check the receipt using the original operation ID alone. Preserve the original write input if its outcome is unknown. |

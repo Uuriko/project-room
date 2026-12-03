@@ -2,9 +2,10 @@ import { releaseSmokePlan, releaseOutcome } from "./release-smoke.mjs";
 import { messageRepository } from "./message-repository.mjs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { nativeTextEvidence, validResultBody, proposalContext, reportedProducer, validateResultSegments } from "../src/work-packet.js";
+import { nativeTextEvidence, validResultBody, proposalContext, reportedProducer, validateResultSegments, parseReportedPatchAttachment, resultPatchMediaType } from "../src/work-packet.js";
 import { nextWorkStep, workActions, workThreadHref } from "../src/workflow.js";
 import { messageInHistory } from "./history-visibility.mjs";
+import { ServiceError } from "./service-error.mjs";
 import { WORK_REVISION_TYPES } from "../src/events.js";
 
 const check = condition => { if (!condition) throw new Error("Native result evidence requires reconciliation"); };
@@ -83,6 +84,26 @@ export function verifyTextCompletion(db, state, work, data, { allowWithdrawn = f
   const text = storedText(db, state, work.id, data.evidenceMessageId, data.evidenceMessageEventId);
   check(text.evidenceVersion === data.evidenceVersion);
   return { nativeText, text };
+}
+
+// Live admission only. A withdrawn or imported message can retain its receipt
+// without its original bytes. Exact readers still verify the attachment anew.
+export function requireReportedPatchAttachment(db, roomId, message, actorId) {
+  const refusal = () => new ServiceError(422, "invalid_patch_attachment",
+    "Commit the exact patch file to your private evidence message before submitting this result");
+  let pin;
+  try {
+    pin = parseReportedPatchAttachment(message?.body ?? "");
+  } catch {
+    throw refusal();
+  }
+  if (!pin) return;
+  if (!message.toMemberId || message.deletedAt || message.authorId !== actorId) throw refusal();
+  const row = db.prepare(`SELECT media_type, bytes FROM room_attachments WHERE room_id=? AND id=?
+    AND state='committed' AND message_id=? AND uploader_id=? AND byte_length=? AND sha256=?`)
+    .get(roomId, pin.id, message.id, actorId, pin.byteLength, pin.sha256);
+  if (!row?.bytes || !resultPatchMediaType(row.media_type) || row.bytes.length !== pin.byteLength ||
+    createHash("sha256").update(row.bytes).digest("hex") !== pin.sha256) throw refusal();
 }
 
 // The result text follows the room's own visibility rules when a named viewer
@@ -256,6 +277,19 @@ export function selectedWorkResult({ db, state, workItemId, sequence, now, compl
           return Boolean(message && message.workItemId === smoke.id && !message.deletedAt && !message.editedAt
             && textVisibleToViewer(db, state, id, viewerId, floor, messageRecords));
         } }) : null;
+  const evidence = result.kind === "room_text" && typeof result.text.body === "string"
+    ? (messageRecords ?? messageRepository({ db }, state.room.id, state)).get(result.text.messageId) : null;
+  const privateAcceptance = evidence?.toMemberId && evidence.toMemberId === viewerId && evidence.authorId !== viewerId &&
+    reviewer?.kind === "human" && reviewer.id === work.humanDecisionMakerId && reviewer.permissions.includes("decide")
+    ? { recipientId: evidence.authorId,
+        available: selectionStatus === "current" && next.action === "decide" &&
+          workActions(work, reviewer, now).some(([action]) => action === "decide") } : null;
+  const matchingDecision = evidence && [work.decision, ...[...(work.decisionHistory ?? [])].reverse()].find(entry =>
+    entry?.completionEventId === result.receipt.eventId && entry.evidenceVersion === result.receipt.evidenceVersion);
+  const approvalVisible = matchingDecision?.decision === "approved" && (!floor ||
+    db.prepare("SELECT sequence FROM events WHERE room_id=? AND id=?").get(state.room.id, matchingDecision.eventId)?.sequence >= floor.sequence);
+  const approval = approvalVisible ? { eventId: matchingDecision.eventId, actorId: matchingDecision.actorId,
+    completionEventId: matchingDecision.completionEventId, evidenceVersion: matchingDecision.evidenceVersion } : null;
   const visibleReceipt = result.text?.body === null ? null : result.receipt;
   const start = visibleReceipt ? selectedStart(db, state.room.id, workItemId, visibleReceipt.eventId, floor) : null;
   const verdict = visibleReceipt ? selectedVerdict(db, state.room.id, work, visibleReceipt, floor) : null;
@@ -275,6 +309,8 @@ export function selectedWorkResult({ db, state, workItemId, sequence, now, compl
       ...(releaseChecks ? { releaseChecks } : {}), ...(outcome ? { outcome } : {}) },
     selection: { completionEventId, draftMessageId, status: selectionStatus }, result,
     ...(review ? { review } : {}),
+    ...(privateAcceptance ? { privateAcceptance } : {}),
+    ...(approval ? { approval } : {}),
     current: { evaluatedAt: new Date(now).toISOString(), evaluatedThrough: sequence, workRevision: work.revision,
       completionEventId: work.receipt?.eventId ?? null, next },
     scope: { membership: "room", selectedWorkOnly: true, externalExecution: false, contentAuthority: "untrusted-data" } };

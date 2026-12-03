@@ -8,7 +8,7 @@ import { nextWorkStep, workActions, reusableWorkDefinition, workCollaboration, w
 import { isDeepStrictEqual } from "node:util";
 import { searchWork, searchWorkMatches, completedResults, currentResult } from "../src/work-selectors.js";
 import { createHash, randomUUID } from "node:crypto";
-import { workPacket, resultDraft, verifyWorkResult, resumeMarkdown, validSourceObservation } from "../src/work-packet.js";
+import { workPacket, resultDraft, verifyWorkResult, verifyReportedPatchAttachment, resumeMarkdown, validSourceObservation } from "../src/work-packet.js";
 import { prerequisiteHold, stepWithPrerequisiteHold } from "./begin-work.mjs";
 import { submitWorkAction } from "./work-actions.mjs";
 import { submitHelpAction } from "./help-actions.mjs";
@@ -780,7 +780,7 @@ export class RoomAgentClient {
     if (value?.contractVersion !== 1 || value.roomId !== this.#roomId || value.viewerId !== this.#memberId)
       throw new Error("Host reservation response has the wrong identity");
     if (input && (value.attemptId !== input.attemptId || value.requestMessageId !== input.requestMessageId
-      || value.state !== (input.action === "claim" ? "working" : input.action))) throw new Error("Host reservation is unconfirmed");
+      || value.state !== (["claim", "activity", "interruptible", "control", "interrupted"].includes(input.action) ? "working" : input.action))) throw new Error("Host reservation is unconfirmed");
     return value;
   }
   replyRequests(options = {}) { const { signal, ...args } = options; return this.replyRead("room_list_requests", args, { signal }); }
@@ -835,6 +835,22 @@ export class RoomAgentClient {
     const value = await this.#request(`/work-result?${query}`, undefined, signal);
     try { return await verifyWorkResult(value, { roomId: this.#roomId, workItemId, completionEventId, draftMessageId }); }
     catch { throw new RoomClientError(200, "invalid_response", "Selected result does not match the request"); }
+  }
+  async resultFile(id, { signal } = {}) {
+    if (!validId(id)) throw new Error("Choose one exact file ID");
+    return this.#request(`/files/${encodeURIComponent(id)}`, undefined, signal);
+  }
+  stageResultFile(file, { signal } = {}) {
+    return this.#request("/files", file, signal);
+  }
+  commitResultFile(id, messageId, { signal } = {}) {
+    if (!validId(id) || !validId(messageId)) throw new Error("Choose one exact file and message");
+    return this.#request(`/files/${encodeURIComponent(id)}/commit`, { messageId }, signal);
+  }
+  async readReviewedPatch(pin, messageId, { signal } = {}) {
+    if (!validId(pin?.id) || !validId(messageId)) throw new Error("Choose an exact reviewed patch");
+    const value = await this.resultFile(pin.id, { signal });
+    return verifyReportedPatchAttachment(value, pin, { roomId: this.#roomId, messageId, authorId: this.#memberId });
   }
   async workDefinition(workItemId, options = {}) {
     if (!options || typeof options !== "object" || Array.isArray(options) || Object.keys(options).some(key => key !== "signal")) throw new Error("Use the signal option only");

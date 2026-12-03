@@ -1,4 +1,4 @@
-import { openComposerOptions } from "./room-chrome.mjs";
+import { ensurePeopleOpen, openComposerOptions, openMemberProfile } from "./room-chrome.mjs";
 // Synthetic human journeys against a disposable real service, not participant research.
 import { revealRecord } from "./reveal-record.mjs";
 import { join } from "node:path";
@@ -6,14 +6,18 @@ import { openRequestJournal, runRequestOnce } from "../client/request-runner.mjs
 import { hostReplyBody } from "../client/host-result.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { createAcceptanceFixture } from "./acceptance-fixture.mjs";
 import { createRoomServer } from "../server/http.mjs";
 import { signInFixture } from "./auth-signin.mjs";
+import { initialRoom } from "../server/bootstrap.mjs";
+import { RoomStore } from "../server/store.mjs";
+import { event } from "../src/events.js";
 
-async function setup(t, viewport = { width: 1280, height: 900 }) {
-  const fixture = createAcceptanceFixture({ dmConsent: true }), errors = [];
+async function setup(t, viewport = { width: 1280, height: 900 }, fixture = createAcceptanceFixture({ dmConsent: true })) {
+  const errors = [];
   const server = createRoomServer({ store: fixture.store, streamInterval: 60 });
   let browser;
   t.after(async () => {
@@ -108,9 +112,119 @@ for (const width of [1280, 390, 320]) test(`request journey at ${width}px: reque
   assert.deepEqual(f.errors, []);
 });
 
-test("stale answer keeps text, explicit refresh updates context, decline and cancellation are distinct", { timeout: 60000 }, async t => {
-  const f = await setup(t, { width: 390, height: 844 });
-  f.request("first"); f.request("second"); f.request("third");
+function namesakeFixture(original, alternative) {
+  const directory = mkdtempSync(join(tmpdir(), "room-reply-namesake-"));
+  const store = new RoomStore(join(directory, "room.sqlite"));
+  try {
+    // Replay older membership events without a name-policy stamp. Modern
+    // enrollment disallows duplicates, but existing matching names still serve.
+    const history = [...initialRoom(), ...[original, alternative].map(memberId => event({
+      roomId: "commons", actorId: "owner", type: "member.added",
+      data: { memberId, displayName: "Review agent", kind: "agent",
+        permissions: ["accept_work", "complete_work"], accountableHumanId: "owner" }
+    }))];
+    store.initialize(history, { representation: "normalized-current-v1" });
+    return { directory, store, keys: { owner: store.issueAccessKey("commons", "owner") } };
+  } catch (error) {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test("a formal request to a removed namesake is refused without retargeting", { timeout: 60000 }, async t => {
+  const original = "namesake-a", alternative = "namesake-b";
+  const f = await setup(t, undefined, namesakeFixture(original, alternative));
+  const member = memberId => f.store.roomAuthority("commons", { memberId }).members[memberId];
+  const requests = () => f.store.replyRequests.list(f.keys.owner, "commons", { direction: "outgoing" }).requests;
+  const matchingPosts = () => [...f.store.exportEvents(f.keys.owner, "commons")].filter(({ event }) =>
+    event.type === "message.posted" && event.data.body === draft);
+
+  const sender = await f.login("owner"), remover = await f.login("owner");
+  await enterConversation(sender);
+  await enterConversation(remover);
+  await ensurePeopleOpen(remover);
+  await openMemberProfile(remover, original);
+  const remove = remover.locator(`[data-member-remove="${original}"]`);
+  const recipient = sender.locator("#message-to-select");
+  const originalOption = recipient.locator(`option[value="${original}"]`);
+  const alternativeOption = recipient.locator(`option[value="${alternative}"]`);
+  const draft = "Record which parser rule needs clarification.";
+  await openComposerOptions(sender);
+  await sender.locator("#request-reply").click();
+  assert.match(await originalOption.textContent(), /Review agent.*namesake-a/);
+  assert.match(await alternativeOption.textContent(), /Review agent.*namesake-b/);
+  await recipient.selectOption(original);
+  await input(sender).fill(draft);
+
+  const commands = "**/api/rooms/commons/commands";
+  const formal = request => request.method() === "POST"
+    && new URL(request.url()).pathname === "/api/rooms/commons/commands"
+    && request.postDataJSON()?.data?.requestKind === "reply";
+  const deferred = Promise.withResolvers();
+  await sender.route(commands, async route => {
+    if (formal(route.request())) await deferred.promise;
+    await route.continue();
+  });
+
+  const selected = sender.waitForRequest(formal);
+  let stale;
+  try {
+    await input(sender).press("Enter");
+    stale = await selected;
+    assert.equal(stale.postDataJSON().data.toMemberId, original);
+    await remove.click();
+    assert.equal(await remove.textContent(), "Confirm remove");
+    const removed = remover.waitForResponse(response => {
+      const request = response.request();
+      return request.method() === "POST" && request.postDataJSON()?.type === "member.access_changed"
+        && request.postDataJSON().data.memberId === original;
+    });
+    await remove.click();
+    assert.equal((await removed).status(), 201);
+    assert.equal(member(original).active, false);
+    assert.equal(member(alternative).active, true);
+  } finally {
+    deferred.resolve();
+  }
+
+  const rejected = await stale.response();
+  assert.equal(rejected.status(), 422);
+  const refusal = (await rejected.json()).error;
+  assert.equal(refusal.code, "command_rejected");
+  assert.match(refusal.message, /Member access revoked/);
+  await failed(sender);
+  await sender.waitForFunction(memberId => {
+    const option = document.querySelector(`#message-to-select option[value="${memberId}"]`);
+    return option?.disabled && /unavailable/i.test(option.textContent);
+  }, original);
+  assert.equal(await recipient.inputValue(), original, "keep the stale exact selection until the user chooses again");
+  assert.equal(await input(sender).inputValue(), draft, "keep the refused draft");
+  assert.equal(await input(sender).evaluate(editor => editor.readOnly), false, "a definitive refusal unlocks editing");
+  assert.deepEqual(requests(), []);
+  assert.deepEqual(matchingPosts(), []);
+
+  await recipient.selectOption(alternative);
+  const selectedAgain = sender.waitForRequest(formal);
+  await input(sender).press("Enter");
+  const accepted = await selectedAgain;
+  assert.equal(accepted.postDataJSON().data.toMemberId, alternative);
+  assert.notEqual(accepted.postDataJSON().id, stale.postDataJSON().id);
+  assert.equal((await accepted.response()).status(), 201);
+  await saved(sender);
+  assert.deepEqual(requests().map(request => request.recipientId), [alternative]);
+  assert.deepEqual(matchingPosts().map(({ event }) => event.data.toMemberId), [alternative]);
+  assert.deepEqual(f.errors, []);
+});
+
+test("stale answer keeps text, and declining and closing a request are distinct at 320px", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  f.request("first"); f.request("second"); f.request("third", "producer");
+  const open = f.state().replyRequests.third;
+  f.store.requestRuns.apply(f.keys.producer, "commons", {
+    requestMessageId: open.id, attemptId: "third-host-attempt", action: "claim",
+    expectedRequestRevision: open.revision, contextEventId: open.contextEventId,
+  });
   const guest = await f.login("guest"), owner = await f.login("owner");
   await mode(guest, "first", "answered"); await input(guest).fill("A considered answer");
   f.send("owner", "message.posted", { messageId: "new-context", body: "Also consider the new deadline.", replyToId: "first" });
@@ -128,11 +242,68 @@ test("stale answer keeps text, explicit refresh updates context, decline and can
   assert.equal(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
   await guest.locator('#message-form button[type="submit"]').click(); await saved(guest);
   assert.equal(f.state().replyRequests.second.status, "declined");
-  await mode(owner, "third", "cancelled"); await input(owner).fill("No longer needed.");
-  await owner.locator('#message-form button[type="submit"]').click(); await saved(owner);
-  assert.equal(f.state().replyRequests.third.status, "cancelled");
-  assert.equal(f.state().replyRequests.third.reason, "No longer needed.");
-  assert.equal(f.state().messages.some(message => message.body === "No longer needed."), false);
+  const original = await record(owner, open.id);
+  const draft = "Keep my ordinary draft for this agent.";
+  const reason = "No longer needed.";
+  await input(owner).fill(draft);
+  await original.locator("[data-request-run]").filter({ hasText: /^Host picked up request$/ }).waitFor();
+  await original.getByRole("button", { name: "Close request", exact: true }).waitFor();
+  await mode(owner, open.id, "cancelled");
+  await owner.getByText("This closes the reply request. The agent may still be working.", { exact: true }).waitFor();
+  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await input(owner).fill(reason);
+  const close = owner.waitForRequest(request => request.method() === "POST"
+    && new URL(request.url()).pathname === "/api/rooms/commons/commands"
+    && request.postDataJSON()?.type === "reply_request.cancelled");
+  await owner.locator("#message-form").getByRole("button", { name: "Close request", exact: true }).click();
+  assert.deepEqual((await close).postDataJSON().data, {
+    requestMessageId: open.id, expectedRequestRevision: open.revision, reason,
+  });
+  await saved(owner);
+  const closed = f.state().replyRequests[open.id];
+  assert.equal(closed.status, "cancelled");
+  assert.equal(closed.reason, reason);
+  assert.equal(f.state().messages.some(message => message.body === reason), false);
+  assert.equal(f.store.requestRuns.list(f.keys.owner, "commons").runs[open.id].state, "working",
+    "closing the request does not change its host reservation");
+  await (await record(owner, open.id)).locator("[data-request-run]").filter({ hasText: /^Request closed$/ }).waitFor();
+  await owner.locator("#thread-back").click();
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.deepEqual(f.errors, []);
+});
+
+test("closing without a note needs a visible confirmation and retries the same close", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  f.request("empty-close", "producer");
+  const owner = await f.login("owner");
+  await mode(owner, "empty-close", "cancelled");
+  const form = owner.locator("#message-form");
+  const confirm = form.getByRole("button", { name: "Close request", exact: true });
+  assert.equal(await confirm.textContent(), "Close request");
+  assert.equal(await owner.locator("#composer-toolbar").isVisible(), false);
+  assert.equal(await owner.locator("#audience-note").isVisible(), false);
+  assert.equal(await owner.locator("#composer-options").isVisible(), false);
+  assert.equal(await owner.locator("#composer-attach").isVisible(), false);
+  assert.equal(await input(owner).inputValue(), "");
+  await input(owner).press("Enter");
+  assert.equal(f.state().replyRequests["empty-close"].status, "open", "Enter in the empty note does not confirm");
+  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await owner.screenshot({ path: "test-results/request-close-320.png", fullPage: true });
+  const attempts = [];
+  await owner.route("**/api/rooms/commons/commands", async route => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) {
+      await route.fetch();
+      await route.abort("failed");
+    } else await route.continue();
+  });
+  await confirm.click();
+  await failed(owner);
+  assert.equal(f.state().replyRequests["empty-close"].reason, "Closed from chat.");
+  await form.getByRole("button", { name: "Retry original", exact: true }).click();
+  await saved(owner);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0]);
   assert.deepEqual(f.errors, []);
 });
 
@@ -186,20 +357,242 @@ test("unconfirmed receipt locks the exact request; ordinary drafts remain separa
 });
 
 
-test("original conversation shows host progress and recovery without changing the request", { timeout: 60000 }, async t => {
-  const f = await setup(t), requestMessageId = "host-visible";
+test("original conversation distinguishes host pickup from results and recovery", { timeout: 60000 }, async t => {
+  const f = await setup(t);
+  const claim = requestMessageId => {
+    f.request(requestMessageId, "producer");
+    const request = f.state().replyRequests[requestMessageId];
+    return { requestMessageId, attemptId: `${requestMessageId}-attempt`, action: "claim",
+      expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
+  };
+  const fresh = claim("host-visible"), stale = claim("host-stale"), ready = claim("host-ready");
+  const report = (input, action = input.action) => f.store.requestRuns.apply(f.keys.producer, "commons", { ...input, action });
+  const now = f.store.now;
+  try {
+    f.store.now = () => now() - 120001;
+    report(stale);
+  } finally {
+    f.store.now = now;
+  }
+  report(fresh);
+  report(ready);
+  report(ready, "result_ready");
+
+  const owner = await f.login("owner");
+  const status = async (id, expected) => {
+    const row = await record(owner, id);
+    await owner.waitForFunction(({ id, expected }) => document.querySelector(`[data-request-run="${id}"]`)?.textContent === expected,
+      { id, expected }, { timeout: 15000 });
+    return row;
+  };
+  const row = await status(fresh.requestMessageId, "Host picked up request");
+  await status(stale.requestMessageId, "Host stopped reporting · outcome unknown");
+  await status(ready.requestMessageId, "Result saved · delivery pending");
+  assert.equal(f.state().replyRequests[fresh.requestMessageId].revision, fresh.expectedRequestRevision);
+  report(fresh, "needs_attention");
+  // The operational poll does not require a new room event or a page reload.
+  await status(fresh.requestMessageId, "Host needs attention");
+  await row.getByRole("button", { name: "Close request", exact: true }).waitFor();
+  assert.deepEqual(f.errors, []);
+});
+
+test("one-click Stop targets the running request and preserves the draft at 320px", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  const requestMessageId = "stoppable-request";
   f.request(requestMessageId, "producer");
   const request = f.state().replyRequests[requestMessageId];
-  const input = { requestMessageId, attemptId: "visible-host", action: "claim",
-    expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
-  f.store.requestRuns.apply(f.keys.producer, "commons", input);
-  const owner = await f.login("owner"), row = (await record(owner, requestMessageId));
-  await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent === "Agent working", requestMessageId);
-  assert.equal(f.state().replyRequests[requestMessageId].revision, request.revision);
-  f.store.requestRuns.apply(f.keys.producer, "commons", { ...input, action: "needs_attention" });
-  // The operational poll does not require a new room event or a page reload.
-  await owner.waitForFunction(id => document.querySelector(`[data-request-run="${id}"]`)?.textContent.includes("Host needs attention"), requestMessageId, { timeout: 15000 });
-  assert.equal(await row.locator('[data-message-action="request-cancelled"]').count(), 1);
+  const basis = {
+    requestMessageId, attemptId: "stoppable-native-turn",
+    expectedRequestRevision: request.revision, contextEventId: request.contextEventId,
+  };
+  const report = action => f.store.requestRuns.apply(f.keys.producer, "commons", { ...basis, action });
+  report("claim");
+  report("activity");
+  report("interruptible");
+  const control = f.store.requestRuns.list(f.keys.owner, "commons").runs[requestMessageId].control;
+  assert.equal(control.state, "available");
+
+  const owner = await f.login("owner");
+  await enterConversation(owner);
+  const row = await record(owner, requestMessageId);
+  const draft = "Keep this separate conversation draft.";
+  await input(owner).fill(draft);
+  const runStatus = row.locator("[data-request-run]");
+  const stop = row.getByRole("button", { name: "Stop agent", exact: true });
+  await stop.waitFor();
+  const activity = row.locator("[data-request-activity]");
+  const recipient = f.state().members.producer.displayName;
+  assert.equal(await activity.locator("[data-request-agent]").textContent(), recipient);
+  assert.equal(await activity.getByRole("button", { name: "Close request", exact: true }).count(), 0);
+  assert.equal(await stop.getAttribute("aria-describedby"), await activity.locator("[data-request-agent]").getAttribute("id"));
+  assert.ok((await stop.boundingBox()).height >= 44);
+  assert.equal(await stop.evaluate(node => getComputedStyle(node).opacity), "1");
+  await row.getByRole("button", { name: "Close request", exact: true }).waitFor();
+  await owner.screenshot({ path: "test-results/request-stop-320.png", fullPage: true });
+  const gate = Promise.withResolvers();
+  await owner.route("**/api/rooms/commons/request-runs", async route => {
+    if (route.request().method() === "POST") await gate.promise;
+    await route.continue();
+  });
+  const posted = owner.waitForRequest(request => request.method() === "POST" &&
+    new URL(request.url()).pathname === "/api/rooms/commons/request-runs");
+  let command;
+  try {
+    await stop.press("Enter");
+    command = await posted;
+    assert.deepEqual(command.postDataJSON(), {
+      action: "stop", requestMessageId, controlId: control.id,
+      expectedRequestRevision: request.revision, contextEventId: request.contextEventId,
+    });
+    assert.equal(await stop.getAttribute("aria-disabled"), "true");
+    assert.equal(await stop.evaluate(node => document.activeElement === node), true);
+    assert.equal(await input(owner).inputValue(), draft);
+    assert.doesNotMatch(await runStatus.textContent(), /requested|interrupted/i);
+  } finally {
+    gate.resolve();
+  }
+  assert.equal((await command.response()).status(), 200);
+  await runStatus.filter({ hasText: /^Stop requested$/ }).waitFor();
+  assert.equal(await runStatus.evaluate(node => document.activeElement === node), true);
+  await owner.keyboard.press("Tab");
+  assert.equal(await row.getByRole("button", { name: "Close request", exact: true })
+    .evaluate(node => document.activeElement === node), true);
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.equal(f.state().replyRequests[requestMessageId].status, "open");
+
+  await input(owner).focus();
+  report("interrupted");
+  await runStatus.filter({ hasText: /^Agent turn interrupted$/ }).waitFor({ timeout: 15000 });
+  assert.equal(await input(owner).evaluate(node => document.activeElement === node), true);
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.ok(await row.getByRole("button", { name: "Close request", exact: true }).isVisible());
+  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  assert.deepEqual(f.errors, []);
+});
+
+test("a delayed Stop rejection stays with its original request context", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  const requestMessageId = "revised-stop-request";
+  f.request(requestMessageId, "producer");
+  const request = f.state().replyRequests[requestMessageId];
+  for (const action of ["claim", "interruptible"]) f.store.requestRuns.apply(f.keys.producer, "commons", {
+    requestMessageId, action, attemptId: "before-clarification", expectedRequestRevision: request.revision,
+    contextEventId: request.contextEventId,
+  });
+  const owner = await f.login("owner");
+  await enterConversation(owner);
+  const row = await record(owner, requestMessageId);
+  const draft = "Keep the work I typed here.";
+  await input(owner).fill(draft);
+  const gate = Promise.withResolvers(), received = Promise.withResolvers();
+  await owner.route("**/api/rooms/commons/request-runs", async route => {
+    if (route.request().method() === "POST") {
+      received.resolve();
+      await gate.promise;
+    }
+    await route.continue();
+  });
+  const response = owner.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/request-runs"));
+  const stop = row.getByRole("button", { name: "Stop agent", exact: true });
+  try {
+    await stop.press("Enter");
+    await received.promise;
+    f.send("owner", "message.posted", { messageId: "stop-clarification", toMemberId: "producer",
+      replyToId: requestMessageId, body: "Please use the revised scope." });
+    await stop.waitFor({ state: "detached" });
+    assert.equal(await row.locator("[data-request-run]").evaluate(node => document.activeElement === node), true);
+    await input(owner).focus();
+  } finally {
+    gate.resolve();
+  }
+  assert.equal((await response).status(), 409);
+  // Wait for the client's follow-up read after handling the delayed rejection.
+  await owner.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/request-runs"));
+  assert.doesNotMatch(await owner.locator("#status").textContent(), /Stop could not be confirmed/);
+  assert.notEqual(await owner.locator("#connection-status").getAttribute("data-interrupted"), "true");
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.equal(await input(owner).evaluate(node => document.activeElement === node), true);
+  assert.deepEqual(f.errors, []);
+});
+
+test("normalized conversation polls the selected request and distinguishes pickup from activity", { timeout: 60000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "room-selected-run-browser-"));
+  const store = new RoomStore(join(directory, "room.sqlite"));
+  const requestMessageId = "selected-run-request";
+  const opening = event({
+    roomId: "commons", actorId: "owner", type: "message.posted",
+    data: { messageId: requestMessageId, body: "Check the quantity importer.", toMemberId: "worker", requestKind: "reply", requestPolicyVersion: 1 },
+  });
+  const worker = event({
+    roomId: "commons", actorId: "owner", type: "member.added",
+    data: { memberId: "worker", displayName: "Run Worker", kind: "agent", permissions: [] },
+  });
+  const history = [...initialRoom(), worker];
+  for (let index = 0; index < 32; index++) {
+    const id = "closed-run-request-" + index;
+    history.push(event({
+      roomId: "commons", actorId: "owner", type: "message.posted",
+      data: { messageId: id, body: "An earlier request.", toMemberId: "worker", requestKind: "reply", requestPolicyVersion: 1 },
+    }), event({
+      roomId: "commons", actorId: "owner", type: "reply_request.cancelled",
+      data: { requestMessageId: id, expectedRequestRevision: 0, reason: "No longer needed." },
+    }));
+  }
+  store.initialize([...history, opening], { representation: "normalized-current-v1" });
+  const keys = { owner: store.issueAccessKey("commons", "owner"), worker: store.issueAccessKey("commons", "worker") };
+  store.room = () => { throw new Error("Whole-room hydration is unavailable in this browser test"); };
+  assert.throws(() => store.requestRuns.list(keys.owner, "commons"), { code: "request_runs_context_unavailable" });
+  const report = action => store.requestRuns.apply(keys.worker, "commons", {
+    requestMessageId, attemptId: "selected-run-attempt", action, expectedRequestRevision: 0, contextEventId: opening.id,
+  });
+  report("claim");
+  const f = await setup(t, undefined, { directory, store, keys });
+  const owner = await f.login("owner");
+  await enterConversation(owner);
+  const row = await record(owner, requestMessageId);
+  const runStatus = row.locator("[data-request-run]");
+  await runStatus.filter({ hasText: /^Host picked up request$/ }).waitFor();
+
+  const selectedPoll = () => owner.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/rooms/commons/request-runs", { timeout: 15000 });
+  const readRun = async pending => {
+    const response = await pending;
+    assert.equal(response.status(), 200);
+    assert.deepEqual(new URL(response.url()).searchParams.getAll("requestMessageId"), [requestMessageId]);
+    const view = await response.json();
+    assert.deepEqual(Object.keys(view.runs), [requestMessageId]);
+    return view.runs[requestMessageId];
+  };
+  const head = () => store.db.prepare("SELECT MAX(sequence) AS sequence FROM events WHERE room_id=?").get("commons").sequence;
+  const sequence = head();
+  let pending = selectedPoll();
+  report("working");
+  assert.equal((await readRun(pending)).firstActivityAt, undefined, "heartbeat does not prove first activity");
+  assert.equal(await runStatus.textContent(), "Host picked up request");
+
+  pending = selectedPoll();
+  report("activity");
+  assert.ok(Number.isSafeInteger((await readRun(pending)).firstActivityAt));
+  await runStatus.filter({ hasText: /^Agent started$/ }).waitFor();
+  assert.equal(head(), sequence, "run status changes reach the browser without a new Room event");
+
+  report("interruptible");
+  await row.getByRole("button", { name: "Stop agent", exact: true }).click({ timeout: 15000 });
+  await runStatus.filter({ hasText: /^Stop requested$/ }).waitFor();
+  assert.equal(report("control").stopRequested, true, "the exact host observes the normalized browser command");
+  assert.equal(head(), sequence, "recording Stop leaves the request's conversation basis unchanged");
+
+  // Hold the old observation in the cache while the authoritative request
+  // event moves forward. Chat must stop displaying first output immediately.
+  await owner.route(/\/request-runs(?:\?|$)/, route => route.abort());
+  f.send("owner", "message.posted", { messageId: "activity-clarification", toMemberId: "worker",
+    replyToId: requestMessageId, body: "Please use the revised scope." });
+  await record(owner, "activity-clarification");
+  const clarified = await record(owner, requestMessageId);
+  await clarified.locator("[data-request-run]").filter({ hasText: /^Host picked up request$/ }).waitFor();
+  assert.equal(await clarified.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
+  assert.equal(report("control").stopRequested, true, "the original host still receives its already-issued stop");
+  report("interrupted");
   assert.deepEqual(f.errors, []);
 });
 
@@ -306,6 +699,9 @@ test("host answer survives closing the requester and returning in an independent
   await (await record(returning, answer.id)).waitFor();
   assert.match(await (await record(returning, answer.id)).textContent(), /One shared answer survives return/);
   assert.equal(f.state().replyRequests[id].status, "answered");
+  const completed = await record(returning, id);
+  assert.equal(await completed.locator("[data-request-run]").textContent(), "Answered");
+  assert.equal(await completed.getByText("Answered", { exact: true }).count(), 1);
   const retry = await runRequestOnce(args);
   assert.equal(retry.hostExecuted, false);
   assert.equal(executions, 1);

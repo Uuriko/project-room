@@ -1558,6 +1558,26 @@ const ROWS = [
     }
   },
   {
+    "table": "request_run_control",
+    "key": "room_id",
+    "action": "delete",
+    "match": {
+      "room": [
+        "room_id"
+      ]
+    }
+  },
+  {
+    "table": "request_run_activity",
+    "key": "room_id",
+    "action": "delete",
+    "match": {
+      "room": [
+        "room_id"
+      ]
+    }
+  },
+  {
     "table": "request_runs",
     "key": "room_id",
     "action": "delete",

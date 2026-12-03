@@ -1,0 +1,2 @@
+# A unified patch context line starts with a space before the source indentation.
+vendor/t3/review/pierre-parser.patch whitespace=-space-before-tab

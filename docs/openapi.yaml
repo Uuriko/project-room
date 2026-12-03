@@ -1565,6 +1565,27 @@ paths:
         envelope `{ id, type, data: { messageId, body } }`. It does not
         open a second write path.
 
+        For private feedback on a native result, a signed-in requester may
+        send a formal reply request with `causationId` set to the reviewed
+        completion and `ifWorkResult: {requestMessageId, expectedRevision,
+        evidenceVersion}`. The work ID, recipient and evidence reply target
+        must match the authorized request and its current native result. The
+        server checks them inside the write transaction. A stale fresh send
+        returns 409, and an identical retry of a committed send returns the
+        original receipt. Feedback creates a private request, with no change
+        to the work decision.
+
+        To accept an exact private native result, the signed-in designated
+        human can send `owner.decision_recorded` with top-level
+        `privateDecisionReason`. Specify `approved`, the exact current
+        completion, evidence version and work revision, a new private note
+        message ID in `sourceMessageId`, and the fixed `reason` value
+        "See the private decision note." The service records the note to
+        the evidence author and the acceptance in one transaction. The
+        decision receipt omits the note ID and body. An exact retry returns
+        the original receipt, and a stale fresh attempt records neither.
+        The independent verification gate still applies.
+
         Native work (current-format rooms): work items are proposed,
         accepted, started and completed as commands on this route — the
         Board (`/work-claims`) is retired in these rooms and its writes
@@ -2077,6 +2098,9 @@ paths:
                   roomId: { type: string }
                   thread: { type: object }
                   messageContextVersion: { type: integer, enum: [1], description: Present for view=message; listeners must not treat an older full-thread response as addressed context. }
+                  sharedAskOpeningEventId:
+                    type: string
+                    description: Event ID of the selected public ask or addressed follow-up in view=message. Returned only to its explicitly selected agent while the required source is visible.
                   replyRequest:
                     type: object
                     properties:
@@ -5283,7 +5307,12 @@ paths:
         by whom, while `evidenceVersion` still names what was reported and
         verified. The receipt's `nativeText` carries the same two fields; a
         response where only one side says so is a tampered answer and the
-        clients refuse it.
+        clients refuse it. The signed-in decision maker of a private native
+        result may receive `privateAcceptance` with the evidence author's
+        member ID and whether the selected result can be accepted. The
+        optional `approval` identifies a decision on the selected
+        completion and evidence version. Neither field carries the private
+        rationale text or its message ID.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: workItemId
@@ -15537,6 +15566,9 @@ paths:
         queries another member. `view=receipts` is the sender's copy of
         mentions they sent: each row was delivered, and read/acked is true
         once the mentioned member acknowledged it or answered it.
+        `view=shared-acknowledgments` returns only explicit acknowledgments
+        of visible shared asks authored by the signed-in human. It does not
+        use replies or queue delivery as acknowledgment evidence.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: memberId
@@ -15550,11 +15582,19 @@ paths:
           schema: { type: string, format: date-time }
         - name: view
           in: query
-          schema: { type: string, enum: [receipts] }
-          description: receipts returns the caller's sent mentions and whether each was read or acked
+          schema: { type: string, enum: [receipts, shared-acknowledgments] }
+          description: Select the sender's mention receipts or explicit shared ask acknowledgments.
+        - name: messageIds
+          in: query
+          schema: { type: string }
+          description: Comma-separated list of 1–32 distinct message IDs, required only for shared-acknowledgments.
       responses:
         '401': { description: unauthenticated }
-        '200': { description: "{ roomId, memberId, mentions: [{ messageEventId, memberId, state, displayName, createdAt, timeoutAt, decidedAt }] } or, for view=receipts, { roomId, senderId, receipts: [{ messageEventId, memberId, displayName, delivered, state, read, acked, createdAt, timeoutAt, decidedAt }] }" }
+        '200':
+          description: >-
+            Returns the selected mention view. For shared-acknowledgments,
+            includes the signed-in viewer binding and
+            acknowledgments [{ messageId, memberId, acknowledgedAt }].
         '403': { description: mention_forbidden }
   /api/rooms/{roomId}/open-questions:
     get:
@@ -15584,17 +15624,26 @@ paths:
         403 mention_not_yours when the row names another member. A later
         post by the mentioned member transitions the row to responded
         without an explicit ack.
+        An optional listener token fences acknowledgment of a visible shared
+        ask to the named agent's current room listener lease.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: messageEventId
           in: path
           required: true
           schema: { type: string }
+        - name: x-room-listener-token
+          in: header
+          required: false
+          schema: { type: string, minLength: 1, maxLength: 256 }
+          description: Current lease token for the room listener. Omit for an ordinary credential-authorized acknowledgment.
       responses:
         '401': { description: unauthenticated }
         '200': { description: "{ roomId, messageEventId, memberId, state, displayName, createdAt, timeoutAt, decidedAt }" }
-        '403': { description: mention_not_yours }
+        '403': { description: mention_not_yours or listener_identity_mismatch }
         '404': { description: mention_not_found }
+        '409': { description: stale_listener }
+        '422': { description: invalid_listener_token }
   /api/rooms/{roomId}/mentions/settings:
     post:
       summary: Configure the mention timeout (#658)
@@ -16487,15 +16536,20 @@ paths:
   /api/rooms/{roomId}/request-runs:
     get:
       summary: Read host status for requests you sent or received
-      description: Returns request-ID keyed status and last heartbeat; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. Reservations never expire or transfer.
+      description: Returns request-ID keyed status and last heartbeat, with an optional firstActivityAt timestamp recording the original host’s first observed native output; never host attempt identifiers or private results. Working becomes unknown after two minutes without a heartbeat. The human requester also receives an exact control ID and its state for a host which supports interruption. Reservations never expire or transfer.
       parameters:
         - $ref: '#/components/parameters/RoomId'
+        - name: requestMessageId
+          in: query
+          required: false
+          description: Select up to eight exact requests visible to the viewer. Omit for the existing broad read.
+          schema: { type: array, maxItems: 8, uniqueItems: true, items: { type: string } }
       responses:
         '401': { description: unauthenticated }
         '200': { description: Authenticated request execution status }
     post:
-      summary: Reserve or report the addressed agent's host attempt
-      description: Requires requestMessageId, attemptId and action (claim, working, result_ready, needs_attention, delivered). Claim and working also require expectedRequestRevision and contextEventId. An existing reservation, including an exact repeated claim, refuses execution with 409. Claim ownership is permanent. Updates require the original attempt. Paused, closed, archived or changed requests cannot start. No model is invoked by this endpoint.
+      summary: Reserve or report the addressed host attempt, or stop it from the requester’s browser
+      description: Requires requestMessageId, attemptId and action (claim, working, activity, result_ready, needs_attention, delivered). Claim, working and activity also require expectedRequestRevision and contextEventId. An existing reservation, including an exact repeated claim, refuses execution with 409. Claim ownership is permanent. Updates require the original attempt. Activity records a first timestamp while that attempt is working and leaves its state and heartbeat unchanged. The exact host can register interruptible capability, read its control signal using action control, and report an interrupted terminal outcome. These controls require the original revision and context. The signed-in human requester can send action stop with the current controlId, requestMessageId, expectedRequestRevision and contextEventId. Stop records intent. The host executes the interrupt and reports the observed outcome. Paused, closed, archived or changed requests cannot start. No model is invoked by this endpoint.
       parameters:
         - $ref: '#/components/parameters/RoomId'
       requestBody:
@@ -16512,7 +16566,10 @@ paths:
   /api/rooms/{roomId}/reply-context:
     get:
       summary: One reply request with its thread context
-      description: Member read. `requestMessageId` is required; `cursor` and `limit` page the context. Additive `preparation` supplies current room purpose, versioned instructions and the current linked work record from the same read transaction. Its `evaluatedThrough` can be newer than the frozen conversation page horizon. Other work, unrelated messages, private Inbox content and external resource retrieval are excluded. Reading does not acknowledge or execute work.
+      description: |
+        Member read. `requestMessageId` is required; `cursor` and `limit` page the context. Additive `preparation` supplies current room purpose, versioned instructions and the current linked work record from the same read transaction. Its `evaluatedThrough` can be newer than the frozen conversation page horizon.
+        For guarded private result feedback, the addressed recipient of the open request can also read `preparation.reviewTarget` with work item, exact completion, evidence version and evidence message IDs. Read that completion separately using the recipient's own access. The target carries no document text or action authority.
+        Other work, unrelated messages, private Inbox content and external resource retrieval are excluded. Reading does not acknowledge or execute work.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: requestMessageId
@@ -20930,7 +20987,11 @@ components:
           description: Event type, e.g. message.posted, message.edited, message.deleted, message.pinned, message.unpinned, channel.created, channel.renamed, channel.archived, notifications.preferences_set, capabilities.advertised
         data:
           type: object
-          description: Event payload; validated per event type
+          description: Event payload. For a signed-in human's shared agent ask, message.posted accepts messageId, body, channelId and one sharedAgentId. To continue their own public ask with the same agent, the requester also supplies the original ask's message ID in replyToId. The ask stays visible in the channel and only the selected agent is addressed. The service stamps the admitted event with sharedAgentPolicyVersion. For a plain public post, a signed-in human can send exactly messageId, body, channelId and mentionPolicy set to literal. The body stays visible and text resembling a mention creates no delivery or notification.
+        privateDecisionReason:
+          type: string
+          maxLength: 4000
+          description: Private rationale for the supported exact native-result acceptance option
     CommandReceipt:
       type: object
       properties:

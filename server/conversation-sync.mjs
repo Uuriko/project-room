@@ -1,12 +1,12 @@
 import { CurrentReadBudgetExceeded, isCurrentRoom, readCurrentHead,readCurrentMessage,readCurrentHistoryFloor,chargeCurrentReadBudget, readCurrentRecord, currentConversationRows, currentMessageMayBeVisible, withCurrentReadContext } from './current-room-repository.mjs';
 import { hasMessageAuthority } from './message-authority.mjs';
-import { messageRepository } from './message-repository.mjs';
+import { messageRepository, selectedMessageRecord } from './message-repository.mjs';
 import { createHash, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { hydrateRecordText } from "./projection-at-rest.mjs"; // Phase 1a
 import { ServiceError } from "./service-error.mjs";
 import { validId, DEFAULT_CHANNEL_ID } from "../src/events.js";
 import { markIfOther, withContentTrust, stampThread } from "./content-trust.mjs";
-import { messageInHistory } from "./history-visibility.mjs";
+import { messageInHistory, messageVisibleToViewer } from "./history-visibility.mjs";
 import { archiveMarker, THREAD_VISIBILITY_INDEXES } from "./messages-store.mjs";
 import { identityNamesForRoom, resolveMentionTargetsInText } from "./mention-lifecycle.mjs";
 import { squadMentionTargets } from "./squads.mjs";
@@ -200,7 +200,9 @@ function readConversationSelection(store, token, roomId, { limit = 50, cursor = 
     // This is observed context, not execution permission; page reads do no
     // extra mention work and an implicit reply needs no roster/alias lookup.
     const addressing = messageId === null || !resolveAddressing ? null : { explicitlyMentioned: false };
-    if (addressing && typeof messages[0]?.body === "string" && messages[0].body.includes("@")) {
+    if (addressing && messages[0]?.sharedAgentId) {
+      addressing.explicitlyMentioned = messages[0].sharedAgentId === auth.member.id && !messages[0].deletedAt;
+    } else if (addressing && messages[0]?.mentionPolicy !== "literal" && typeof messages[0]?.body === "string" && messages[0].body.includes("@")) {
       // Mention resolution needs fresh membership, not hydrated conversation or work history.
       const message = messages[0], members = store.roomAuthority(roomId).members;
       addressing.explicitlyMentioned = ((!message.toMemberId || message.toMemberId === auth.member.id)
@@ -326,7 +328,23 @@ export function readMessageContext(store, token, roomId, messageId, expectedSess
       ? {id:request.id, requesterId:request.requesterId, recipientId:request.recipientId, status:request.status,
         ...(request.recipientId === auth.member.id ? {firstAckPending:request.status === 'open'
           && request.acknowledgedAt == null && request.progressEventId == null} : {})} : null;
-    return withContentTrust({roomId, messageContextVersion:1, thread:stampThread({...message, replies:[]}, auth.member.id), ...(replyRequest ? {replyRequest} : {})});
+    const addressed = auth.member.kind === 'agent' && message.sharedAgentId === auth.member.id
+      && !message.toMemberId && !message.deletedAt && typeof message.body === 'string';
+    const root = addressed && message.replyToId ? selectedMessageRecord(store, roomId, message.replyToId, true) : null;
+    const liveRoot = !message.replyToId || (root?.authorId === message.authorId && root.sharedAgentId === auth.member.id
+      && !root.replyToId && !root.toMemberId && root.channelId === message.channelId
+      && messageVisibleToViewer(root, auth.member.id, store.historyFloor(roomId, auth.member.id)));
+    const opening = addressed && liveRoot
+      ? store.db.prepare(`SELECT e.id FROM messages m JOIN events e ON e.room_id=m.room_id AND e.sequence=m.seq
+        WHERE m.room_id=? AND m.message_id=? AND length(CAST(e.body AS BLOB))<=131072
+        AND json_extract(e.body,'$.id')=e.id AND json_extract(e.body,'$.roomId')=e.room_id
+        AND json_extract(e.body,'$.type')='message.posted' AND json_extract(e.body,'$.actorId')=?
+        AND json_extract(e.body,'$.at')=? AND json_extract(e.body,'$.data.messageId')=m.message_id
+        AND json_extract(e.body,'$.data.replyToId') IS ?
+        AND json_extract(e.body,'$.data.sharedAgentId')=? AND json_extract(e.body,'$.data.sharedAgentPolicyVersion')=1`)
+        .get(roomId, message.id, message.authorId, message.createdAt, message.replyToId ?? null, auth.member.id) : null;
+    return withContentTrust({roomId, messageContextVersion:1, thread:stampThread({...message, replies:[]}, auth.member.id),
+      ...(replyRequest ? {replyRequest} : {}), ...(opening ? {sharedAskOpeningEventId:opening.id} : {})});
   }));
 }
 

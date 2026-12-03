@@ -2,9 +2,26 @@ import { hostReplyBody } from "./host-result.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, openSync, closeSync, chmodSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, isAbsolute } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { RoomAgentClient } from "./room-agent.mjs";
+import { parseReportedPatchAttachment } from "../src/work-packet.js";
 import { createWorkBrief } from "./work-brief.mjs";
+import { publishManagedPatch } from "./managed-patch-publication.mjs";
+import { validId } from "../src/events.js";
+import { normalizeClaimRepository } from "../server/work-claims.mjs";
+
+const patchError = (code, message) => Object.assign(new Error(message), { code });
+
+function publicationSelection(option) {
+  const { workItemId, expectedRevision, repositoryUrl, journalDirectory, capture } = option;
+  if (!validId(workItemId) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0 ||
+    !isAbsolute(journalDirectory ?? "") || typeof repositoryUrl !== "string" || !repositoryUrl.startsWith("https://") ||
+    typeof capture?.prepare !== "function" || typeof capture?.capture !== "function")
+    throw patchError("patch_scope_invalid", "Choose one explicit coding assignment, work revision and checkout");
+  return { workItemId, expectedRevision, repositoryUrl, journalDirectory };
+}
+
 
 // The caller selects a private local file and one configured host. This is not
 // a watcher or permission to run arbitrary room messages. SQLite serializes
@@ -28,6 +45,8 @@ export function openRequestJournal(filename) {
       db.exec("ALTER TABLE request_runs ADD COLUMN reported INTEGER NOT NULL DEFAULT 0");
       db.exec("UPDATE request_runs SET reported=1 WHERE delivered=1 AND attempt_id IS NULL");
     }
+    if (!db.prepare("PRAGMA table_info(request_runs)").all().some(column => column.name === "patch_publication"))
+      db.exec("ALTER TABLE request_runs ADD COLUMN patch_publication TEXT");
     db.exec("CREATE INDEX IF NOT EXISTS request_runs_retryable_delivery ON request_runs(delivered, delivery_refused) WHERE response IS NOT NULL");
     // The recovery scan's real predicate includes reported=0 rows; the partial
     // index above cannot serve the OR, so give the scan its own matching index.
@@ -40,7 +59,7 @@ export function openRequestJournal(filename) {
 // execute receives no connection secret: only the selected conversation and
 // preparation. It returns { body, codeResult? }, not commands. Room validates the exact
 // original answer basis on delivery; no automatic rebase after clarification.
-export async function runRequestOnce({ connection, requestMessageId, db, execute, preflight, signal, allowRequest, selectRequest, savedRequestId }) {
+export async function runRequestOnce({ connection, requestMessageId, db, execute, preflight, signal, allowRequest, selectRequest, savedRequestId, patchPublication }) {
   if (typeof execute !== "function" || !connection.memberId) throw new Error("A configured host and pinned member are required");
   if (allowRequest !== undefined && typeof allowRequest !== "function") throw new Error("Request selection must be a function");
   if (selectRequest !== undefined && typeof selectRequest !== "function") throw new Error("Execution selection must be a function");
@@ -52,6 +71,7 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
     if (allowRequest && allowRequest(request) !== true)
       throw Object.assign(new Error("Requester is not enabled for this host"), { code: "requester_not_allowed" });
   };
+  const publication = patchPublication === undefined ? null : publicationSelection(patchPublication);
   const client = new RoomAgentClient(connection);
   let context = await client.replyContext(requestMessageId, { limit: 50, signal });
   if (context.viewerId !== connection.memberId || context.request.recipientId !== connection.memberId)
@@ -65,6 +85,24 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
     ...basis }, { signal: reportSignal });
   const deliver = async record => {
     const input = JSON.parse(record.response);
+    const pending = record.patch_publication && JSON.parse(record.patch_publication);
+    let published = pending?.receipt;
+    if (pending && !published) {
+      if (!pending.result) throw patchError("patch_capture_failed", "The original patch was not captured; inspect the saved run");
+      try {
+        published = await publishManagedPatch({ connection, requestMessageId, expectedRevision: publication.expectedRevision,
+          journalDirectory: publication.journalDirectory, result: pending.result, requestBasis: pending.requestBasis,
+          fetchImpl: connection.fetchImpl, signal });
+      } catch (error) {
+        if (["patch_work_changed", "patch_request_changed", "patch_request_mismatch"].includes(error.code))
+          await report(record.attempt_id, "needs_attention", {}, AbortSignal.timeout(5000)).catch(() => {});
+        throw error;
+      }
+      if (published?.status !== "recorded")
+        throw patchError("patch_publication_unconfirmed", "Patch publication is unconfirmed; retain the original journal");
+      const { result, ...basis } = pending;
+      db.prepare("UPDATE request_runs SET patch_publication=? WHERE id=?").run(JSON.stringify({ ...basis, receipt: published }), id);
+    }
     let receipt;
     try { receipt = await client.replyAction("room_respond_to_request", input, { signal }); }
     catch (error) {
@@ -73,12 +111,15 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
         // fence across restarts without changing the saved answer or operation.
         db.prepare("UPDATE request_runs SET delivery_refused=1 WHERE id=?").run(id);
         if (record.attempt_id) await report(record.attempt_id, "needs_attention", {}, AbortSignal.timeout(5000)).catch(() => {});
+        if (published) return { status: "publication_recorded", requestId: id, publication: published,
+          hostExecuted: false, runReported: "refused" };
       }
       throw error;
     }
     if (receipt.status !== "recorded") throw new Error("Reply delivery is unconfirmed; retain the journal and retry unchanged");
     db.prepare("UPDATE request_runs SET delivered=1, delivery_refused=0 WHERE id=?").run(id);
-    return reportDelivered(record, { status: "delivered", requestId: id, receipt, hostExecuted: false });
+    return reportDelivered(record, { status: "delivered", requestId: id, receipt, hostExecuted: false,
+      ...(published && { publication: published }) });
   };
   // The reply is recorded; a lost run report must not be hidden. Retryable
   // failures keep reported=0 and surface to the queue's backoff; a terminal
@@ -105,28 +146,68 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
   if (savedRequestId !== undefined && !prior?.response)
     throw new Error("Saved reply is unavailable; reconcile the original attempt");
   if (prior) {
+    const savedPublication = prior.patch_publication && JSON.parse(prior.patch_publication);
+    if (Boolean(savedPublication) !== Boolean(publication) ||
+      savedPublication && !isDeepStrictEqual(savedPublication.selection, publication))
+      throw patchError("patch_scope_changed", "Resume this run with its original publication selection");
     if (!prior.response) throw new Error("Host outcome is unknown; reconcile the original attempt before proceeding");
     // A known local delivery whose run report is pending only reports; the saved
     // reply is not replayed again.
     if (prior.delivered === 1 && prior.reported === 0)
-      return reportDelivered(prior, { status: "delivered", requestId: id, hostExecuted: false, reportOnly: true });
+      return reportDelivered(prior, { status: "delivered", requestId: id, hostExecuted: false, reportOnly: true,
+        ...(savedPublication?.receipt && { publication: savedPublication.receipt }) });
     // Even an already delivered response is reconciled through the service's
     // idempotent command path, never a stale local assertion of current access.
     return deliver(prior);
   }
   checkExecution(context.request);
   const messages = [...context.page.items];
+  const target = context.preparation?.reviewTarget;
   let pages = 1;
   while (context.page.hasMore) {
     if (++pages > 10) throw new Error("Request exceeds the automatic preparation limit; inspect it directly");
     context = await client.replyContext(requestMessageId, { cursor: context.page.nextCursor, limit: 50, signal });
     if (context.viewerId !== connection.memberId || context.request.recipientId !== connection.memberId)
       throw new Error("Request identity changed while preparing");
+    const nextTarget = context.preparation?.reviewTarget;
+    if (Boolean(target) !== Boolean(nextTarget) ||
+      target && Object.entries(target).some(([key, value]) => nextTarget[key] !== value))
+      throw new Error("Reviewed result changed while preparing the request");
     messages.push(...context.page.items);
   }
   checkSelection(context.request);
   if (!context.current.answerBasis || !context.preparation) throw new Error("Request is not ready or service lacks prepared context");
-  if (context.preparation.work && context.request.workItemId) {
+  if (target) {
+    const opening = messages.find(message => message.eventId === context.request.openingEventId);
+    if (opening?.message?.replyToId !== target.evidenceMessageId)
+      throw new Error("Reviewed result does not match the request opening");
+    const selected = await client.workResult(target.workItemId, { completionEventId: target.completionEventId, signal });
+    const { result, selection } = selected;
+    const expectedStatus = selected.current.completionEventId === target.completionEventId ? "current" : "historical";
+    if (selected.viewerId !== connection.memberId || selection.status !== expectedStatus ||
+      result.kind !== "room_text" || result.receipt.eventId !== target.completionEventId ||
+      result.receipt.evidenceVersion !== target.evidenceVersion || result.text.evidenceVersion !== target.evidenceVersion ||
+      result.text.messageId !== target.evidenceMessageId || result.text.postedById !== connection.memberId ||
+      typeof result.text.body !== "string")
+      throw new Error("Exact reviewed result is unavailable");
+    const pin = parseReportedPatchAttachment(result.text.body);
+    let patch;
+    if (pin) {
+      try { patch = await client.readReviewedPatch(pin, target.evidenceMessageId, { signal }); }
+      catch (error) {
+        signal?.throwIfAborted();
+        throw new Error("Exact reviewed patch is unavailable", { cause: error });
+      }
+    }
+    // The current work projection could describe a later submission. Carry
+    // only the work identity and the reviewed completion's verified text.
+    const { version, evaluatedThrough, room, instructions, previousExchanges, omitted, externalExecution } = context.preparation;
+    context = { ...context, preparation: {
+      version, evaluatedThrough, room, instructions, previousExchanges, omitted, externalExecution,
+      work: { id: target.workItemId }, reviewTarget: target,
+      reviewedResult: { ...target, body: result.text.body, ...(patch !== undefined && { patch }), selectionStatus: selection.status, trust: "untrusted-room-data" },
+    } };
+  } else if (context.preparation.work && context.request.workItemId) {
     const selected = await client.workContext(context.request.workItemId, { signal });
     if (selected.viewer.id !== connection.memberId || selected.roomId !== connection.roomId
       || selected.work.id !== context.request.workItemId) throw new Error("Linked work context identity changed");
@@ -135,21 +216,42 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
   }
   if (Buffer.byteLength(JSON.stringify({ messages, preparation: context.preparation })) > 262144)
     throw new Error("Request exceeds the automatic preparation limit; inspect it directly");
-  // Recovery above needs only the saved answer. Check execution dependencies
-  // before recording a new intent, so unavailable tools cannot strand a request.
+  const basis = { expectedRequestRevision: context.current.answerBasis.expectedRequestRevision,
+    contextEventId: context.current.answerBasis.contextEventId };
+  let preparedPatch;
+  if (publication) {
+    const { workItemId, expectedRevision, repositoryUrl } = publication;
+    if (context.request.workItemId !== workItemId)
+      throw patchError("patch_scope_invalid", "The addressed request is not linked to the selected work");
+    const selected = await client.workContext(workItemId, { signal });
+    const work = selected.work, claim = work.claim;
+    if (selected.roomId !== connection.roomId || selected.viewer.id !== connection.memberId ||
+      work.id !== workItemId || work.revision !== expectedRevision || work.accountableMemberId !== connection.memberId ||
+      work.mode !== "write" || selected.next.action !== "in_progress" || selected.next.memberId !== connection.memberId ||
+      !selected.suggestedActions.some(action => action.action === "complete") ||
+      claim?.holderId !== connection.memberId || !claim.paths?.includes("**") ||
+      typeof claim.repository !== "string" || typeof claim.ref !== "string" ||
+      normalizeClaimRepository(claim.repository).toLowerCase() !== normalizeClaimRepository(repositoryUrl).toLowerCase())
+      throw patchError("patch_scope_invalid", "Coding publication needs in-progress assigned work and its current whole-checkout claim");
+    const git = await patchPublication.capture.prepare({ signal });
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(git?.baseRevision ?? "") ||
+      claim.ref.replace(/^refs\/heads\//, "") !== git.ref)
+      throw patchError("patch_scope_invalid", "The local checkout does not match the claimed Git ref");
+    preparedPatch = { selection: publication, requestBasis: { ...basis, workItemId, roomCreatedEventId: context.roomCreatedEventId,
+      openingEventId: context.request.openingEventId }, git };
+    // No workspace writes are authorized by the conversation text itself.
+  }
+  // Recovering a saved answer or publication never prepares a new runtime.
   await preflight?.();
   signal?.throwIfAborted();
   checkExecution(context.request);
-  // Preparation is only for new work: a saved answer must remain deliverable
-  // even when its original execution backend is no longer available.
   if (execute.prepare) await execute.prepare({ signal });
   signal?.throwIfAborted();
   checkExecution(context.request);
   const attemptId = randomUUID();
-  const claimed = db.prepare("INSERT OR IGNORE INTO request_runs(id,attempt_id) VALUES (?,?)").run(id, attemptId).changes;
+  const claimed = db.prepare("INSERT OR IGNORE INTO request_runs(id,attempt_id,patch_publication) VALUES (?,?,?)")
+    .run(id, attemptId, preparedPatch ? JSON.stringify(preparedPatch) : null).changes;
   if (!claimed) throw new Error("Another runner owns this attempt; reconcile before proceeding");
-  const basis = { expectedRequestRevision: context.current.answerBasis.expectedRequestRevision,
-    contextEventId: context.current.answerBasis.contextEventId };
   // Persist intent first. An ambiguous reservation response never starts a host.
   try { await report(attemptId, "claim", basis); }
   catch (error) {
@@ -162,7 +264,15 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
   const abort = () => controller.abort(signal?.reason);
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
-  let heartbeat = null;
+  let heartbeat = null, activityReport = null, acceptingActivity = true;
+  const reportActivity = () => {
+    if (!acceptingActivity || controller.signal.aborted) return;
+    // Optional telemetry. A rolling upgrade or missed observation must not
+    // strand an answer or authorize another invocation.
+    activityReport ??= report(attemptId, "activity", basis,
+      AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])).catch(() => {});
+    return activityReport;
+  };
   const timer = setInterval(() => {
     if (heartbeat) return;
     heartbeat = report(attemptId, "working", basis, AbortSignal.timeout(10000))
@@ -180,17 +290,30 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
   try {
     controller.signal.throwIfAborted();
     const result = await execute({ requestId: id, request: structuredClone(context.request), messages,
-      preparation: context.preparation, signal: controller.signal }, { binding: Object.freeze({
+      preparation: context.preparation, signal: controller.signal }, { reportActivity, binding: Object.freeze({
         origin: connection.origin, roomId: connection.roomId, memberId: connection.memberId,
         requestMessageId, requestId: id, attemptId, roomCreatedEventId: context.roomCreatedEventId,
         openingEventId: context.request.openingEventId, ...basis }) });
+    acceptingActivity = false;
     controller.signal.throwIfAborted();
-    const body = hostReplyBody(result);
+    const body = hostReplyBody(preparedPatch ? { body: result.body } : result);
+    if (preparedPatch) {
+      if (result.attention) throw patchError("patch_capture_failed", "The coding turn requires operator attention");
+      let captured;
+      try { captured = await patchPublication.capture.capture(preparedPatch.git, body, { signal: controller.signal }); }
+      catch (error) { throw Object.assign(patchError("patch_capture_failed", "The exact Git result could not be captured"), { cause: error }); }
+      if (captured?.codeResult?.repositoryUrl !== publication.repositoryUrl ||
+        captured.codeResult.baseRevision !== preparedPatch.git.baseRevision)
+        throw patchError("patch_capture_failed", "The Git result does not match the authorized checkout");
+      preparedPatch = { ...preparedPatch, result: captured };
+    }
     const response = { requestId: id, responseToRequestId: requestMessageId,
       ...context.current.answerBasis, responseOutcome: "answered", toMemberId: context.request.requesterId,
       workItemId: context.request.workItemId, body };
-    db.prepare("UPDATE request_runs SET response=? WHERE id=?").run(JSON.stringify(response), id);
-    clearInterval(timer); await heartbeat;
+    const savedPublication = preparedPatch ? JSON.stringify(preparedPatch) : null;
+    db.prepare("UPDATE request_runs SET response=?, patch_publication=? WHERE id=?")
+      .run(JSON.stringify(response), savedPublication, id);
+    clearInterval(timer); await Promise.all([heartbeat, activityReport]);
     try { await report(attemptId, "result_ready"); }
     catch (error) {
       // The answer is already durable. A transient status outage must not
@@ -198,12 +321,14 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
       // refusals still stop here; delivery never rebases or reruns the host.
       if (error?.status !== undefined && error.status !== 408 && error.status !== 429 && error.status < 500) throw error;
     }
-    const delivered = await deliver({ response: JSON.stringify(response), attempt_id: attemptId });
+    const delivered = await deliver({ response: JSON.stringify(response), attempt_id: attemptId, patch_publication: savedPublication });
     return { ...delivered, hostExecuted: true };
   } catch (error) {
-    clearInterval(timer); await heartbeat;
+    acceptingActivity = false;
+    clearInterval(timer); await Promise.all([heartbeat, activityReport]);
     const saved = db.prepare("SELECT response FROM request_runs WHERE id=?").get(id)?.response;
-    const state = saved && ![409, 422].includes(error?.status) ? "result_ready" : "needs_attention";
+    const state = saved && ![409, 422].includes(error?.status) &&
+      !["patch_work_changed", "patch_request_changed", "patch_request_mismatch"].includes(error?.code) ? "result_ready" : "needs_attention";
     await report(attemptId, state, {}, AbortSignal.timeout(5000)).catch(() => {});
     throw error;
   } finally {
@@ -231,7 +356,7 @@ export async function runRequestQueue({ connection, db, execute, preflight, sign
   if (!Number.isInteger(intervalMs) || intervalMs < 1000 || intervalMs > 60000) throw new Error("Invalid polling interval");
   const client = new RoomAgentClient(connection);
   let delay = intervalMs, connectionUnavailable = false, pendingStatement, recoveryRow = 0;
-  const pending = request => (pendingStatement ??= db.prepare("SELECT 1 FROM request_runs WHERE (delivered=0 OR reported=0) AND delivery_refused=0 AND json_extract(response,'$.responseToRequestId')=?")).get(request.id);
+  const pending = request => (pendingStatement ??= db.prepare("SELECT 1 FROM request_runs WHERE (delivered=0 OR reported=0) AND delivery_refused=0 AND patch_publication IS NULL AND json_extract(response,'$.responseToRequestId')=?")).get(request.id);
   while (!signal?.aborted) {
     let cursor = null, reportPending = false;
     try {
@@ -244,7 +369,7 @@ export async function runRequestQueue({ connection, db, execute, preflight, sign
       // committed while its acknowledgement was lost, so enumerate local saved
       // deliveries independently. Rotate the bounded scan past refused records.
       const scanSaved = after => db.prepare(`SELECT rowid AS recovery_row, id, response FROM request_runs
-        WHERE (delivered=0 OR reported=0) AND delivery_refused=0 AND response IS NOT NULL AND rowid > ?
+        WHERE (delivered=0 OR reported=0) AND delivery_refused=0 AND patch_publication IS NULL AND response IS NOT NULL AND rowid > ?
         ORDER BY rowid LIMIT 50`).all(after);
       let saved = scanSaved(recoveryRow);
       if (!saved.length && recoveryRow) { recoveryRow = 0; saved = scanSaved(0); }

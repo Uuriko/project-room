@@ -56,3 +56,15 @@ test("members mutated in place still invalidate (state.members is mutated by the
   state.members.ada.displayName = "Ada Two";
   assert.doesNotMatch(cache.html("ping @Ada", Object.values(state.members), esc, "y"), /data-mention-id="ada"/);
 });
+
+test("literal policy preserves mention spellings and Markdown without reusing cached pills", () => {
+  const { cache, calls } = counting();
+  const roster = members();
+  const body = "**Copied:** <@bot> @(bot) @Ada";
+  assert.match(cache.html(body, roster, esc, "x"), /data-mention-id="bot"/);
+  const literal = cache.html(body, roster, esc, "x", "literal");
+  assert.doesNotMatch(literal, /data-mention-id/);
+  assert.match(literal, /<strong>Copied:<\/strong> &lt;@bot&gt; @\(bot\) @Ada/);
+  assert.equal(cache.html(body, roster, esc, "x", "literal"), literal);
+  assert.equal(calls(), 2);
+});

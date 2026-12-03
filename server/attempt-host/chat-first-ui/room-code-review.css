@@ -1,0 +1,8 @@
+#result-code-review :is(.room-code-provenance pre, .room-code-provenance code) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#result-exact-text > summary {
+  margin-block: .5rem;
+  cursor: pointer;
+}

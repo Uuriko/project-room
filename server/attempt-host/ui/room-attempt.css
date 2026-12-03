@@ -1,0 +1,33 @@
+#room-attempt {
+  color-scheme: light dark;
+  --page: light-dark(#f5f6f8, #12151b);
+  --surface: light-dark(#fff, #1a2028);
+  --ink: light-dark(#1b2432, #e7edf5);
+  --muted: light-dark(#47566a, #a8b6c8);
+  --line: light-dark(#d8e0e9, #384454);
+  --accent: light-dark(#214fc2, #a7c0ff);
+  background: var(--page);
+  color: var(--ink);
+  font-family: system-ui, sans-serif;
+}
+
+#room-attempt, #room-attempt * { box-sizing: border-box; }
+body:has(> #room-attempt) { margin: 0; }
+#room-attempt main { width: min(100% - 2rem, 43rem); margin: 2rem auto; }
+#room-attempt .room-heading { color: var(--muted); font-size: .9rem; font-weight: 650; margin-bottom: .75rem; }
+#room-attempt main > section { background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; padding: clamp(1rem, 4vw, 1.75rem); }
+#room-attempt h1 { font-size: clamp(1.45rem, 5vw, 1.9rem); line-height: 1.2; margin: 0; }
+#room-attempt h2 { font-size: 1.08rem; margin: 0; }
+#room-attempt p { line-height: 1.45; }
+#room-attempt .attempt-state { color: var(--accent); font-weight: 620; margin: .65rem 0 1.25rem; overflow-wrap: anywhere; }
+#room-attempt dl { margin: 0; display: grid; gap: .7rem; }
+#room-attempt dt { margin-bottom: .15rem; color: var(--muted); font-size: .86rem; }
+#room-attempt dd { margin: 0; overflow-wrap: anywhere; }
+#room-attempt code { font-family: ui-monospace, monospace; font-size: .91rem; }
+#room-attempt .pending-action { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1.1rem; }
+#room-attempt .pending-action p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#room-attempt .approval-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+#room-attempt button { background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: .5rem; padding: .55rem .95rem; min-height: 44px; font: inherit; }
+#room-attempt button[data-tone="default"]:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+#room-attempt button:disabled { opacity: .55; }
+#room-attempt button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

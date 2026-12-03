@@ -392,6 +392,8 @@ let choosingComposerRecipient = false;
 // Navigation and identity fences prevent a late response stealing the view.
 let pendingHashReveal = null;
 let requestRuns = {}, requestRunsReading = false, requestRunsReadKey = "";
+const pendingRequestStops = new Map();
+let requestStopVersion = 0;
 let assistantDraft = null;
 let requestMode = null, requestReading = false, requestEpoch = 0;
 const composerKey = () => requestMode ? replyDraftKey(requestMode, currentThreadId) : assistantDraft ? `assistant:${assistantDraft.runId}` : currentThreadId ?? (activeDirectMemberId ? directDraftKey(activeDirectMemberId) : channelDraftKey(activeChannelId));
@@ -1843,7 +1845,8 @@ function syncComposerChrome() {
   const bar = $("#composer-toolbar");
   // Room chat is the default. Direct messaging is an explicit action in
   // Message options; never hide an already-addressed private draft.
-  if (bar) bar.hidden = Boolean(activeDirectMemberId && !requestMode) || !composerAudiencePickerVisible({
+  const closing = requestMode?.kind === "cancelled";
+  if (bar) bar.hidden = closing || Boolean(activeDirectMemberId && !requestMode) || !composerAudiencePickerVisible({
     recipientId: to,
     requestMode: Boolean(requestMode),
     choosingRecipient: choosingComposerRecipient,
@@ -1859,7 +1862,7 @@ function syncComposerChrome() {
     // (blocked/rejected/revoked) is surfaced, so a refusal is never a
     // surprise. No row / pending / approved needs no callout.
     const audience = composerAudienceNote(state?.members, to);
-    if (audience) {
+    if (audience && !closing) {
       note.textContent = activeDirectMemberId && !requestMode ? uiText("direct.private") : audience;
       note.title = audience;
       const consent = dmConsentPeerSummary(dmConsents, state.members, session?.member?.id, to);
@@ -2738,6 +2741,7 @@ function renderMessages() {
   const focusedOnScreen = Boolean(focusedRect && focusedRect.bottom > 0 && focusedRect.top < innerHeight);
   const focusAction = focused?.dataset.messageAction;
   const focusedFeedback = focused?.closest(".draft-feedback");
+  const focusedRunStatus = focused?.hasAttribute("data-request-run");
   // A control inside a work card is restored by setTimelineWorkNode when that
   // card is re-rendered, but the interleave can then move the card, and moving
   // a node drops focus. Remembered here, restored once at the end, when every
@@ -2796,7 +2800,8 @@ function renderMessages() {
     if (node.dataset.key !== key) node.dataset.key = key;
     if (node.dataset.messageRecordId !== message.id) node.dataset.messageRecordId = message.id;
     const muted = isMutedBy(state, session?.member?.id, message.authorId);
-    const className = `message${cluster.grouped ? " grouped" : ""}${muted ? " muted" : ""}${session && !muted && messageMentionsMember(message.body, session.member) ? " mentioned" : ""}`;
+    const addressed = session && !muted && message.mentionPolicy !== "literal" && messageMentionsMember(message.body, session.member);
+    const className = `message${cluster.grouped ? " grouped" : ""}${muted ? " muted" : ""}${addressed ? " mentioned" : ""}`;
     if (node.className !== className) node.className = className;
     if (node.getAttribute("tabindex") !== "-1") node.tabIndex = -1;
     const html = messageContent(message, cluster, message.id === unreadAnchorId || message.id === horizonAnchorId, mentionable);
@@ -2916,8 +2921,9 @@ function renderMessages() {
   if (focused && !focused.isConnected) {
     const row = [...list.children].find(e => e.dataset.key === focusKey);
     const replacement = focusedMessage ? row : focusedFeedback ? row?.querySelector(".draft-state")
-      : [...(row?.querySelectorAll("[data-message-action]") || [])].find(e => e.dataset.messageAction === focusAction);
-    const target = replacement;
+      : [...(row?.querySelectorAll("[data-message-action]") || [])].find(e => e.dataset.messageAction === focusAction
+        && (focusAction !== "request-stop" || e.dataset.controlId === focused.dataset.controlId));
+    const target = replacement ?? (focusedRunStatus || focusAction === "request-stop" ? row?.querySelector("[data-request-run]") : null);
     target?.focus({ preventScroll: true });
   }
   // Only when the update dropped focus to the body: a member who moved focus
@@ -3193,7 +3199,7 @@ function messageContent(m, cluster = {}, unreadStart = false, members = Object.v
   const groupedTime = cluster.grouped
     ? `<time class="grouped-time" datetime="${esc(m.createdAt)}">${esc(time(m.createdAt))}</time>`
     : "";
-  return `${divider}${groupedTime}<div class="message-avatar ${author.kind}" aria-hidden="true">${initials(author.displayName)}</div><div class="message-content"><div class="message-meta"><strong>${esc(authorLabel)}</strong>${isPinned(state, m.id) ? `<span class="pinned-chip">Pinned</span>` : ""}<a class="message-time" href="${esc(recordHref("message", m.id))}" data-open-message="${esc(m.id)}" aria-label="Link to message by ${esc(authorLabel)} at ${esc(time(m.createdAt))}"><time datetime="${esc(m.createdAt)}">${esc(time(m.createdAt))}</time></a></div><div class="message-context">${m.toMemberId ? `<span class="audience-chip">To ${esc(name(m.toMemberId))} · private</span>` : ""}${parent && parent.id !== currentThreadId ? `<a class="source-link reply-preview" href="${esc(recordHref("message", parent.id))}" data-open-message="${esc(parent.id)}">↳ ${esc(name(parent.authorId))}: ${parent.deletedAt ? "Message deleted" : esc(clipGraphemes(parent.body ?? "", 90))}</a>` : ""}</div>${muted ? `<p class="message-body message-muted">Hidden: you muted ${esc(authorLabel)}.</p>` : m.deletedAt ? `<p class="message-body message-tombstone">Message deleted</p>` : `<div class="message-body">${bodyHtmlCache.html(m.body, members, esc, m.id)}</div>${messageFileChips(m.id)}`}<div class="draft-feedback">${muted ? "" : draftFeedbackHTML(m)}</div>${messageLinksHTML(m, { linked, moderation, count, muted })}</div>`;
+  return `${divider}${groupedTime}<div class="message-avatar ${author.kind}" aria-hidden="true">${initials(author.displayName)}</div><div class="message-content"><div class="message-meta"><strong>${esc(authorLabel)}</strong>${isPinned(state, m.id) ? `<span class="pinned-chip">Pinned</span>` : ""}<a class="message-time" href="${esc(recordHref("message", m.id))}" data-open-message="${esc(m.id)}" aria-label="Link to message by ${esc(authorLabel)} at ${esc(time(m.createdAt))}"><time datetime="${esc(m.createdAt)}">${esc(time(m.createdAt))}</time></a></div><div class="message-context">${m.toMemberId ? `<span class="audience-chip">To ${esc(name(m.toMemberId))} · private</span>` : ""}${parent && parent.id !== currentThreadId ? `<a class="source-link reply-preview" href="${esc(recordHref("message", parent.id))}" data-open-message="${esc(parent.id)}">↳ ${esc(name(parent.authorId))}: ${parent.deletedAt ? "Message deleted" : esc(clipGraphemes(parent.body ?? "", 90))}</a>` : ""}</div>${muted ? `<p class="message-body message-muted">Hidden: you muted ${esc(authorLabel)}.</p>` : m.deletedAt ? `<p class="message-body message-tombstone">Message deleted</p>` : `<div class="message-body">${bodyHtmlCache.html(m.body, members, esc, m.id, m.mentionPolicy)}</div>${messageFileChips(m.id)}`}<div class="draft-feedback">${muted ? "" : draftFeedbackHTML(m)}</div>${messageLinksHTML(m, { linked, moderation, count, muted })}</div>`;
 }
 function mentionsFilterOn() {
   return $("#search-mentions")?.getAttribute("aria-pressed") === "true";
@@ -3288,32 +3294,142 @@ function restoreComposer(draft) {
   syncComposerChrome();
   autosizeComposer();
 }
+function requestStopControl(id) {
+  const request = state?.replyRequests?.[id], run = requestRuns[id];
+  if (request?.status !== "open" || session?.member.kind !== "human" || session.member.id !== request.requesterId ||
+    !run || run.requestRevision !== request.revision || run.requestContext !== request.contextEventId ||
+    client.sectionAvailability("requestRuns")?.available === false) return null;
+  const control = run.control;
+  return typeof control?.id === "string" && control.id &&
+    ["available", "requested", "interrupted", "unconfirmed"].includes(control.state) ? control : null;
+}
 function requestRunLabel(id) {
-  if(client.sectionAvailability('requestRuns')?.available===false)return uiText("currentRoom.executionUnavailable");
+  const request = state?.replyRequests?.[id];
+  if (!request) return "";
+  if (request.status !== "open")
+    return ({ answered: "Answered", declined: "Declined", cancelled: "Request closed" })[request.status] ?? "";
+  if (state.members[request.recipientId]?.active === false) return "Recipient unavailable";
   const run = requestRuns[id];
-  if (!run || state?.replyRequests?.[id]?.status !== "open") return "";
+  if (!run || client.sectionAvailability("requestRuns")?.available === false) return "Reply requested";
+  const stopLabel = ({ requested: "Stop requested", interrupted: "Agent turn interrupted",
+    unconfirmed: "Stop unconfirmed" })[requestStopControl(id)?.state];
+  if (stopLabel) return stopLabel;
   const status = run.state === "working" && Date.now() - run.updatedAt > 120000 ? "unknown" : run.state;
-  return ({ working: "Agent working", result_ready: "Result saved · delivery pending",
-    needs_attention: "Host needs attention · original attempt retained", unknown: "Host connection lost · original attempt retained" })[status] ?? "";
+  const started = Number.isSafeInteger(run.firstActivityAt)
+    && run.requestRevision === request.revision && run.requestContext === request.contextEventId;
+  return ({ working: started ? "Agent started" : "Host picked up request",
+    result_ready: "Result saved · delivery pending", needs_attention: "Host needs attention",
+    unknown: "Host stopped reporting · outcome unknown" })[status] ?? "Reply requested";
+}
+function requestStopMarkup(id) {
+  const control = requestStopControl(id);
+  if (control?.state !== "available" || isRoomArchived(state)) return "";
+  const pending = pendingRequestStops.get(id);
+  const stopping = pending?.identity === session && pending.controlId === control.id;
+  return uiText("request.stopButtonHtml", { messageId: esc(id), controlId: esc(control.id),
+    agentLabelId: esc(recordDomId("message", id)), pendingAttributes: stopping ? ' aria-disabled="true" aria-busy="true"' : "" });
+}
+function paintRequestRuns() {
+  for (const node of document.querySelectorAll("[data-request-run]")) {
+    const id = node.dataset.requestRun, label = requestRunLabel(id);
+    const named = Boolean(requestStopControl(id));
+    const activity = node.closest("[data-request-activity]");
+    activity?.toggleAttribute("data-has-control", named);
+    const agent = activity?.querySelector("[data-request-agent]");
+    if (agent) agent.hidden = !named;
+    if (node.textContent !== label) node.textContent = label;
+    const stop = node.nextElementSibling;
+    if (!stop?.hasAttribute("data-request-stop")) continue;
+    const markup = requestStopMarkup(id);
+    if (stop.innerHTML === markup) continue;
+    const focused = stop.contains(document.activeElement) ? document.activeElement.dataset.controlId : null;
+    stop.innerHTML = markup;
+    const replacement = stop.querySelector("button");
+    if (focused) (replacement?.dataset.controlId === focused ? replacement : node).focus({ preventScroll: true });
+  }
+}
+async function stopRequest(id, controlId) {
+  const control = requestStopControl(id), request = state?.replyRequests?.[id], identity = session;
+  if (control?.state !== "available" || control.id !== controlId || isRoomArchived(state) ||
+    pendingRequestStops.get(id)?.identity === identity) return;
+  const ticket = { identity, controlId: control.id };
+  const generation = client.generation, roomId = state.room.id;
+  const current = () => generation === client.generation && session === identity && client.session === identity &&
+    state?.room.id === roomId && client.ownsAccountSession();
+  pendingRequestStops.set(id, ticket);
+  paintRequestRuns();
+  try {
+    const data = { action: "stop", requestMessageId: id, controlId: control.id,
+      expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
+    const receipt = await client.request(client.path("/request-runs"), { method: "POST", data });
+    if (!current()) return;
+    if (receipt?.contractVersion !== 1 || receipt.roomId !== roomId || receipt.viewerId !== identity.member.id ||
+      receipt.requestMessageId !== id || receipt.control?.id !== control.id ||
+      !["requested", "interrupted", "unconfirmed"].includes(receipt.control.state))
+      throw new Error("Stop receipt was not confirmed");
+    requestStopVersion++;
+    const observed = requestStopControl(id);
+    if (observed?.id === control.id && observed.state !== "interrupted" &&
+      !(observed.state === "unconfirmed" && receipt.control.state === "requested"))
+      requestRuns[id] = { ...requestRuns[id], control: receipt.control };
+  } catch (error) {
+    if (current()) {
+      const sameControl = requestStopControl(id)?.id === controlId;
+      if ([401, 403].includes(error.status) || error.code === "session_binding_changed" ||
+        (sameControl && error.status !== 409)) client.handleFailure(error);
+      if (current() && sameControl)
+        notice("Stop could not be confirmed. Check the request status.", true);
+    }
+  } finally {
+    if (pendingRequestStops.get(id) === ticket) pendingRequestStops.delete(id);
+    if (current()) {
+      paintRequestRuns();
+      void refreshRequestRuns({ force: true });
+    }
+  }
 }
 async function refreshRequestRuns({ force = false } = {}) {
-  if(client.sectionAvailability('requestRuns')?.available===false)return;
-  if (!state || !session || requestRunsReading || document.hidden) return;
-  const openIds = Object.values(state.replyRequests ?? {}).filter(request => request.status === "open").map(request => request.id).sort();
+  const section = client.sectionAvailability("requestRuns");
+  if (section?.available === false) return;
+  if (!state || !session || document.hidden) return;
+  const generation = client.generation, roomId = state.room.id, identity = session, viewerId = identity.member.id;
+  const selected = section?.coverage === "selected-requests";
+  const scope = JSON.stringify([generation, roomId, viewerId, selected]) + "|";
+  if (!requestRunsReadKey.startsWith(scope)) requestRuns = Object.create(null);
+  if (requestRunsReading) return;
+  const requests = Object.values(state.replyRequests ?? {}).filter(request => request.status === "open");
+  const openIds = requests.map(request => request.id).sort();
   if (!openIds.length) { requestRuns = {}; requestRunsReadKey = ""; return; }
-  const key = JSON.stringify([client.generation, state.room.id, session.member.id, openIds]);
+  const basis = new Map(requests.map(request => [request.id, [request.revision, request.contextEventId]]));
+  const limit = selected ? 8 : openIds.length;
+  const key = scope + JSON.stringify(openIds.map(id => [id, ...basis.get(id)]));
   if (!force && key === requestRunsReadKey) return;
   requestRunsReadKey = key;
   requestRunsReading = true;
-  const generation = client.generation, roomId = state.room.id, viewerId = session.member.id;
+  const stopVersion = requestStopVersion;
+  const current = () => generation === client.generation && state?.room.id === roomId &&
+    session === identity && client.session === identity && client.ownsAccountSession();
   try {
-    const view = await client.request(client.path("/request-runs"));
-    if (generation !== client.generation || view.roomId !== roomId || view.viewerId !== viewerId) return;
-    requestRuns = view.runs;
+    const runs = Object.create(null);
+    for (let offset = 0; offset < openIds.length && current(); offset += limit) {
+      const ids = openIds.slice(offset, offset + limit);
+      const query = selected ? "?" + new URLSearchParams(ids.map(id => ["requestMessageId", id])) : "";
+      const view = await client.request(client.path("/request-runs" + query));
+      if (!current()) break;
+      if (view?.contractVersion !== 1 || view.roomId !== roomId || view.viewerId !== viewerId ||
+        !view.runs || typeof view.runs !== "object" || Array.isArray(view.runs) ||
+        selected && Object.keys(view.runs).some(id => !ids.includes(id)))
+        throw new Error("Request run observation was unconfirmed");
+      for (const [id, run] of Object.entries(view.runs)) {
+        const expected = basis.get(id);
+        if (expected) runs[id] = { ...run, requestRevision: expected[0], requestContext: expected[1] };
+      }
+    }
+    // A read started before the stop receipt cannot overwrite that receipt.
+    if (current() && stopVersion === requestStopVersion) requestRuns = runs;
   } catch { /* Last heartbeat still ages into unknown; never claim a new run. */ }
   finally { requestRunsReading = false; }
-  if (generation !== client.generation) return;
-  for (const node of document.querySelectorAll("[data-request-run]")) node.textContent = requestRunLabel(node.dataset.requestRun);
+  if (current()) paintRequestRuns();
   // A request arriving during the read still gets its initial status promptly.
   void refreshRequestRuns();
 }
@@ -3326,33 +3442,42 @@ function requestControls(message) {
       ? `<button type="button" class="message-to-work" data-message-id="${esc(previous.id)}" data-message-action="request-follow-up">Follow up</button>` : "";
   }
   const own = session.member.id, open = request.status === "open";
-  const status = open ? state.members[request.recipientId]?.active === false ? "Recipient unavailable" : "Reply requested"
-    : ({ answered: "Answered", declined: "Declined", cancelled: "Cancelled" })[request.status];
   const actions = [];
   if (replyFollowUp(state, request.id, own)) actions.push(["follow-up", "Follow up"]);
   if (open && own === request.recipientId) actions.push(["answered", "Answer request"], ["declined", "Decline"]);
-  if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Cancel request"]);
-  return `<span class="request-state">${esc(status)}</span><span class="request-state" data-request-run="${esc(message.id)}" role="status">${esc(requestRunLabel(message.id))}</span>${actions.map(([kind, label]) =>
+  if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Close request"]);
+  const activity = Boolean(requestStopControl(message.id));
+  const target = displayName(request.recipientId);
+  return `<span class="request-activity" data-request-activity${activity ? " data-has-control" : ""}><strong data-request-agent id="${esc(recordDomId("message", message.id))}-agent"${activity ? "" : " hidden"}>${esc(target)}</strong><span class="request-state" data-request-run="${esc(message.id)}" role="status" tabindex="-1">${esc(requestRunLabel(message.id))}</span><span data-request-stop>${requestStopMarkup(message.id)}</span></span>${actions.map(([kind, label]) =>
     `<button type="button" class="message-to-work" data-message-id="${esc(message.id)}" data-message-action="request-${kind}">${label}</button>`).join("")}`;
 }
 function syncRequestComposer() {
   const mode = requestMode, active = Boolean(mode) || requestReading;
   $("#request-mode-bar").hidden = !active;
+  const closing = mode?.kind === "cancelled", closeWarning = $("#request-close-warning");
+  closeWarning.hidden = !closing;
+  $("#message-form").classList.toggle("closing-request", closing);
   const requestButton = $("#request-reply");
   const requestHost = $("#composer-options .composer-options-panel");
   if (requestButton.parentElement !== requestHost) requestHost.append(requestButton);
   requestButton.hidden = !state || active;
   const request = mode?.requestMessageId && state?.replyRequests?.[mode.requestMessageId];
+  if (closing) closeWarning.textContent = state?.members[request?.recipientId]?.kind === "agent"
+    ? "This closes the reply request. The agent may still be working." : "This closes the reply request.";
   const changed = request && (request.revision !== mode.expectedRequestRevision || request.contextEventId !== mode.contextEventId);
-  const label = mode?.followUpRequestId ? "Follow up · Earlier exchange included" : mode?.resultEventId ? "Ask about credit" : mode ? ({ request: "Request a reply", answered: "Answer request", declined: "Decline", cancelled: "Cancel request" })[mode.kind] : "";
+  const label = mode?.followUpRequestId ? "Follow up · Earlier exchange included" : mode?.resultEventId ? "Ask about credit" : mode ? ({ request: "Request a reply", answered: "Answer request", declined: "Decline", cancelled: "Close request" })[mode.kind] : "";
   const work = mode?.resultEventId && state?.workItems[mode.workItemId];
   const subject = work ? work.title + (work.receipt?.eventId !== mode.resultEventId ? " · Earlier result" : "")
     : request ? (conversation?.byId.get(request.id)?.deletedAt ? "Message deleted" : (conversation?.byId.get(request.id)?.body ?? "").slice(0, 80)) : "";
-  setText("#request-mode-label", requestReading ? "Reading request…" : [label, subject, pendingMessage ? "Retry original" : changed ? "Context changed" : ""].filter(Boolean).join(" · "));
+  const heading = closing && subject ? "" : label;
+  setText("#request-mode-label", requestReading ? "Reading request…" : [heading, subject, pendingMessage ? "Retry original" : changed ? "Context changed" : ""].filter(Boolean).join(" · "));
   $("#request-refresh").hidden = !request || !changed || Boolean(pendingMessage) || requestReading || request.status !== "open";
   $("#request-exit").disabled = busy;
   const input = $("#message-input"), select = $("#message-to-select"), send = $("#message-form button[type=submit]");
   const archived = Boolean(state) && isRoomArchived(state); // Issue #6 A2: an archived room is read only.
+  input.setAttribute("aria-describedby", closeWarning.hidden ? "message-length-status composer-hint"
+    : "message-length-status " + closeWarning.id);
+  input.required = !closing;
   input.readOnly = Boolean(mode && pendingMessage);
   input.disabled = busy || requestReading || archived;
   select.disabled = busy || requestReading || Boolean(assistantDraft) || Boolean(mode && (mode.kind !== "request" || mode.followUpRequestId || pendingMessage));
@@ -3362,6 +3487,9 @@ function syncRequestComposer() {
   send.disabled = busy || requestReading || archived || composerOverLimit() || Boolean(request && request.status !== "open" && !pendingMessage);
   const action = pendingMessage && mode ? "Retry original" : mode ? mode.kind === "request" ? "Send request" : mode.kind === "answered" ? "Send answer" : label : "Send";
   send.setAttribute("aria-label", action); send.title = action;
+  const closeLabel = $("#request-close-submit-label");
+  closeLabel.hidden = !closing;
+  if (closing) setText("#request-close-submit-label", action);
   input.placeholder = archived ? "This room is archived." : (!mode && composerPrivateLabel()) || composerPlaceholder({ workKind: mode?.kind ?? null, inThread: Boolean(currentThreadId), channelName: activeChannel()?.name ?? DEFAULT_CHANNEL_ID });
   if (active) $("#reply-bar").hidden = true;
   syncComposerChrome();
@@ -5069,6 +5197,16 @@ $("#channel-archive-button").addEventListener("click", async e => {
     channelArchiveArmed = false; button.textContent = "Archive channel";
   }
 });
+function detachOtherPrivateThread(recipientId) {
+  if (requestMode?.kind !== "request" || requestMode.followUpRequestId || requestMode.resultEventId
+    || pendingMessage || !recipientId) return;
+  for (let parent = conversation?.byId.get(replyToId); parent; parent = conversation.byId.get(parent.replyToId)) {
+    if (parent.toMemberId && parent.authorId !== recipientId && parent.toMemberId !== recipientId) {
+      replyToId = null;
+      return;
+    }
+  }
+}
 function submitRequest(form) {
   if (!state || busy || requestReading) return;
   const mode = requestMode, key = composerKey(), identity = session, generation = client.generation;
@@ -5076,12 +5214,15 @@ function submitRequest(form) {
   // Keyboard/programmatic submission must respect the terminal-request state
   // used by the disabled button. An uncertain command still retries unchanged.
   if (request && request.status !== "open" && !pendingMessage) return;
-  if (!$("#message-input").value.trim()) return;
+  const typed = $("#message-input").value.trim();
+  if (!typed && mode.kind !== "cancelled" && !pendingMessage) return;
   const hadPending = Boolean(pendingMessage);
   try {
     if (!pendingMessage) {
-      const data = replyDraftData(mode, { body: $("#message-input").value.trim(),
-        toMemberId: $("#message-to-select").value || null, replyToId, messageId: crypto.randomUUID(),
+      const toMemberId = $("#message-to-select").value || null;
+      detachOtherPrivateThread(toMemberId);
+      const data = replyDraftData(mode, { body: typed || "Closed from chat.",
+        toMemberId, replyToId, messageId: crypto.randomUUID(),
         channelId: activeChannelId });
       pendingMessage = draftCommand(null, mode.kind === "cancelled" ? REPLY_CANCELLED : T.MESSAGE_POSTED, data);
     }
@@ -5098,7 +5239,7 @@ function submitRequest(form) {
       drafts.clear(key); requestMode = null; requestEpoch++;
       restoreComposer(drafts.get(composerKey())); updateReply(); persistDrafts();
       if (mode.resultEventId) renderReturnBrief();
-      notice(mode.kind === "request" ? "Request saved." : mode.kind === "cancelled" ? "Request cancelled." : "Reply saved.");
+      notice(mode.kind === "request" ? "Request saved." : mode.kind === "cancelled" ? "Request closed." : "Reply saved.");
     } catch (error) {
       if (generation !== client.generation || session !== identity || !state) return;
       // draftRefused: only a refusal issued after the exact-operation lookup
@@ -5163,8 +5304,10 @@ $("#message-list").addEventListener("click", e => {
   if (e.target.closest("[data-empty-invite]")) { $("#invite-people-button")?.click(); return; }
   const chip = e.target.closest("[data-mention-id]");
   if (chip && state) { applyMentionMember(state.members[chip.dataset.mentionId]); return; }
-  const button = e.target.closest("[data-message-id]"); if (!button || !state || busy) return;
+  const button = e.target.closest("[data-message-id]"); if (!button || !state) return;
   const id = button.dataset.messageId;
+  if (button.dataset.messageAction === "request-stop") { void stopRequest(id, button.dataset.controlId); return; }
+  if (busy) return;
   // An action picked from the "⋯" overflow menu closes the menu behind it.
   button.closest("details.message-more")?.removeAttribute("open");
   if (button.dataset.messageAction?.startsWith("request-")) openRequestMode(button.dataset.messageAction.slice(8), id);
@@ -5344,6 +5487,7 @@ function applyMentionMember(member, { exact = true } = {}) {
 $("#message-input").addEventListener("input", () => { autosizeComposer(); lastComposerSelection = null; saveComposer(); renderMentions(); updateReply(); syncRequestComposer(); void client.sendTyping({ toMemberId: $("#message-to-select").value }); });
 $("#message-to-select").addEventListener("change", () => {
   choosingComposerRecipient = false;
+  detachOtherPrivateThread($("#message-to-select").value);
   saveComposer(); syncRequestComposer(); syncComposerChrome();
   $("#message-input").focus();
 });

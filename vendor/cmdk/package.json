@@ -1,0 +1,13 @@
+{
+  "name": "project-room-cmdk",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "cmdk": "1.1.1"
+  },
+  "peerDependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  }
+}

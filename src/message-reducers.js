@@ -79,6 +79,8 @@ export function createMessageReducers({ requireMember, knownMember, requireField
       workItemId: incoming.data.workItemId || null,
       replyToId: incoming.data.replyToId || null,
       toMemberId: incoming.data.toMemberId || null,
+      ...(incoming.data.sharedAgentPolicyVersion === 1 ? { sharedAgentId: incoming.data.sharedAgentId } : {}),
+      ...(incoming.data.mentionPolicy === "literal" ? { mentionPolicy: "literal" } : {}),
       createdAt: incoming.at,
       ...(proposal ? { proposal } : {}),
       ...(Array.isArray(incoming.data.actions) ? { actions: incoming.data.actions.map(action => ({ claimId: action.claimId, label: action.label })) } : {}),

@@ -1,6 +1,7 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 import {isCurrentRoom,readCurrentHead,readCurrentRecord,readCurrentMessage,readCurrentHistoryFloor,readCurrentReplyRequestWindow,readCurrentWorkItem,withCurrentReadContext,chargeCurrentReadBudget,remainingCurrentReadBytes} from './current-room-repository.mjs';
 import {validId} from '../src/events.js';
+import {validReviewTarget} from '../src/reply-requests.js';
 import {nativeOutboxEventId} from './mcp-outbox-event-id.mjs';
 import {identityIdForWakeMember} from './wake-identity-resolution.mjs';
 import {messageInHistory} from './history-visibility.mjs';
@@ -83,6 +84,20 @@ export function selectedRequestWakeDelivery(store, { roomId, request, viewerId }
       : webhook === "delivered" || pull === "settled" ? "check_recipient_progress" : "check_receiver_connection";
   }
   return value;
+}
+
+export function selectedRequestReviewTarget(db, { roomId, request, viewerId, opening }) {
+  if (request.status !== 'open' || viewerId !== request.recipientId) return undefined;
+  const row = db.prepare(`SELECT json_extract(body,'$.data.reviewTarget') AS target,
+      json_extract(body,'$.causationId') AS cause FROM events WHERE room_id=? AND id=?`)
+    .get(roomId, request.openingEventId);
+  if (row?.target == null) return undefined;
+  let target;
+  try { target = JSON.parse(row.target); } catch { changed(); }
+  if (!validReviewTarget(target) || row.cause !== target.completionEventId || request.workItemId !== target.workItemId
+    || opening?.replyToId !== target.evidenceMessageId) changed();
+  if (opening.deletedAt) fail('reply_context_unavailable', 'The private feedback was withdrawn');
+  return target;
 }
 
 export function readCurrentReplies(store,token,roomId,mode,args,shape){
@@ -306,9 +321,10 @@ export function readCurrentReplies(store,token,roomId,mode,args,shape){
   const canReply=!denied&&requester?.active===true&&recipient?.active===true;
   const answerBasis = request.status === 'open' && auth.member.id === request.recipientId && canReply && !hasMore && context.row.seq <= horizon ? {expectedRequestRevision: request.revision, contextEventId: contextEvent.id, contextSequence: context.row.seq} : null;
   const instructions=charterContext(room),work=request.workItemId?readCurrentWorkItem(db,roomId,request.workItemId):null;
+  const reviewTarget=selectedRequestReviewTarget(db,{roomId,request,viewerId:auth.member.id,opening:opening.value});
   return stampReplyRead({...base,evaluatedThrough,selection:{direction:null,requestMessageId},request:structuredClone(request),roomCreatedEventId:created.id,sourceWindow:{complete:!hasMore,consistency:'frozen-conversation-current-preparation'},page:{cursor:args.cursor??null,checkpoint:null,items,rowBytes,limit,hasMore,nextCursor,completedCheckpoint:null,nextRead},nextRead,
    ...shape.responseTemplates(roomId,auth.member.id,request,answerBasis),
    current:{evaluatedThrough,requesterAvailable:requester?.active===true,recipientAvailable:recipient?.active===true,contextEventId:contextEvent.id,contextSequence:context.row.seq,answerBasis,actions:{reply:canReply,answer:Boolean(answerBasis),decline:Boolean(answerBasis),cancel:request.status==='open'&&(auth.member.id===request.requesterId||auth.member.kind==='human'&&auth.member.id===room.ownerId)},blockedBy:denied?[denied]:[],workItemId:request.workItemId,instructionsRevision:room.charter?.revision??0,wakeDelivery:selectedRequestWakeDelivery(store,{roomId,request,viewerId:auth.member.id})},
-   preparation:{version:1,evaluatedThrough,room:{id:room.id,title:room.title,purpose:instructions.charter?.purpose??room.purpose??''},instructions,previousExchanges,work:work?currentWorkRecord(work):null,omitted:['other_work','other_messages','private_inbox','external_resources'],externalExecution:false}},auth.member.id);
+   preparation:{version:1,evaluatedThrough,room:{id:room.id,title:room.title,purpose:instructions.charter?.purpose??room.purpose??''},instructions,previousExchanges,work:work?currentWorkRecord(work):null,...(reviewTarget?{reviewTarget}:{}),omitted:['other_work','other_messages','private_inbox','external_resources'],externalExecution:false}},auth.member.id);
  },{maxRecords:512}));
 }

@@ -5,6 +5,7 @@ import { uiText } from "./strings.js";
 import { WORK_STATES as S, isRoomArchived } from "./events.js";
 import { matchesReceipt, nextWorkStep, workActions, reviewRuntimeLabel } from "./workflow.js";
 import { currentResult } from "./work-selectors.js";
+import { resultCodeDivider } from "./work-packet.js";
 
 // Owns only the pinned reader view. Session, composer, and work mutations stay
 // with their controllers; asynchronous responses must still own this view.
@@ -78,6 +79,64 @@ export function installResultReader({ client, getState, getSession, sameSession,
   }
   $("#result-options > summary").setAttribute("aria-label", uiText("result.previewActions"));
   const resultElement = id => id === "result-dialog" ? resultReader : resultReader.querySelector(`#${id}`);
+  // The server advertises asset availability only. The existing Result read
+  // and its owning session still decide whether any code evidence can render.
+  const codeReviewEnabled = Boolean(document.querySelector('meta[name="room-code-review"][content="enabled"]'));
+  let clearMountedCodeReview = null;
+  function clearCodeReview() {
+    const clear = clearMountedCodeReview;
+    clearMountedCodeReview = null;
+    clear?.();
+    const raw = resultElement("result-body");
+    const disclosure = raw.parentElement;
+    if (disclosure.id === "result-exact-text") {
+      disclosure.before(raw);
+      disclosure.remove();
+    }
+  }
+  function mountCodeReview(view, text, owns) {
+    const host = document.createElement("div");
+    host.id = "result-code-review";
+    const active = () => owns() && !view.withdrawn && !view.error;
+    let disposed = false, unmount = null;
+    const fallback = () => {
+      disposed = true;
+      if (clearMountedCodeReview === dispose) clearCodeReview();
+    };
+    function dispose() {
+      disposed = true;
+      unmount?.();
+      host.remove();
+    }
+    clearMountedCodeReview = dispose;
+    const url = new URL("/room-code-review/review.js", location.origin);
+    /** @type {Promise<typeof import("../server/attempt-host/chat-first-ui/room-code-review.tsx")>} */
+    const codeReview = import(url.href);
+    void codeReview.then(async module => {
+      if (disposed || !active()) return;
+      const raw = resultElement("result-body");
+      raw.before(host);
+      const rendered = await module.mountReportedCodeReview(host, {
+        client, body: text.body, messageId: text.messageId, authorId: text.postedById,
+        owns: () => !disposed && active(), fallback,
+      });
+      if (!rendered || disposed || !active()) {
+        rendered?.();
+        fallback();
+        return;
+      }
+      unmount = rendered;
+      const disclosure = document.createElement("details");
+      disclosure.id = "result-exact-text";
+      const selected = document.getSelection();
+      disclosure.open = raw.contains(document.activeElement)
+        || Boolean(selected && !selected.isCollapsed && raw.contains(selected.anchorNode));
+      const summary = document.createElement("summary");
+      summary.textContent = "Exact submission text";
+      raw.before(disclosure);
+      disclosure.append(summary, raw);
+    }).catch(fallback);
+  }
   function showCorrection(correction, pending = false) {
     resultElement("result-correction-title").textContent = uiText(pending ? "result.pendingCorrection" : "result.previousReview");
     const text = typeof correction?.summary === "string" ? correction.summary : "";
@@ -243,6 +302,7 @@ export function installResultReader({ client, getState, getSession, sameSession,
     const textMessage = getState().messages.find(message => message.id === view.textMessageId);
     if (textMessage?.deletedAt) view.withdrawn = { by: textMessage.deletedBy, at: textMessage.deletedAt };
     if (view.withdrawn) {
+      clearCodeReview();
       pointerSelection = null;
       view.body = "";
       if (view.linked) resultElement("result-title").textContent = "Result";
@@ -317,6 +377,7 @@ export function installResultReader({ client, getState, getSession, sameSession,
     if (resultReader.contains(document.activeElement)) document.activeElement.scrollIntoView({ block: "nearest" });
   }
   function closeResult(restore = true, preserveSaved = false) {
+    clearCodeReview();
     pointerSelection = null;
     if (!preserveSaved) forgetSelection();
     const view = resultView;
@@ -473,9 +534,10 @@ export function installResultReader({ client, getState, getSession, sameSession,
       // Ordinary answers already have an authorized, readable conversation
       // message. Keep saved historical selections in the exact-version reader.
       const item = getState().workItems[view.workItemId];
+      const canRenderCode = codeReviewEnabled && !view.withdrawn && value.result.text.body.includes(resultCodeDivider);
       const currentFirstResult = !view.previousCompletionEventId && item?.state === S.COMPLETED
         && !item.supersededBy && matchesReceipt(view.receipt, item.receipt);
-      if (message && currentFirstResult && !view.withdrawn && !view.recovered && !view.focused && value.result.text.body.length <= 1200) {
+      if (message && currentFirstResult && !canRenderCode && !view.withdrawn && !view.recovered && !view.focused && value.result.text.body.length <= 1200) {
         closeResult(false);
         onOriginal(message.id);
         return;
@@ -487,8 +549,11 @@ export function installResultReader({ client, getState, getSession, sameSession,
       view.loaded = true; view.retrying = false;
       if (document.activeElement === resultElement("result-retry")) resultElement(view.focused ? "result-title" : "close-result").focus({ preventScroll: true });
       resultStatus();
-      if (!view.withdrawn) loadResultComparison(view.workItemId, view.previousCompletionEventId, value.result.text,
-        resultElement("result-diff"), () => owns() && !view.withdrawn);
+      if (!view.withdrawn) {
+        loadResultComparison(view.workItemId, view.previousCompletionEventId, value.result.text,
+          resultElement("result-diff"), () => owns() && !view.withdrawn);
+        if (canRenderCode) mountCodeReview(view, value.result.text, owns);
+      }
     }).catch(() => { if (owns()) { view.error = true; view.retrying = false; resultStatus(); } });
   }
   resultElement("result-retry").addEventListener("click", () => {
@@ -499,6 +564,7 @@ export function installResultReader({ client, getState, getSession, sameSession,
     loadExactResult(view);
   });
   function openResult(view, title, focus = true) {
+      clearCodeReview();
       resultView = view;
       resultElement("result-verdict").hidden = true;
       showCorrection(null);

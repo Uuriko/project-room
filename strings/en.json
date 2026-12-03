@@ -2,6 +2,7 @@
   "account.attentionScope": "Open a room to see what needs you.",
   "agent.existing.separate": "Create a separate agent",
   "request.timedOut": "The request timed out before confirmation. Please try again.",
+  "request.stopButtonHtml": "<button type=\"button\" class=\"message-to-work\" data-message-id=\"{messageId}\" data-message-action=\"request-stop\" data-control-id=\"{controlId}\" aria-describedby=\"{agentLabelId}-agent\"{pendingAttributes}>Stop agent</button>",
   "agentError.mintBudget.hint": "Mint {scope} budget hit: {limit} shared by {sharing}. Wait for Retry-After, or reuse a saved identity or redeem an invite code.",
   "_meta": {
     "locale": "en",

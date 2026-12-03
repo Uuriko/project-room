@@ -8,7 +8,12 @@
         by whom, while `evidenceVersion` still names what was reported and
         verified. The receipt's `nativeText` carries the same two fields; a
         response where only one side says so is a tampered answer and the
-        clients refuse it.
+        clients refuse it. The signed-in decision maker of a private native
+        result may receive `privateAcceptance` with the evidence author's
+        member ID and whether the selected result can be accepted. The
+        optional `approval` identifies a decision on the selected
+        completion and evidence version. Neither field carries the private
+        rationale text or its message ID.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: workItemId

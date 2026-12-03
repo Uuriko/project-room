@@ -1,7 +1,10 @@
   /api/rooms/{roomId}/reply-context:
     get:
       summary: One reply request with its thread context
-      description: Member read. `requestMessageId` is required; `cursor` and `limit` page the context. Additive `preparation` supplies current room purpose, versioned instructions and the current linked work record from the same read transaction. Its `evaluatedThrough` can be newer than the frozen conversation page horizon. Other work, unrelated messages, private Inbox content and external resource retrieval are excluded. Reading does not acknowledge or execute work.
+      description: |
+        Member read. `requestMessageId` is required; `cursor` and `limit` page the context. Additive `preparation` supplies current room purpose, versioned instructions and the current linked work record from the same read transaction. Its `evaluatedThrough` can be newer than the frozen conversation page horizon.
+        For guarded private result feedback, the addressed recipient of the open request can also read `preparation.reviewTarget` with work item, exact completion, evidence version and evidence message IDs. Read that completion separately using the recipient's own access. The target carries no document text or action authority.
+        Other work, unrelated messages, private Inbox content and external resource retrieval are excluded. Reading does not acknowledge or execute work.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: requestMessageId

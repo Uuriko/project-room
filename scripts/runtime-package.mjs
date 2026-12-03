@@ -110,8 +110,9 @@ optional.push("client/room-digest.mjs", "client/reply-actions.mjs", "scripts/age
 optional.push("client/codex-runtime.mjs", "client/codex-shared-assistant.mjs", "client/shared-attachment-context.mjs", "client/codex-stdio.mjs", "client/room-assistant-client.mjs", "scripts/run-codex-room.mjs", "docs/CODEX-ROOM-HOST.md");
 optional.push("client/codex-host-status.mjs", "client/codex-supervisor.mjs");
 optional.push("src/agent-connection-readiness.js"); // Shared read-only setup/readiness projection.
-optional.push("client/codex-request-supervisor.mjs");
+optional.push("client/codex-request-supervisor.mjs", "client/native-git-result.mjs");
 optional.push("client/managed-exact-review.mjs", "scripts/run-exact-review.mjs", "scripts/watch-corrected-review.mjs", "cli/selected-basis.mjs", "cli/room-response.mjs");
+optional.push("client/managed-patch-publication.mjs", "scripts/publish-room-patch.mjs");
 optional.push("server/handoff-packet.mjs"); // grok/handoff-packet
 optional.push("scripts/agent-doctor.mjs");
 optional.push("scripts/bootstrap-agent-room.mjs");
@@ -514,6 +515,18 @@ optional.push("server/current-legacy-work-gate.mjs", "server/current-room-archiv
   "server/replay-canonical-h.mjs", "server/replay-canonical-plan.mjs", "server/restore-admission.mjs", "src/current-record-context.js");
 optional.push("server/restore-result-envelope.mjs", "server/recovery-report-cleanup.mjs", "server/recovery-report-continuation.mjs", "server/recovery-report-source.mjs", "server/recovery-report-snapshot.mjs", "server/recovery-report-stage.mjs", "server/recovery-report-scope.mjs", "server/recovery-reminder-consumption.mjs", "server/recovery-share-links.mjs", "server/share-link-evidence.mjs", "server/restore-cleanup.mjs", "server/recovery-invitation-continuation.mjs", "server/recovery-work-help.mjs", "server/recovery-reply-continuation.mjs", "server/recovery-reply-rules.mjs", "src/claim-overlap.js", "server/recovery-charter-continuation.mjs", "server/recovery-text-results.mjs", "server/recovery-reminder-rules.mjs", "server/recovery-reminder-continuation.mjs", "src/default-channel-state.js", "server/recovery-census-continuation.mjs", "server/recovery-engine-continuation.mjs", "server/recovery-history-entry.mjs", "server/recovery-checkpoint-seed.mjs", "server/recovery-replay-continuation.mjs", "server/recovery-replay-order.mjs", "server/recovery-replay-step.mjs", "server/recovery-replay-value.mjs", "server/work-item-state.mjs"); // existing resumable independent restore audit phases
 optional.push("server/inbox-next.mjs", "server/current-needs-me.mjs", "server/current-native-inbox.mjs", "server/inbox-skip-diagnostics.mjs", "server/current-inbox-indexes.mjs", "server/current-inbox-discovery.mjs", "server/replay-mirror-retirement.mjs"); // existing bounded current serving modules
+// Mirrors the Node-only request-preview-assets map. The verifier is standalone.
+const requestPreviewModule = "server/request-preview-assets.mjs";
+const requestPreviewFiles = ["preview.html", "preview.css", "preview.js", "AuthenticatedComposer.js",
+  "AuthenticatedRequest.js", "DEPENDENCY-LICENSES.md"].map(file => `web/request-preview/${file}`);
+// Chunks shared only by particular builds remain optional for earlier revisions.
+// Literal imports require them when that build references them.
+optional.push(requestPreviewModule, ...requestPreviewFiles, "web/request-preview/ChatView.js",
+  "web/request-preview/SubmittedCodeDiff.js", "web/request-preview/ReviewFilePicker.js");
+const roomCodeReviewModule = "server/room-code-review-assets.mjs";
+const roomCodeReviewFiles = ["review.js", "review.css", "jsx-runtime.js", "ReviewFilePicker.js", "DEPENDENCY-LICENSES.md"]
+  .map(file => `web/room-code-review/${file}`);
+optional.push(roomCodeReviewModule, ...roomCodeReviewFiles);
 export const allowed = new Set([...required, ...optional, ...historicalAssets]);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 // The contract stays exact: any mismatch fails. Each failure now names the
@@ -631,6 +644,12 @@ function literalModuleSpecifiers(source) {
 
 // Shared by exact-package verification and the cheap working-tree preflight.
 export function verifyRuntimeImports(files) {
+  if (files.has(roomCodeReviewModule)) {
+    for (const path of roomCodeReviewFiles) check(files.has(path), `room code review asset is missing: ${path}`);
+  }
+  if (files.has(requestPreviewModule)) {
+    for (const path of requestPreviewFiles) check(files.has(path), `request preview asset is missing: ${path}`);
+  }
   // Historical packages may include the standalone docs builder before Node
   // imported it at runtime. Require cold-rendering inputs only for runtimes
   // that actually depend on that renderer.

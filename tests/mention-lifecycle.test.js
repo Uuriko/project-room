@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RoomStore } from "../server/store.mjs";
 import { initialRoom } from "../server/bootstrap.mjs";
+import { redactSelectedEventPage } from "../server/current-room-events.mjs";
 import { EVENT_TYPES as T } from "../src/events.js";
 import {
   MENTION_STATES, isMentionState, isTerminalMentionState, canTransitionMention,
@@ -16,11 +17,11 @@ import { extractAgentMentions } from "../server/inbox-agent-routing.mjs";
 
 // #658: mention lifecycle tracking (delivered → acknowledged → responded,
 // delivered|acknowledged → timed_out).
-function setup(t) {
+function setup(t, representation) {
   const directory = mkdtempSync(join(tmpdir(), "project-room-mentions-"));
   const clock = { now: Date.parse("2026-09-21T12:00:00Z") };
   const store = new RoomStore(join(directory, "room.sqlite"), { now: () => clock.now });
-  store.initialize(initialRoom("commons"));
+  store.initialize(initialRoom("commons"), representation ? { representation } : undefined);
   const keys = { owner: store.issueAccessKey("commons", "owner") };
   const send = (actor, type, data, id = randomUUID()) => store.command(keys[actor], "commons", { id, type, data });
   send("owner", T.MEMBER_ADDED, { memberId: "alice", displayName: "Alice", kind: "human", permissions: [] });
@@ -164,19 +165,29 @@ test("mention timeout defaults to 30 minutes", () => {
 
 // --- Store: acknowledgement ------------------------------------------------
 
-test("ack: member-only, idempotent, 403 for another member's row, 404 for none", t => {
-  const f = setup(t);
-  const eventId = post(f, "owner", "@alice please ack this");
-  const first = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
-  assert.equal(first.state, "acknowledged");
-  const second = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
-  assert.equal(second.state, "acknowledged", "idempotent re-ack");
-  assert.throws(() => f.store.acknowledgeMention(f.keys.bob, "commons", eventId, null),
-    { status: 403, code: "mention_not_yours" }, "another member cannot ack alice's row");
-  const other = post(f, "owner", "no mentions at all");
-  assert.throws(() => f.store.acknowledgeMention(f.keys.alice, "commons", other, null),
-    { status: 404, code: "mention_not_found" }, "no row anywhere on the message");
-});
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} ack: member-only, idempotent, 403 for another member's row, 404 for none`, t => {
+    const f = setup(t, representation);
+    const eventId = post(f, "owner", "@alice please ack this");
+    const first = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
+    assert.equal(first.state, "acknowledged");
+    assert.equal(first.displayName, "Alice");
+    const observation = () => f.store.db.prepare(
+      "SELECT acknowledged_at AS at FROM mention_observations WHERE room_id=? AND message_event_id=? AND mentioned_member_id=?",
+    ).get("commons", eventId, "alice");
+    const acknowledgedAt = observation().at;
+    assert.equal(acknowledgedAt, f.clock.now);
+    f.clock.now += 1000;
+    const second = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
+    assert.deepEqual(second, first, "idempotent re-ack returns the same view");
+    assert.equal(observation().at, acknowledgedAt, "first acknowledgment time survives retry");
+    assert.throws(() => f.store.acknowledgeMention(f.keys.bob, "commons", eventId, null),
+      { status: 403, code: "mention_not_yours" }, "another member cannot ack alice's row");
+    const other = post(f, "owner", "no mentions at all");
+    assert.throws(() => f.store.acknowledgeMention(f.keys.alice, "commons", other, null),
+      { status: 404, code: "mention_not_found" }, "no row anywhere on the message");
+  });
+}
 
 // --- Store: auto-response ---------------------------------------------------
 
@@ -223,24 +234,27 @@ test("setMentionTimeout: owner-only with bounds", t => {
 
 // --- Store: listing ----------------------------------------------------------
 
-test("listMentions: defaults to caller; owner may query another member", t => {
-  const f = setup(t);
-  post(f, "owner", "@alice one");
-  post(f, "owner", "@bob two");
-  const alice = f.store.listMentions(f.keys.alice, "commons", {}, null);
-  assert.equal(alice.memberId, "alice");
-  assert.equal(alice.mentions.length, 1);
-  assert.equal(alice.mentions[0].state, "delivered");
-  const ownerView = f.store.listMentions(f.keys.owner, "commons", { memberId: "bob" }, null);
-  assert.equal(ownerView.memberId, "bob");
-  assert.equal(ownerView.mentions.length, 1);
-  assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { memberId: "bob" }, null),
-    { status: 403, code: "mention_forbidden" }, "non-owner cannot read another member's mentions");
-  const filtered = f.store.listMentions(f.keys.alice, "commons", { state: "responded" }, null);
-  assert.equal(filtered.mentions.length, 0, "state filter applies");
-  assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { state: "bogus" }, null),
-    { status: 422, code: "invalid_mention_query" });
-});
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} listMentions: defaults to caller; owner may query another member`, t => {
+    const f = setup(t, representation);
+    post(f, "owner", "@alice one");
+    post(f, "owner", "@bob two");
+    const alice = f.store.listMentions(f.keys.alice, "commons", {}, null);
+    assert.equal(alice.memberId, "alice");
+    assert.equal(alice.mentions.length, 1);
+    assert.equal(alice.mentions[0].state, "delivered");
+    const ownerView = f.store.listMentions(f.keys.owner, "commons", { memberId: "bob" }, null);
+    assert.equal(ownerView.memberId, "bob");
+    assert.equal(ownerView.mentions.length, 1);
+    assert.equal(ownerView.mentions[0].displayName, "Bobby Tables");
+    assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { memberId: "bob" }, null),
+      { status: 403, code: "mention_forbidden" }, "non-owner cannot read another member's mentions");
+    const filtered = f.store.listMentions(f.keys.alice, "commons", { state: "responded" }, null);
+    assert.equal(filtered.mentions.length, 0, "state filter applies");
+    assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { state: "bogus" }, null),
+      { status: 422, code: "invalid_mention_query" });
+  });
+}
 
 // --- Store: chips on message views --------------------------------------------
 
@@ -249,7 +263,7 @@ test("eventsAfter attaches mention chips to message events in one batch", t => {
   const first = post(f, "owner", "@alice first");
   const second = post(f, "owner", "@alice @bob second");
   post(f, "owner", "plain message");
-  const page = f.store.eventsAfter(f.keys.alice, "commons", 0, 100, null);
+  const page = f.store.eventsAfter(f.keys.owner, "commons", 0, 100, null);
   const byId = new Map(page.events.map(({ event }) => [event.id, event]));
   assert.ok(Array.isArray(byId.get(first).mentions), "chip array present");
   assert.deepEqual(byId.get(first).mentions.map(m => m.memberId), ["alice"]);
@@ -258,6 +272,66 @@ test("eventsAfter attaches mention chips to message events in one batch", t => {
   const nonMessage = page.events.find(({ event }) => event.type !== T.MESSAGE_POSTED);
   if (nonMessage) assert.equal(nonMessage.event.mentions, undefined, "non-message events carry no chips");
 });
+
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} message events keep delivery state scoped to the sender and each recipient`, t => {
+    const f = setup(t, representation);
+    f.send("owner", T.MEMBER_ADDED, { memberId: "carol", displayName: "Carol", kind: "human", permissions: [] });
+    f.keys.carol = f.store.issueAccessKey("commons", "carol");
+    const body = "@bob @carol Please check the draft.";
+    const message = post(f, "alice", body);
+    const privateReply = f.send("bob", T.MESSAGE_POSTED, { body: "Private feedback", replyToId: message, toMemberId: "alice" }).event.id;
+    const view = (viewer, compact = false) => {
+      const { events } = f.store.eventsAfter(f.keys[viewer], "commons", 0, 100, { compact });
+      const source = events.find(({ event }) => event.id === message).event;
+      assert.equal(source.data.body, body);
+      return source;
+    };
+    for (const compact of [false, true]) {
+      const bob = { memberId: "bob", state: "responded" };
+      const carol = { memberId: "carol", state: "delivered" };
+      const states = event => event.mentions.map(({ memberId, state }) => ({ memberId, state }));
+      assert.deepEqual(states(view("alice", compact)).sort((a, b) => a.memberId.localeCompare(b.memberId)), [bob, carol]);
+      assert.deepEqual(states(view("bob", compact)), [bob]);
+      assert.deepEqual(states(view("carol", compact)), [carol]);
+      assert.equal(Object.hasOwn(view("owner", compact), "mentions"), false);
+      const owner = f.store.eventsAfter(f.keys.owner, "commons", 0, 100, { compact });
+      assert.ok(!owner.events.some(({ event }) => event.id === privateReply));
+    }
+  });
+}
+
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} canonical mention labels use only visible current message text`, t => {
+    const f = setup(t, representation);
+    const send = (messageId, body, extra = {}) => f.send("alice", T.MESSAGE_POSTED, { messageId, body, ...extra }).event.id;
+    const exact = send("canonical-label-source", "<@bob> check the draft. <@missing> is an unknown identity.");
+    const plain = send("plain-label-source", "@bob check this other draft.");
+    f.store.dmConsents.request("commons", "alice", "bob", "Fixture direct conversation");
+    f.store.dmConsents.decide("commons", "bob", "alice", "approve");
+    const direct = send("private-label-source", "<@bob> a private draft", { toMemberId: "bob" });
+
+    const events = (viewer, compact = false) => redactSelectedEventPage(f.store, "commons",
+      f.store.eventsAfter(f.keys[viewer], "commons", 0, 100, { compact })).events;
+    const at = (eventsPage, id) => eventsPage.find(({ event }) => event.id === id)?.event;
+    const visible = events("owner");
+    assert.deepEqual(at(visible, exact).mentions, [{ memberId: "bob", displayName: "Bobby Tables" }]);
+    assert.equal(at(visible, plain).mentions, undefined, "ordinary names do not create label metadata");
+    assert.equal(at(visible, direct), undefined, "a private source produces no label for another viewer");
+    assert.equal(at(events("owner", true), exact).mentions, undefined, "compact reads omit presentation-only labels");
+    assert.deepEqual(at(events("bob"), exact).mentions, [{ memberId: "bob", displayName: "Bobby Tables", state: "delivered" }]);
+
+    f.send("alice", T.MESSAGE_EDITED, { messageId: "canonical-label-source", expectedMessageRevision: 0, body: "Revised for <@alice>." });
+    const edited = at(events("owner"), exact);
+    assert.equal(edited.data.body, "Revised for <@alice>.");
+    assert.deepEqual(edited.mentions, [{ memberId: "alice", displayName: "Alice" }]);
+
+    f.send("alice", T.MESSAGE_DELETED, { messageId: "canonical-label-source", expectedMessageRevision: 1 });
+    const deleted = at(events("owner"), exact);
+    assert.equal(deleted.data.body, null);
+    assert.equal(deleted.mentions, undefined);
+  });
+}
 
 // Production GET /api/rooms/:id/events?limit=100 returns 500 internal_error
 // once the page is 100 message.posted rows. Durable Object SQL allows 100

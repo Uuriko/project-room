@@ -93,3 +93,67 @@ test('normalized pickup refuses guarded message drift, rolls back an interrupted
  const damage=body=>f.store.transaction(()=>withCurrentRoomWriter(db,'commons',()=>db.prepare("UPDATE messages SET body=? WHERE room_id='commons' AND message_id='open'").run(body)));
  damage('drift');assert.throws(()=>f.read(),/current_room_corrupt|message.*proof|message.*fields|projection_corrupt/);damage(original.body);assert.deepEqual(db.prepare("SELECT * FROM messages WHERE room_id='commons' AND message_id='open'").get(),original);assert.deepEqual(guards(),beforeGuards);assert.equal(f.read().runs.open.state,'working');assert.doesNotThrow(()=>auditRecovery(f.store));
 });
+
+test('selected first activity is private, idempotent and fenced to the original request basis', t => {
+  const f = fixture(); t.after(() => f.store.close());
+  const { store, owner, worker } = f;
+  const third = store.identities.create('Bystander');
+  linkWithProof(store, owner.secret, 'commons', third, { displayName: 'Bystander', permissions: [] });
+  const read = (token = owner.secret) => store.requestRuns.list(token, 'commons', null, ['open', 'absent']).runs;
+  const request = store.replyRequests.list(worker.secret, 'commons').requests[0];
+  const report = { requestMessageId: 'open', attemptId: 'attempt', action: 'activity',
+    expectedRequestRevision: request.revision, contextEventId: request.contextEventId };
+  const initial = read().open;
+  assert.equal(initial.state, 'working');
+  assert.equal(initial.firstActivityAt, undefined);
+  assert.deepEqual(read(third.secret), {});
+  assert.throws(() => store.requestRuns.list(owner.secret, 'commons', null, ['open', 'open']),
+    { code: 'invalid_request_run_selection' });
+  assert.throws(() => store.requestRuns.apply(third.secret, 'commons', report), { code: 'request_run_denied' });
+  assert.throws(() => store.requestRuns.apply(worker.secret, 'commons', { ...report, attemptId: 'different' }),
+    { code: 'request_run_owned' });
+
+  store.now = () => initial.updatedAt + 10;
+  assert.equal(store.requestRuns.apply(worker.secret, 'commons', report).state, 'working');
+  const observed = { ...initial, firstActivityAt: initial.updatedAt + 10 };
+  assert.deepEqual(read().open, observed);
+  assert.deepEqual(read(worker.secret).open, observed);
+  store.now = () => initial.updatedAt + 120001;
+  store.requestRuns.apply(worker.secret, 'commons', report);
+  assert.deepEqual(read().open, { ...observed, state: 'unknown' }, 'duplicate activity cannot refresh the host');
+  store.requestRuns.apply(worker.secret, 'commons', { ...report, action: 'result_ready' });
+  assert.throws(() => store.requestRuns.apply(worker.secret, 'commons', report), { code: 'request_run_terminal' });
+
+  store.command(owner.secret, 'commons', { id: 'close-open', type: 'reply_request.cancelled', data: {
+    requestMessageId: 'open', expectedRequestRevision: request.revision, reason: 'Fixture closed' } });
+  assert.throws(() => store.requestRuns.apply(worker.secret, 'commons', report), { code: 'request_run_changed' });
+  f.post('changed');
+  const next = () => store.replyRequests.list(worker.secret, 'commons').requests.find(r => r.id === 'changed');
+  const activity = { ...report, requestMessageId: 'changed', attemptId: 'claimed-second',
+    expectedRequestRevision: next().revision, contextEventId: next().contextEventId };
+  store.requestRuns.apply(worker.secret, 'commons', { ...activity, action: 'claim' });
+  store.command(owner.secret, 'commons', { id: 'clarify-changed', type: 'message.posted', data: {
+    messageId: 'clarification', replyToId: 'changed', toMemberId: worker.identityId, body: 'Use the corrected scope.' } });
+  assert.notEqual(next().contextEventId, activity.contextEventId);
+  assert.throws(() => store.requestRuns.apply(worker.secret, 'commons', activity), { code: 'request_run_changed' });
+  assert.throws(() => store.requestRuns.apply(worker.secret, 'commons', { ...activity,
+    expectedRequestRevision: next().revision, contextEventId: next().contextEventId }), { code: 'request_run_changed' });
+});
+
+test('normalized admission rejects a formal request linked to a different seat’s private context', t => {
+  const f = fixture(); t.after(() => f.store.close());
+  const other = f.store.identities.create('Other worker');
+  linkWithProof(f.store, f.owner.secret, 'commons', other, { displayName: 'Other worker', permissions: [] });
+  const data = { messageId: 'independent-request', requestKind: 'reply',
+    toMemberId: other.identityId, body: 'Review independently.' };
+  assert.throws(() => f.store.command(f.owner.secret, 'commons', { id: 'new-request', type: 'message.posted',
+    data: { ...data, replyToId: 'open' } }), { status: 422, code: 'command_rejected' });
+  assert.throws(() => f.store.replyRequests.selected(other.secret, 'commons', data.messageId),
+    { status: 404, code: 'reply_request_not_found' });
+  f.store.command(f.owner.secret, 'commons', { id: 'new-request', type: 'message.posted', data });
+  const context = f.store.replyRequests.selected(other.secret, 'commons', data.messageId);
+  assert.equal(context.request.recipientId, other.identityId);
+  assert.ok(context.current.answerBasis);
+  assert.throws(() => f.store.replyRequests.selected(other.secret, 'commons', 'open'),
+    { status: 404, code: 'reply_request_not_found' });
+});

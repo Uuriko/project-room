@@ -1,4 +1,6 @@
 import { validId } from "../src/events.js";
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { WatchJournal } from "./watch-journal.mjs";
 import { runRequestQueue, runRequestOnce } from "./request-runner.mjs";
 import { roomCodexHost } from "./codex-runtime.mjs";
@@ -9,7 +11,7 @@ import { scopedCodexThreads } from "./codex-supervisor.mjs";
 // Room delivery is HTTPS; this supervisor needs no inbound port or VPN.
 export async function superviseCodexRequests({ connection, db, directory, connect, cwd, policy,
   allowedRequesterIds, allowedRequestIds, signal, emit = () => {}, pollMs = 2000, timeoutMs = 300000,
-  connectOnStart = false, singleRequest = false }) {
+  connectOnStart = false, singleRequest = false, codePublication }) {
   if (!Array.isArray(allowedRequesterIds) || !allowedRequesterIds.length || allowedRequesterIds.length > 20
     || new Set(allowedRequesterIds).size !== allowedRequesterIds.length
     || !allowedRequesterIds.every(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id)))
@@ -19,6 +21,9 @@ export async function superviseCodexRequests({ connection, db, directory, connec
     throw new Error("Choose 1 to 20 distinct valid request IDs");
   if (singleRequest && (allowedRequesterIds.length !== 1 || allowedRequestIds?.length !== 1))
     throw new Error("Single request mode requires exactly one requester and request ID");
+  if (codePublication && (!singleRequest || policy?.sandbox !== "workspace-write" || !validId(codePublication.workItemId)
+    || !Number.isSafeInteger(codePublication.expectedRevision) || codePublication.expectedRevision < 0 || !codePublication.capture))
+    throw new Error("Code publication requires a single workspace-write request and exact work revision");
   const selected = allowedRequestIds === undefined ? null : new Set(allowedRequestIds);
   if (typeof connect !== "function" || !Number.isInteger(pollMs) || pollMs < 1000 || pollMs > 60000
     || policy?.approvalPolicy !== "never" || !["read-only", "workspace-write"].includes(policy?.sandbox))
@@ -60,7 +65,10 @@ export async function superviseCodexRequests({ connection, db, directory, connec
     if (host) return;
     rpc = await connect(scopedCodexThreads(db, connection));
     controller.signal.throwIfAborted();
-    host = roomCodexHost({ connection, db, rpc, cwd, policy, timeoutMs, emit, allowRequest: executionAllowed });
+    const runtimeEmit = codePublication ? event => {
+      if (event.type !== "answer_delta") emit(event);
+    } : emit;
+    host = roomCodexHost({ connection, db, rpc, cwd, policy, timeoutMs, emit: runtimeEmit, allowRequest: executionAllowed });
     state("protocol_qualified", { providerAuthentication: "unverified" });
   };
   const execute = Object.assign(async (input, options) => {
@@ -78,18 +86,24 @@ export async function superviseCodexRequests({ connection, db, directory, connec
     state(idleStatus(), { providerAuthentication: "unverified" });
     if (singleRequest) {
       const requestMessageId = allowedRequestIds[0];
-      // This is the operator's explicit selection, not a server work acceptance
-      // or a promise that execution can start. runRequestOnce revalidates access.
-      emit({ type: "request_selection", requestMessageId, requesterId: allowedRequesterIds[0],
-        execution: "not_started", workLifecycle: "unchanged" });
+      const patchPublication = codePublication && { ...codePublication, journalDirectory: join(realpathSync(directory), "patch-publication") };
+      // runRequestOnce revalidates the selection before it starts a turn.
+      emit({ type: "request_selection", requestMessageId, requesterId: allowedRequesterIds[0], execution: "not_started",
+        ...(patchPublication ? { workLifecycle: "explicit_patch_submission", workItemId: patchPublication.workItemId,
+          expectedRevision: patchPublication.expectedRevision } : { workLifecycle: "unchanged" }) });
       try {
         const result = await runRequestOnce({ connection, db, requestMessageId, execute,
-          allowRequest: requesterAllowed, selectRequest, signal: controller.signal });
+          allowRequest: requesterAllowed, selectRequest, signal: controller.signal, ...(patchPublication && { patchPublication }) });
         // A refused run report is not settled: the reply is saved but the
         // service never accepted the outcome, so it needs reconciliation.
         const refused = result?.runReported === "refused";
         state(refused ? "recovery_pending" : "settled", { runId: requestMessageId });
-        const receipt = { ...result, requestMessageId, ...(refused ? { reply: "saved", report: "needs_reconciliation" } : {}) };
+        const publication = result?.publication;
+        const receipt = patchPublication ? { status: result.status, requestMessageId, hostExecuted: result.hostExecuted,
+          runReported: result.runReported, ...(publication?.status === "recorded" && { publication: { status: "recorded",
+            operationId: publication.operationId, completionEventId: publication.completionEventId, sequence: publication.sequence } }) }
+          : { ...result, requestMessageId };
+        if (refused) Object.assign(receipt, { reply: "saved", report: "needs_reconciliation" });
         emit(receipt);
         return receipt;
       } catch (error) {

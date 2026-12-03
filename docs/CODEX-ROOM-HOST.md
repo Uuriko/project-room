@@ -393,6 +393,31 @@ Qualification: send one bounded formal request from an enabled member, verify it
 linked response, then test Stop and restart with synthetic data. Protocol or login
 readiness alone is not evidence of a completed model turn or cross-device failover.
 
+## Run one coding request and submit its private patch
+
+Select an existing private request addressed to this Codex seat. The linked work
+must be assigned to the seat and already in progress at the supplied Room work
+revision. Use a dedicated Git checkout with a `workspace-write` runtime and
+desktop tools disabled. The Room
+claim must identify the same repository and ref and cover the full repository with
+`**`. This command uses the exact revision you pass and submits the captured Git
+patch for review. It does not accept the result or push to the repository.
+
+```sh
+ROOM_AGENT_CONFIG=/absolute/private/connection node scripts/run-codex-room.mjs \
+  --run-code-request /absolute/private/journal.sqlite /absolute/private/runtime.json \
+  REQUESTER_MEMBER_ID REQUEST_ID WORK_ID EXPECTED_REVISION https://example.com/org/repo
+```
+
+Keep the private journal directory outside the writable checkout. The published
+result uses the existing Room file upload and may require a file-upload spend
+grant. A successful receipt names the exact recorded completion. Room records
+the completion and its linked reply separately. Preserve the original checkout,
+Codex profile, and journal, then retry the same command to
+recover the original operation. An ambiguous turn requires reconciliation before
+a new attempt. Use `--run-request` to deliver an ordinary reply for one selected
+request, or `--watch-requests` for the reply receiver.
+
 
 ## Managed exact reviews with Claude Code
 

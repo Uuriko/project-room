@@ -1,0 +1,203 @@
+.room-chat {
+  --chat-surface: var(--surface, light-dark(#fff, #1c2027));
+  --chat-ink: var(--ink, light-dark(#192331, #ecf0f5));
+  --chat-text-muted: var(--muted, light-dark(#435268, #aab5c4));
+  --chat-line: var(--line, light-dark(#c3ccd8, #404a58));
+  --chat-accent: var(--accent, light-dark(#244cb7, #a9bfff));
+  color: var(--chat-ink);
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.room-authenticated-request {
+  width: min(100%, 46rem);
+  margin-inline: auto;
+  padding: clamp(1rem, 4vw, 2rem);
+}
+.room-authenticated-request > a { color: var(--text-secondary); }
+.room-authenticated-request > h1 { font-size: 1.25rem; line-height: 1.35; }
+.room-authenticated-request .room-authenticated-opening { white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-authenticated-request .room-chat-activity { border-block-start: 1px solid var(--line, #383b42); padding-block-start: .65rem; }
+.room-authenticated-request .room-chat-actor { display: block; }
+.room-authenticated-request .room-chat-actor-separator { display: none; }
+.room-authenticated-request .buzz-composer-input {
+  field-sizing: content;
+  min-block-size: 3lh;
+  max-block-size: 10lh;
+}
+
+.room-chat-task {
+  display: grid;
+  gap: .55rem;
+}
+
+.room-chat :is(h1, h2, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.room-chat-heading {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.room-chat-target { color: var(--text-secondary); font-size: var(--text-body-sm-size, .875rem); overflow-wrap: anywhere; }
+
+.room-chat-hint,
+.room-chat-tool {
+  color: var(--chat-text-muted);
+}
+
+.room-chat-message,
+.room-chat-task {
+  padding: .9rem 1rem;
+  border: 1px solid var(--chat-line);
+  border-radius: .7rem;
+  background: var(--chat-surface);
+}
+
+.room-chat-message {
+  white-space: pre-wrap;
+}
+
+.room-chat-task h2 {
+  font-size: 1.05rem;
+  line-height: 1.35;
+}
+
+.room-chat-activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .25rem .5rem;
+  align-items: center;
+}
+
+.room-chat-status {
+  grid-column: 1 / -1;
+  font-weight: 650;
+}
+
+.room-chat-activity:has(.room-chat-stop) .room-chat-status { grid-column: 1; }
+
+.room-chat-status span {
+  color: var(--chat-text-muted);
+  font-weight: 400;
+}
+
+.room-chat-stop {
+  min-height: 44px;
+  padding-inline: .5rem;
+  color: var(--chat-accent);
+  background: transparent;
+  border: 1px solid var(--chat-line);
+  border-radius: .5rem;
+  font: inherit;
+  font-size: .875rem;
+  cursor: pointer;
+}
+
+.room-chat-stop[aria-disabled="true"] { opacity: .65; cursor: default; }
+.room-chat-stop-error { grid-column: 1 / -1; }
+
+.room-chat .room-chat-primary {
+  justify-self: start;
+  min-height: 44px;
+  padding: .6rem .9rem;
+  color: var(--chat-accent);
+  background: var(--chat-surface);
+  border: 1px solid var(--chat-accent);
+  border-radius: .5rem;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.room-chat .room-chat-primary:disabled {
+  opacity: .65;
+  cursor: default;
+}
+
+.room-chat :is(button, textarea, .room-chat-status):focus-visible {
+  outline: 2px solid var(--chat-accent);
+  outline-offset: 2px;
+}
+
+/* Buzz MentionPicker uses a 32px pill and a 380px popup above the composer. */
+.room-chat .buzz-composer { position: relative; }
+.room-agent-picker { min-width: 0; }
+.room-agent-trigger,
+.room-agent-choices button {
+  color: var(--text-standard, var(--chat-ink));
+  background: transparent;
+  border: 0;
+  text-align: start;
+}
+.room-agent-trigger {
+  display: flex;
+  gap: .4rem;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0 .5rem;
+  border-radius: 999px;
+  font: inherit;
+  font-size: .875rem;
+}
+.room-agent-trigger:disabled { opacity: .65; cursor: default; }
+.room-agent-trigger span:first-child { overflow-wrap: anywhere; }
+.room-agent-caret {
+  flex: none;
+  width: .35rem;
+  height: .35rem;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: translateY(-.1rem) rotate(45deg);
+}
+.room-agent-popup {
+  box-sizing: border-box;
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + .25rem);
+  display: grid;
+  gap: .5rem;
+  width: min(380px, 100%);
+  max-height: min(360px, 50dvh);
+  padding: .75rem;
+  overflow: auto;
+  border: 1px solid var(--chat-line);
+  border-radius: .75rem;
+  background: var(--chat-surface);
+  box-shadow: 0 12px 24px #0003;
+}
+.room-agent-popup[data-below] { inset-block: calc(100% + .25rem) auto; }
+.room-agent-popup input {
+  min-width: 0;
+  min-height: 2.25rem;
+  padding-inline: .65rem;
+  border: 1px solid var(--chat-line);
+  border-radius: 999px;
+  color: var(--chat-ink);
+  background: transparent;
+  font: inherit;
+}
+.room-agent-choices { display: grid; gap: .25rem; }
+.room-agent-choices button {
+  min-height: 2.25rem;
+  padding: .25rem .5rem;
+  border-radius: .35rem;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.room-agent-trigger:hover:not(:disabled),
+.room-agent-choices button:hover:not(:disabled),
+.room-agent-choices button[aria-pressed=true] { background: var(--affordance-subtle, #80808035); }
+.room-agent-choices button[aria-pressed=true] { font-weight: 650; }
+.room-agent-choices button:disabled { opacity: .65; cursor: default; }
+.room-agent-popup input:focus-visible,
+.room-agent-popup button:focus-visible,
+.room-agent-trigger:focus-visible { outline: 2px solid var(--chat-accent); outline-offset: 1px; }

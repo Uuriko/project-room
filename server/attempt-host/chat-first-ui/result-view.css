@@ -1,0 +1,71 @@
+.result-view {
+  --result-border: #d6d2c7;
+  --result-paper: #fffcf6;
+  --result-ink: #252522;
+  display: grid;
+  gap: .8rem;
+  min-width: 0;
+}
+
+.result-view-heading h1, .result-view-heading p { margin: 0; }
+.result-view-heading h1 { font-size: clamp(1.2rem, 2.4vw, 1.65rem); }
+.result-view-heading p { color: #575650; }
+.result-view .room-review { overflow: visible; }
+
+.result-markdown, .result-preview {
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--result-border);
+  border-radius: .6rem;
+  background: var(--result-paper);
+}
+
+.result-markdown {
+  padding: clamp(.8rem, 3vw, 1.6rem);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.result-markdown .md-fence { display: block; padding: .6rem; background: #efede6; }
+.result-markdown .md-quote { border-inline-start: .2rem solid #8a877f; padding-inline-start: .5rem; }
+.result-markdown .md-list { margin-block: .4rem; padding-inline-start: 1.5rem; }
+.result-markdown :is(h2, h3, h4, h5, h6) { margin-block: 0 .3rem; }
+.result-preview { display: block; width: 100%; height: min(64vh, 40rem); }
+
+.result-view :is(.result-decision, .room-review-actions) {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  padding: .65rem;
+  border: 1px solid var(--result-border);
+  border-radius: .5rem;
+  background: var(--result-paper);
+}
+
+.result-decision p { margin: 0 0 .4rem; }
+.result-decision-status:empty { margin: 0; }
+.result-decision-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .45rem; }
+.result-view :is(.result-decision-buttons, .room-review-actions > div) button {
+  min-height: 2.75rem;
+  border: 1px solid #716f66;
+  border-radius: .35rem;
+  background: transparent;
+  color: var(--result-ink);
+  padding: .3rem .75rem;
+}
+
+.result-view :is(.result-decision-buttons, .room-review-actions > div) button:last-child:not(:disabled) {
+  border-color: var(--result-ink);
+  background: var(--result-ink);
+  color: var(--result-paper);
+}
+
+.result-view :is(.result-decision-buttons, .room-review-actions > div) button:disabled {
+  border-color: var(--result-border);
+  color: #68665e;
+  cursor: default;
+}
+
+.result-correction { display: grid; gap: .45rem; }
+.result-correction label { font-weight: 600; }
+.result-correction textarea { width: 100%; max-height: 35vh; resize: vertical; }

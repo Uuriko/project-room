@@ -866,18 +866,18 @@ export class RoomClient {
         if (this.session?.authMode === "account" && !this.ownsAccountSession()) this.endAccess();
         // Gate refusals are 403s but the session is still valid — ending
         // access here would sign the user out and swallow the refusal.
-        else if (error.code !== "trust_off" && !DM_CONSENT_REFUSAL_CODES.includes(error.code) && !BOND_REFUSAL_CODES.includes(error.code)
+        else if (error.code !== "trust_off" && error.code !== "private_decision_forbidden" && !DM_CONSENT_REFUSAL_CODES.includes(error.code) && !BOND_REFUSAL_CODES.includes(error.code)
           && ([401, 403].includes(error.status) || error.code === "session_binding_changed")) this.handleFailure(error);
       }
       throw error;
     }
   }
-  async conversation({ limit = 50, cursor = null, since = null, messageId = null, channelId = null, peerMemberId = null } = {}) {
+  async conversation({ limit = 50, cursor = null, since = null, messageId = null, channelId = null, peerMemberId = null, fresh = false } = {}) {
     const session = this.session, generation = this.generation;
     if (!session || !this.ownsAccountSession()) throw new Error("Sign in again to read this conversation");
     const query = new URLSearchParams({ limit: String(limit) });
     for (const [key, value] of Object.entries({ cursor, since, messageId, channelId, peerMemberId })) if (value !== null) query.set(key, value);
-    const result = await this.request(this.path(`/conversation?${query}`));
+    const result = await this.request(this.path(`/conversation?${query}`), { fresh });
     if (generation !== this.generation || this.session !== session || !this.ownsAccountSession()) throw new Error("Room identity changed");
     if (!this.ownsResponse(result, session)) { this.endAccess(); throw new Error("Room identity changed"); }
     if (result.conversationVersion !== 1 || !["replace", "not_modified", "reset"].includes(result.mode)
@@ -892,6 +892,20 @@ export class RoomClient {
     // Callers replace their window and discard older cached pages on `replace`;
     // `reset` requires a fresh latest-page read. Neither is event-log replay.
     return result;
+  }
+  async sharedAskAcknowledgments(messageIds) {
+    const session = this.session, generation = this.generation;
+    if (!session || !this.ownsAccountSession()) throw new Error("Sign in to read acknowledgments");
+    const query = new URLSearchParams({ view: "shared-acknowledgments", messageIds: messageIds.join(",") });
+    const result = await this.request(this.path(`/mentions?${query}`), { fresh: true });
+    if (session !== this.session || generation !== this.generation || !this.ownsResponse(result, session))
+      throw new Error("Room identity changed");
+    const rows = result.acknowledgments;
+    if (!Array.isArray(rows) || rows.length > messageIds.length || new Set(rows.map(row => row?.messageId)).size !== rows.length
+      || rows.some(row => !row || !messageIds.includes(row.messageId) || !validId(row.memberId)
+        || typeof row.acknowledgedAt !== "string" || !Number.isFinite(Date.parse(row.acknowledgedAt))))
+      throw new Error("Acknowledgments could not be confirmed");
+    return rows;
   }
   async conversations({ limit = 50, cursor = null } = {}) {
     const session = this.session, generation = this.generation;

@@ -1,0 +1,141 @@
+.room-review {
+  --review-border: var(--line, light-dark(#d1d5db, #394150));
+  --review-ink: var(--ink, light-dark(#202631, #edf1f6));
+  --review-muted: var(--muted, light-dark(#525e6d, #aeb8c8));
+  --review-surface: var(--surface, light-dark(#fff, #171d27));
+  --review-add: light-dark(#eaf8ee, #173227);
+  --review-delete: light-dark(#fff0f0, #372326);
+  min-width: 0;
+  color: var(--review-ink);
+  background: var(--review-surface);
+  border: 1px solid var(--review-border);
+  border-radius: .6rem;
+  overflow: hidden;
+}
+
+.room-review-heading, .room-review-actions {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .6rem;
+  padding: .85rem 1rem;
+}
+
+.room-review :is(h2, p, pre, ul) { margin: 0; }
+.room-review-heading p { color: var(--review-muted); font-size: .85rem; }
+.room-review-heading code, .room-review-file summary, .room-review-comments strong { overflow-wrap: anywhere; }
+.room-review-file { border-block-start: 1px solid var(--review-border); }
+.room-review-file summary { padding: .65rem 1rem; cursor: pointer; }
+.room-review-lines { border-block-start: 1px solid var(--review-border); }
+.room-review-lines > :is(p, pre) { padding: .55rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.room-review-line { display: grid; grid-template-columns: 3ch 3ch minmax(0, 1fr); gap: .45rem; align-items: baseline; padding-inline: .55rem; }
+.room-review-line[data-change="add"] { background: var(--review-add); }
+.room-review-line[data-change="delete"] { background: var(--review-delete); }
+.room-review-line > code { white-space: pre-wrap; overflow-wrap: anywhere; font: .9rem/1.5 ui-monospace, monospace; }
+.room-review-line-number, .room-review .room-review-line-button { color: var(--review-muted); text-align: right; font: .82rem/1.5 ui-monospace, monospace; }
+
+.room-review button { font: inherit; cursor: pointer; }
+.room-review button:disabled { cursor: default; }
+.room-review button:focus-visible, .room-review textarea:focus-visible, .room-review summary:focus-visible { outline: 2px solid var(--accent, #496ac6); outline-offset: 1px; }
+.room-review .room-review-line-button { min-height: 1.75rem; padding: 0 .12rem; border: 0; border-radius: .2rem; background: transparent; text-decoration: underline; }
+.room-review .room-review-line-button:disabled { opacity: .65; }
+
+.room-review-composer, .room-review-comments { border-block: 1px solid var(--review-border); padding: .65rem 1rem; }
+.room-review-composer label { display: block; font-weight: 600; }
+.room-review-composer textarea { box-sizing: border-box; width: 100%; font: inherit; color: inherit; background: var(--review-surface); }
+.room-review-composer > div, .room-review-actions > div { display: flex; flex-wrap: wrap; gap: .45rem; }
+.room-review-comments ul { padding-inline-start: 1rem; }
+.room-review-comments p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-review-actions p:empty { display: none; }
+
+.room-review-file-tools { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; }
+.room-review-file-tools > span { color: var(--review-muted); font-size: .85rem; }
+.room-review-file-tools button {
+  min-height: 2.25rem;
+  padding: .28rem .65rem;
+  border: 1px solid var(--review-border);
+  border-radius: .35rem;
+  background: transparent;
+  color: var(--review-ink);
+  font-size: .85rem;
+}
+.room-review-file summary { scroll-margin-block-start: .5rem; }
+
+.room-review-navigation { position: relative; }
+.room-review-file-popup {
+  box-sizing: border-box;
+  position: absolute;
+  inset-block-start: calc(100% + .3rem);
+  inset-inline-end: .4rem;
+  width: min(24rem, calc(100% - .8rem));
+  border: 1px solid var(--review-border);
+  border-radius: .5rem;
+  background: var(--review-surface);
+  box-shadow: 0 .4rem 1.2rem #0004;
+}
+.room-review-file-search-state, .room-review-file-picker { padding: .55rem; }
+.room-review-file-picker input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: .35rem .6rem;
+  border: 1px solid var(--review-border);
+  border-radius: .35rem;
+  background: var(--review-surface);
+  color: var(--review-ink);
+  font: inherit;
+}
+.room-review-file-picker input:focus-visible {
+  outline: 2px solid var(--accent, #496ac6);
+  outline-offset: 1px;
+}
+.room-review-file-picker [cmdk-list] {
+  max-height: min(12rem, 35dvh);
+  margin-block-start: .3rem;
+  overflow: auto;
+}
+.room-review-file-picker [cmdk-item], .room-review-file-picker [cmdk-empty] {
+  padding: .45rem .6rem;
+  overflow-wrap: anywhere;
+}
+.room-review-file-picker [cmdk-item] { cursor: pointer; border-radius: .25rem; }
+.room-review-file-picker [cmdk-item][aria-selected="true"] { background: light-dark(#e8efff, #263754); }
+.room-review-file-picker [cmdk-empty] { color: var(--review-muted); }
+
+.room-review-compact-heading { padding: .35rem .8rem; min-height: 2.5rem; align-items: center; }
+.room-review-compact-heading .room-review-file-tools { width: 100%; justify-content: space-between; }
+.room-review-a11y-title { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+
+.room-review-workbench {
+  --code-background: var(--review-surface);
+  --code-foreground: var(--review-ink);
+  --diff-addition: var(--review-add);
+  --diff-deletion: var(--review-delete);
+  --diff-addition-foreground: light-dark(#26653b, #97d8a9);
+  --diff-deletion-foreground: light-dark(#a52f38, #efa2a8);
+  --info-foreground: var(--accent, #496ac6);
+  --primary: var(--accent, #496ac6);
+  --font-mono: ui-monospace, monospace;
+  --font-sans: system-ui, sans-serif;
+  min-width: 0;
+}
+
+.room-review-workbench-tools, .room-review-workbench-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .4rem .9rem;
+}
+
+.room-review-workbench-tools { padding: .25rem .6rem; border-block-end: 1px solid var(--review-border); font-size: .875rem; gap: .25rem .65rem; }
+.room-review-workbench-lines { margin-block: .3rem .1rem; }
+.room-review-workbench-tools label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .35rem .55rem; min-width: 0; }
+.room-review-workbench-tools summary { cursor: pointer; }
+.room-review-workbench-tools select { font: inherit; max-width: min(36ch, 72vw); }
+.room-review-workbench-tools button[aria-disabled="true"] { opacity: .55; }
+
+.room-review-code-frame { min-width: 0; min-height: 0; overflow: hidden; }
+.room-review-code-viewport { height: 100%; min-height: 0; overflow: auto; }
+.room-review-code-viewport:focus-visible { outline: 2px solid var(--accent, #496ac6); outline-offset: -2px; }

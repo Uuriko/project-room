@@ -32,6 +32,8 @@ import { readRoomAuthorityView } from "./room-authority-view.mjs";
 import { OutsideAgents } from "./outside-agents.mjs";
 import { GmailMailbox } from './gmail-mailbox.mjs';
 import { publicAssetPaths, generatedAgentPages } from "./public-assets.mjs";
+import { requestPreviewAssets, requestPreviewRedirects } from "./request-preview-assets.mjs";
+import { roomCodeReviewAssets } from "./room-code-review-assets.mjs";
 import { vapidFromEnv } from "./push-subscriptions.mjs";
 import { createServer } from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -54,7 +56,7 @@ import { memoizeBoardList } from "./available-work.mjs"; // PERF-10X L4: per-req
 import { listRoomUpdates, listIdentityUpdates, listAccountUpdates, markUpdate, readEventTail } from "./updates.mjs"; // Updates projection (U batch).
 import { handleWorkClaims } from "./work-claim-routes.mjs"; // Work-claim leases/delivery/review (task RC-2026-09-18-041).
 import { handleAgentConnect, joinPageForAgentCode, joinPathAgentCode, agentInvitePreview, withAgentInviteLink } from "./routes/agent-connect.mjs";
-import { listMentionReceipts } from "./mention-receipts.mjs";
+import { listMentionReceipts, readSharedAskAcknowledgments } from "./mention-receipts.mjs";
 import { handleMatchmaking } from "./matchmaking-routes.mjs"; // Arrival surface: declare, offer, match, and human decisions as work.
 import { handleFeedback } from "./feedback-routes.mjs"; // Agent /feedback endpoint (structured bug/feature reports).
 import { handleBountyEscrow } from "./bounty-escrow-routes.mjs"; // Escrowed bounties + credit ledger (agent work exchange, slice 1).
@@ -441,6 +443,8 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
   mcpOAuthClients = [], // Explicit verified public-client registrations; empty disables native MCP OAuth.
   mcpOAuthLoopback = false, // Self-host opt-in: also accept dynamic registration of loopback redirect URIs (RFC 8252 7.3), so native MCP clients can connect without a configured client list.
   accountAgentEnrollmentEnabled = false, // Readers-first rollout: explicit server opt-in only.
+  requestPreviewEnabled = false,
+  roomCodeReviewEnabled = false,
   emailGoogleOnly = false, googleOwnerBootstrap = null,
   connectorClients = [], // OAuth2 clients for third-party connectors (e.g. [{ clientId, name, redirectUris }])
   serviceMode = trustedLocalProxy ? "invite-only-pilot" : "single-node-pilot", deployment = undefined, production = false, growth = null, push = undefined,
@@ -1421,6 +1425,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       try { url = new URL(req.url, expectedOrigin()); }
       catch { reject(400, "invalid_request", "Could not parse the request URL"); }
       const loopback = ["127.0.0.1", "::1"].includes(remoteAddress);
+      const requestedPathname = url.pathname;
       // QA 2026-10-03 (P2-1): a trailing slash must reach the route, not a 404
       // whose "check access" hint misdirects on public endpoints. Normalize
       // once, up front, so every matcher below sees the canonical path. Only
@@ -2834,8 +2839,18 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         res.writeHead(301, { Location: compareTarget });
         return res.end();
       }
-      if (assets.has(url.pathname) && ["GET", "HEAD"].includes(req.method)) {
-        const [path, type] = assets.get(url.pathname);
+      const readAsset = req.method === "GET" || req.method === "HEAD";
+      const previewAsset = requestPreviewEnabled ? requestPreviewAssets.get(requestedPathname) : undefined;
+      const previewRedirect = requestPreviewEnabled && readAsset && !previewAsset ? requestPreviewRedirects.get(url.pathname) : undefined;
+      if (previewRedirect) {
+        res.writeHead(308, { Location: `${previewRedirect}${url.search}`, "Cache-Control": "no-store" });
+        return res.end();
+      }
+      const codeReviewAsset = roomCodeReviewEnabled ? roomCodeReviewAssets.get(url.pathname) : undefined;
+      const optionalAsset = previewAsset ?? codeReviewAsset;
+      const matchedAsset = optionalAsset ?? assets.get(url.pathname);
+      if (matchedAsset && readAsset) {
+        const [path, type] = matchedAsset;
         let data = null;
         try {
           if (!hostedDiscovery && path.startsWith('docs/agents/') && generatedAgentPages.includes(path)) {
@@ -2848,7 +2863,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           // contain, so their absence is the designed state — fall through
           // to the standard not-found handling below (404), never a 500.
           // Any other missing or failed asset stays fail-closed.
-          if (error?.code !== "ENOENT" || !(generatedAgentPages.includes(path) || path === "room-acp.tgz")) throw error;
+          if (error?.code !== "ENOENT" || !(codeReviewAsset || generatedAgentPages.includes(path) || path === "room-acp.tgz")) throw error;
         }
         if (data) {
         const canonical = publicSearchCanonical(url.pathname, publicAssetPaths);
@@ -2890,7 +2905,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           catch { /* this platform has no early hints */ }
         }
         const binary = type === "image/png" || type === "font/ttf" || type === "font/woff2" || type === "application/gzip";
-        if (type === "application/gzip") res.setHeader("Cache-Control", "no-cache"); // the pack follows the running revision
+        if (optionalAsset) {
+          res.setHeader("Cache-Control", "no-cache");
+          res.setHeader("X-Robots-Tag", "noindex");
+        } else if (type === "application/gzip") res.setHeader("Cache-Control", "no-cache"); // the pack follows the running revision
         else if (binary) res.setHeader("Cache-Control", "public, max-age=86400");
         // This URL is not content-hashed; fresh markup must not use an hour-old stylesheet.
         else if (path === "src/styles.css") res.setHeader("Cache-Control", "no-cache");
@@ -2904,7 +2922,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         // The rewrite is memoised per page and origin (verified against the exact source bytes), so a self-hosted
         // front door does not re-run a regex over the whole page on every request.
         let payload = frontDoor;
-        if (type === "text/html" && !isHostedOrigin(expectedOrigin())) {
+        if (type === "text/html" && !previewAsset && !isHostedOrigin(expectedOrigin())) {
           const cacheKey = `${path}\n${expectedOrigin()}`;
           const hit = advertisedPageCache.get(cacheKey);
           if (hit && hit.source.equals(frontDoor)) payload = hit.payload;
@@ -2912,6 +2930,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
             payload = Buffer.from(advertiseHtml(frontDoor.toString("utf8")));
             advertisedPageCache.set(cacheKey, { source: Buffer.from(frontDoor), payload }); // own copy: a later in-place change to the loader's buffer must not alias the snapshot
           }
+        }
+        if (shell && roomCodeReviewEnabled) {
+          payload = Buffer.from(payload.toString("utf8").replace(/<head>/i, '$&<meta name="room-code-review" content="enabled">'));
+          res.setHeader("Cache-Control", "no-cache");
         }
         // A direct Room URL already needs the workspace. Start its root
         // module early without downloading the workspace at the public door.
@@ -2921,7 +2943,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         // Only public, allowlisted static bytes are eligible. Room snapshots,
         // authenticated API reads, agent responses and streams are untouched.
         if (gzipAsset && payload.length >= 1024
-          && (shell || path.startsWith("src/") && ["text/javascript", "text/css"].includes(type))) {
+          && (shell || (optionalAsset || path.startsWith("src/")) && ["text/javascript", "text/css"].includes(type))) {
           res.setHeader("Vary", "Accept-Encoding");
           if (acceptsAssetGzip(req.headers["accept-encoding"])) {
             let cached = compressedPublicAssets.get(path);
@@ -4583,10 +4605,12 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       const auth = roomAuth(selected, roomId, fence);
       if (selected.bearer && auth.credentialScope !== "room") reject(403, "access_denied", "Bearer account sessions are not accepted");
       if (!selected.bearer && auth.kind !== "session") reject(401, "unauthenticated", "Browser session required");
+      let requestRunInput;
       if (["GET", "HEAD"].includes(req.method)) {
         spendCredential("read", auth.credentialHash);
       } else {
         protectWrite(req, auth, selected.bearer);
+        if (route === "request-runs" && req.method === "POST") requestRunInput = await body(req);
         // Housekeeping writes (read markers, saves, presence, cursor)
         // fire as a side effect of reading and typing. They keep a wide
         // per-minute window so a fast typist does not spend the credential
@@ -4595,7 +4619,8 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         const guestCommand = route === "commands"
           && typeof selected.token === "string"
           && selected.token.startsWith(GUEST_AGENT_TOKEN_PREFIX);
-        if (housekeeping) rate(`write-hk:${auth.credentialHash}`, HOUSEKEEPING_WRITE_PER_MINUTE);
+        if (requestRunInput?.action === "control") spendCredential("read", auth.credentialHash);
+        else if (housekeeping) rate(`write-hk:${auth.credentialHash}`, HOUSEKEEPING_WRITE_PER_MINUTE);
         else if (!guestCommand) spendCredential("write", auth.credentialHash);
       }
       // RC-2026-09-18-012: API-key callers are confined to their stored
@@ -5041,8 +5066,17 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         reject(405, "method_not_allowed", "Use GET or POST");
       }
       if (route === "request-runs") {
-        if (req.method === "GET") return json(res, 200, store.requestRuns.list(selected.token, roomId, fence));
-        if (req.method === "POST") return json(res, 200, store.requestRuns.apply(selected.token, roomId, await body(req), fence));
+        if (req.method === "GET") {
+          if ([...url.searchParams.keys()].some(key => !["auth", "requestMessageId"].includes(key)))
+            reject(422, "invalid_request_run_selection", "Choose requestMessageId selectors");
+          const requested = url.searchParams.getAll("requestMessageId");
+          return json(res, 200, store.requestRuns.list(selected.token, roomId, fence, requested.length ? requested : undefined));
+        }
+        if (req.method === "POST") {
+          if (requestRunInput?.action === "stop" && selected.bearer)
+            reject(403, "request_run_denied", "Use the requester's signed-in browser to stop the agent");
+          return json(res, 200, store.requestRuns.apply(selected.token, roomId, requestRunInput, fence));
+        }
       }
       if (["reply-requests", "reply-context", "reply-history"].includes(route) && req.method === "GET") {
         const params = url.searchParams, names = route === "reply-requests" ? ["direction", "status", "cursor", "limit", "states"]
@@ -5521,6 +5555,11 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         // caller; an owner may query another member (feeds #662's card).
         // view=receipts is the sender's copy: delivered, then read/acked.
         const params = url.searchParams;
+        if (params.get("view") === "shared-acknowledgments") {
+          if ([...params.keys()].some(key => !["view", "messageIds", "auth"].includes(key) || params.getAll(key).length !== 1))
+            reject(422, "invalid_mention_query", "Choose only the shared ask message IDs");
+          return json(res, 200, readSharedAskAcknowledgments(store, selected.token, roomId, params.get("messageIds")?.split(","), fence));
+        }
         if ([...params.keys()].some(key => !["state", "after", "memberId", "auth", "view"].includes(key) || params.getAll(key).length !== 1)) {
           reject(422, "invalid_mention_query", "state, after, memberId and view are the accepted query parameters");
         }
@@ -5530,7 +5569,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           }
           return json(res, 200, listMentionReceipts(store, selected.token, roomId, fence));
         }
-        if (params.has("view")) reject(422, "invalid_mention_query", "view must be receipts");
+        if (params.has("view")) reject(422, "invalid_mention_query", "Choose receipts or shared-acknowledgments");
         return json(res, 200, store.listMentions(selected.token, roomId, {
           state: params.get("state"), after: params.get("after"), memberId: params.get("memberId"),
         }, fence));
@@ -5538,7 +5577,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       if (route === "mention-ack" && req.method === "POST") {
         // #658: explicit mention acknowledgement. Member-only and
         // idempotent; acking someone else's mention is 403.
-        return json(res, 200, store.acknowledgeMention(selected.token, roomId, mentionEventId, fence));
+        return json(res, 200, store.acknowledgeMention(selected.token, roomId, mentionEventId, fence, req.headers["x-room-listener-token"]));
       }
       if (route === "mention-settings" && req.method === "POST") {
         // #658: owner-only mention timeout override for the room.
