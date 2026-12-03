@@ -18,7 +18,7 @@ async function readPatchFile(client: RoomClient, pin: NonNullable<ReturnType<typ
   return verifyReportedPatchAttachment(result, pin, { roomId: session.roomId, messageId, authorId });
 }
 
-async function readReportedPatch(body: string, client: RoomClient, messageId: string, authorId: string): Promise<ReportedPatch | null> {
+export async function readReportedPatch(body: string, client: RoomClient, messageId: string, authorId: string): Promise<ReportedPatch | null> {
   const boundary = body.indexOf(divider);
   if (boundary < 0) return null;
   const report = body.slice(boundary + divider.length);
@@ -72,7 +72,13 @@ export function SubmittedCodeDiff({ body, description, client, messageId, author
       <MarkdownResult body={boundary < 0 ? body : `${description}${body.slice(boundary)}`} />
     </>;
   }
-  const { base, revision, files, details } = verified.report;
+  return <ReportedCodeDiff report={verified.report} description={description} onSelectLine={onSelectLine} />;
+}
+
+export function ReportedCodeDiff({ report, description, onSelectLine }: {
+  report: ReportedPatch; description: string; onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void;
+}) {
+  const { base, revision, files, details } = report;
   return <>
     {description && <div className="room-code-description"><MarkdownResult body={description} /></div>}
     <ReviewView revision={revision} files={files} inspectOnly onSelectLine={onSelectLine} />

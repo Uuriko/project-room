@@ -523,6 +523,10 @@ const requestPreviewFiles = ["preview.html", "preview.css", "preview.js", "Authe
 // Literal imports require them when that build references them.
 optional.push(requestPreviewModule, ...requestPreviewFiles, "web/request-preview/ChatView.js",
   "web/request-preview/SubmittedCodeDiff.js", "web/request-preview/ReviewFilePicker.js");
+const roomCodeReviewModule = "server/room-code-review-assets.mjs";
+const roomCodeReviewFiles = ["review.js", "review.css", "jsx-runtime.js", "ReviewFilePicker.js", "DEPENDENCY-LICENSES.md"]
+  .map(file => `web/room-code-review/${file}`);
+optional.push(roomCodeReviewModule, ...roomCodeReviewFiles);
 export const allowed = new Set([...required, ...optional, ...historicalAssets]);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 // The contract stays exact: any mismatch fails. Each failure now names the
@@ -640,6 +644,9 @@ function literalModuleSpecifiers(source) {
 
 // Shared by exact-package verification and the cheap working-tree preflight.
 export function verifyRuntimeImports(files) {
+  if (files.has(roomCodeReviewModule)) {
+    for (const path of roomCodeReviewFiles) check(files.has(path), `room code review asset is missing: ${path}`);
+  }
   if (files.has(requestPreviewModule)) {
     for (const path of requestPreviewFiles) check(files.has(path), `request preview asset is missing: ${path}`);
   }

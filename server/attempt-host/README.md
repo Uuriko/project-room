@@ -23,3 +23,9 @@ The caller supplies a supervisor-owned delegated subtree and an internal ID pref
 The supervisor serializes launch with lifecycle commands and closes admission before stop. `freeze` returns successfully when the kernel reports `frozen 1`. `stop` freezes the leaf, requests a kernel kill, and returns successfully when the kernel reports `populated 0`. Leave the stopped leaf in place until the supervisor is ready to remove it. Treat a timeout, a missing cgroup, or a failed operation as an unresolved host outcome.
 
 The helper has no Room routes or permission model. Attach it under the provider launch boundary and bind the internal attempt ID to the authoritative Room attempt. The same supervisor must surface confirmed states and keep user-visible approvals and result submission fenced on lost authority.
+
+## Code review in the signed-in Result reader
+
+A self-hosted Node instance can opt in with `ROOM_CODE_REVIEW_ENABLED=1`. The ordinary Result view loads the diff after it reads an exact authorized submission. The raw submission, existing review actions, and the separate request preview have their own paths. Unset the setting and restart to return to the standard text reader on reload. This rollback uses the same database.
+
+Build the checked-in assets with `npm run build:room-code-review` using the existing pinned React, T3 review, and cmdk dependencies. The renderer bundle and its notices are part of the exact runtime package. Verify through ordinary sign-in with `node --experimental-sqlite --test server/attempt-host/normal-room-code-review-browser.mjs`. Set `ROOM_CODE_REVIEW_PACKAGE_PATH` to an absolute exact package directory to run the same browser checks using the packaged assets.

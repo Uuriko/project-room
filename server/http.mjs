@@ -33,6 +33,7 @@ import { OutsideAgents } from "./outside-agents.mjs";
 import { GmailMailbox } from './gmail-mailbox.mjs';
 import { publicAssetPaths, generatedAgentPages } from "./public-assets.mjs";
 import { requestPreviewAssets, requestPreviewRedirects } from "./request-preview-assets.mjs";
+import { roomCodeReviewAssets } from "./room-code-review-assets.mjs";
 import { vapidFromEnv } from "./push-subscriptions.mjs";
 import { createServer } from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -443,6 +444,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
   mcpOAuthLoopback = false, // Self-host opt-in: also accept dynamic registration of loopback redirect URIs (RFC 8252 7.3), so native MCP clients can connect without a configured client list.
   accountAgentEnrollmentEnabled = false, // Readers-first rollout: explicit server opt-in only.
   requestPreviewEnabled = false,
+  roomCodeReviewEnabled = false,
   emailGoogleOnly = false, googleOwnerBootstrap = null,
   connectorClients = [], // OAuth2 clients for third-party connectors (e.g. [{ clientId, name, redirectUris }])
   serviceMode = trustedLocalProxy ? "invite-only-pilot" : "single-node-pilot", deployment = undefined, production = false, growth = null, push = undefined,
@@ -2844,7 +2846,9 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         res.writeHead(308, { Location: `${previewRedirect}${url.search}`, "Cache-Control": "no-store" });
         return res.end();
       }
-      const matchedAsset = previewAsset ?? assets.get(url.pathname);
+      const codeReviewAsset = roomCodeReviewEnabled ? roomCodeReviewAssets.get(url.pathname) : undefined;
+      const optionalAsset = previewAsset ?? codeReviewAsset;
+      const matchedAsset = optionalAsset ?? assets.get(url.pathname);
       if (matchedAsset && readAsset) {
         const [path, type] = matchedAsset;
         let data = null;
@@ -2859,7 +2863,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           // contain, so their absence is the designed state — fall through
           // to the standard not-found handling below (404), never a 500.
           // Any other missing or failed asset stays fail-closed.
-          if (error?.code !== "ENOENT" || !(generatedAgentPages.includes(path) || path === "room-acp.tgz")) throw error;
+          if (error?.code !== "ENOENT" || !(codeReviewAsset || generatedAgentPages.includes(path) || path === "room-acp.tgz")) throw error;
         }
         if (data) {
         const canonical = publicSearchCanonical(url.pathname, publicAssetPaths);
@@ -2901,7 +2905,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           catch { /* this platform has no early hints */ }
         }
         const binary = type === "image/png" || type === "font/ttf" || type === "font/woff2" || type === "application/gzip";
-        if (previewAsset) {
+        if (optionalAsset) {
           res.setHeader("Cache-Control", "no-cache");
           res.setHeader("X-Robots-Tag", "noindex");
         } else if (type === "application/gzip") res.setHeader("Cache-Control", "no-cache"); // the pack follows the running revision
@@ -2927,6 +2931,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
             advertisedPageCache.set(cacheKey, { source: Buffer.from(frontDoor), payload }); // own copy: a later in-place change to the loader's buffer must not alias the snapshot
           }
         }
+        if (shell && roomCodeReviewEnabled) {
+          payload = Buffer.from(payload.toString("utf8").replace(/<head>/i, '$&<meta name="room-code-review" content="enabled">'));
+          res.setHeader("Cache-Control", "no-cache");
+        }
         // A direct Room URL already needs the workspace. Start its root
         // module early without downloading the workspace at the public door.
         if (gzipAsset && shell && url.searchParams.has("room")) {
@@ -2935,7 +2943,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         // Only public, allowlisted static bytes are eligible. Room snapshots,
         // authenticated API reads, agent responses and streams are untouched.
         if (gzipAsset && payload.length >= 1024
-          && (shell || (previewAsset || path.startsWith("src/")) && ["text/javascript", "text/css"].includes(type))) {
+          && (shell || (optionalAsset || path.startsWith("src/")) && ["text/javascript", "text/css"].includes(type))) {
           res.setHeader("Vary", "Accept-Encoding");
           if (acceptsAssetGzip(req.headers["accept-encoding"])) {
             let cached = compressedPublicAssets.get(path);
