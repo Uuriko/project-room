@@ -103,10 +103,14 @@ function readCurrentEventChunk(store,roomId,viewerId,ctx,{after,source}){
  });
  for(const {event:e}of visible){
   if(e.type!=='message.posted')continue;
-  const scalars=db.prepare('SELECT length(CAST(mentioned_member_id AS BLOB)) AS memberBytes,length(CAST(state AS BLOB)) AS stateBytes FROM mention_states WHERE room_id=? AND message_event_id=? LIMIT 101').all(roomId,e.id);
+  // Delivery state belongs to the sender and to each recipient for their own mention.
+  const ownMessage=e.actorId===viewerId;
+  const scope=ownMessage?'':' AND mentioned_member_id=?';
+  const args=ownMessage?[roomId,e.id]:[roomId,e.id,viewerId];
+  const scalars=db.prepare('SELECT length(CAST(mentioned_member_id AS BLOB)) AS memberBytes,length(CAST(state AS BLOB)) AS stateBytes FROM mention_states WHERE room_id=? AND message_event_id=?'+scope+' LIMIT 101').all(...args);
   if(scalars.length>100||scalars.some(r=>r.memberBytes>512||r.stateBytes>128))unavailable();
   chargeCurrentReadBudget(b,scalars.reduce((n,r)=>n+r.memberBytes+r.stateBytes+32,0),scalars.length);
-  const chips=db.prepare('SELECT mentioned_member_id AS memberId,state,timeout_at AS timeoutAt FROM mention_states WHERE room_id=? AND message_event_id=? LIMIT 101').all(roomId,e.id);
+  const chips=db.prepare('SELECT mentioned_member_id AS memberId,state,timeout_at AS timeoutAt FROM mention_states WHERE room_id=? AND message_event_id=?'+scope+' LIMIT 101').all(...args);
   if(chips.length)e.mentions=chips.map(chip=>({memberId:chip.memberId,state:effectiveMentionState(chip,store.now()),displayName:chipMember(chip.memberId)?.displayName??chip.memberId}));
  }
  const next=selected.length?selected.at(-1).sequence:after;

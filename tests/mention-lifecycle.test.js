@@ -16,11 +16,11 @@ import { extractAgentMentions } from "../server/inbox-agent-routing.mjs";
 
 // #658: mention lifecycle tracking (delivered → acknowledged → responded,
 // delivered|acknowledged → timed_out).
-function setup(t) {
+function setup(t, representation) {
   const directory = mkdtempSync(join(tmpdir(), "project-room-mentions-"));
   const clock = { now: Date.parse("2026-09-21T12:00:00Z") };
   const store = new RoomStore(join(directory, "room.sqlite"), { now: () => clock.now });
-  store.initialize(initialRoom("commons"));
+  store.initialize(initialRoom("commons"), representation ? { representation } : undefined);
   const keys = { owner: store.issueAccessKey("commons", "owner") };
   const send = (actor, type, data, id = randomUUID()) => store.command(keys[actor], "commons", { id, type, data });
   send("owner", T.MEMBER_ADDED, { memberId: "alice", displayName: "Alice", kind: "human", permissions: [] });
@@ -249,7 +249,7 @@ test("eventsAfter attaches mention chips to message events in one batch", t => {
   const first = post(f, "owner", "@alice first");
   const second = post(f, "owner", "@alice @bob second");
   post(f, "owner", "plain message");
-  const page = f.store.eventsAfter(f.keys.alice, "commons", 0, 100, null);
+  const page = f.store.eventsAfter(f.keys.owner, "commons", 0, 100, null);
   const byId = new Map(page.events.map(({ event }) => [event.id, event]));
   assert.ok(Array.isArray(byId.get(first).mentions), "chip array present");
   assert.deepEqual(byId.get(first).mentions.map(m => m.memberId), ["alice"]);
@@ -258,6 +258,34 @@ test("eventsAfter attaches mention chips to message events in one batch", t => {
   const nonMessage = page.events.find(({ event }) => event.type !== T.MESSAGE_POSTED);
   if (nonMessage) assert.equal(nonMessage.event.mentions, undefined, "non-message events carry no chips");
 });
+
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} message events keep delivery state scoped to the sender and each recipient`, t => {
+    const f = setup(t, representation);
+    f.send("owner", T.MEMBER_ADDED, { memberId: "carol", displayName: "Carol", kind: "human", permissions: [] });
+    f.keys.carol = f.store.issueAccessKey("commons", "carol");
+    const body = "@bob @carol Please check the draft.";
+    const message = post(f, "alice", body);
+    const privateReply = f.send("bob", T.MESSAGE_POSTED, { body: "Private feedback", replyToId: message, toMemberId: "alice" }).event.id;
+    const view = (viewer, compact = false) => {
+      const { events } = f.store.eventsAfter(f.keys[viewer], "commons", 0, 100, { compact });
+      const source = events.find(({ event }) => event.id === message).event;
+      assert.equal(source.data.body, body);
+      return source;
+    };
+    for (const compact of [false, true]) {
+      const bob = { memberId: "bob", state: "responded" };
+      const carol = { memberId: "carol", state: "delivered" };
+      const states = event => event.mentions.map(({ memberId, state }) => ({ memberId, state }));
+      assert.deepEqual(states(view("alice", compact)).sort((a, b) => a.memberId.localeCompare(b.memberId)), [bob, carol]);
+      assert.deepEqual(states(view("bob", compact)), [bob]);
+      assert.deepEqual(states(view("carol", compact)), [carol]);
+      assert.equal(Object.hasOwn(view("owner", compact), "mentions"), false);
+      const owner = f.store.eventsAfter(f.keys.owner, "commons", 0, 100, { compact });
+      assert.ok(!owner.events.some(({ event }) => event.id === privateReply));
+    }
+  });
+}
 
 // Production GET /api/rooms/:id/events?limit=100 returns 500 internal_error
 // once the page is 100 message.posted rows. Durable Object SQL allows 100

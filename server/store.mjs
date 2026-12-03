@@ -6950,10 +6950,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       // holds a work event, so an ordinary poll costs what it did.
       const outside = this.privateWorkEventOutside(roomId, viewerId);
       const visible = inHistory.map(row => outside(row.event) ? { ...row, event: withheldWorkEvent(row.event) } : row);
-      // #658: mention chips ride on message views. One batched query for
-      // the whole page (no N+1); only members who can read the room see it.
-      const messageIds = visible.filter(({ event }) => event?.type === T.MESSAGE_POSTED).map(({ event }) => event.id);
-      const chips = this.mentionChipsForEvents(roomId, authority.members, messageIds);
+      const messageEvents = visible.filter(({ event }) => event?.type === T.MESSAGE_POSTED).map(({ event }) => event);
+      const chips = this.mentionChipsForEvents(roomId, authority.members, messageEvents, viewerId);
       for (const { event } of visible) {
         if (event?.type === T.MESSAGE_POSTED && chips.has(event.id)) event.mentions = chips.get(event.id);
       }
@@ -8652,28 +8650,30 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
     };
   }
 
-  // #658: batch-load mention chip data for a page of message events. One
-  // query for the whole page (no N+1); display names come from the room
-  // projection already in hand.
-  mentionChipsForEvents(roomId, members, eventIds) {
-    if (!eventIds.length) return new Map();
+  // Batch mention state by visibility. Senders see all recipient states on
+  // their own posts; other viewers see only their own recipient state.
+  mentionChipsForEvents(roomId, members, events, viewerId) {
     const chips = new Map();
-    // Durable Object SQL allows 100 bound parameters. room_id plus one
-    // placeholder per message exceeds that on a full events page (limit 100),
-    // and the read then fails as HTTP 500 internal_error. Node's SQLite
-    // allows far more binds, so the cap only shows up on the Worker.
-    const chunkSize = 99;
-    for (let i = 0; i < eventIds.length; i += chunkSize) {
-      const chunk = eventIds.slice(i, i + chunkSize);
-      const placeholders = chunk.map(() => "?").join(",");
-      const rows = this.db.prepare(
-        `SELECT message_event_id AS messageEventId, mentioned_member_id AS memberId, state
-         FROM mention_states WHERE room_id=? AND message_event_id IN (${placeholders})`
-      ).all(roomId, ...chunk);
-      for (const row of rows) {
-        const list = chips.get(row.messageEventId) ?? [];
-        list.push({ memberId: row.memberId, displayName: members[row.memberId]?.displayName ?? row.memberId, state: row.state });
-        chips.set(row.messageEventId, list);
+    const authored = [];
+    const received = [];
+    for (const event of events) (event.actorId === viewerId ? authored : received).push(event.id);
+    for (const [eventIds, memberId] of [[authored, null], [received, viewerId]]) {
+      const scope = memberId === null ? "" : " AND mentioned_member_id=?";
+      const scopeArgs = memberId === null ? [] : [memberId];
+      // Keep every query within the Durable Object SQL 100-bind limit.
+      const chunkSize = 99 - scopeArgs.length;
+      for (let i = 0; i < eventIds.length; i += chunkSize) {
+        const chunk = eventIds.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => "?").join(",");
+        const rows = this.db.prepare(
+          `SELECT message_event_id AS messageEventId, mentioned_member_id AS memberId, state
+           FROM mention_states WHERE room_id=? AND message_event_id IN (${placeholders})${scope}`,
+        ).all(roomId, ...chunk, ...scopeArgs);
+        for (const row of rows) {
+          const list = chips.get(row.messageEventId) ?? [];
+          list.push({ memberId: row.memberId, displayName: members[row.memberId]?.displayName ?? row.memberId, state: row.state });
+          chips.set(row.messageEventId, list);
+        }
       }
     }
     return chips;
