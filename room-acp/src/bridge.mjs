@@ -15,7 +15,7 @@ import { buildPrompt, buildClaimPrompt, buildFormalPrompt } from "./prompt.mjs";
 import { readCompleteRequest, prepareFormalDelivery, deliverFormal } from './formal-delivery.mjs';
 import { reviewBinding, readReview, reviewOutput, deliverReview, recordedReview, reviewParkReason, reviewRepairable, explicitVerdict, REVIEW_REPAIR_PROMPT } from './review-wake.mjs';
 import { renderTurn } from "./render.mjs";
-import { SessionMap } from "./sessions.mjs";
+import { SessionMap, resolveSessionWorkspace } from "./sessions.mjs";
 import { PermissionBroker, decisionOf, DEFAULT_PERMISSION_TIMEOUT_MS } from "./permission.mjs";
 
 export const CRASH_LIMIT = 3;
@@ -189,8 +189,9 @@ export class Bridge {
     this.reviewRecoveryAt = 0;
     this.parkedThreads = new TurnReceipts(connection, env, persistSessions, "chat-blocked-threads");
     this.replyWindows = new TurnReceipts(connection, env, persistSessions, "chat-reply-windows");
-    this.sessionMap = new SessionMap({ roomId: connection.roomId, hostId: connection.hostId, env, persist: persistSessions });
-    this.host = host ?? new AgentHost({ candidate, cwd, env, mode, log, savedSessions: this.sessionMap, onPermission: request => this.onPermission(request) });
+    const workspace = host ? cwd : resolveSessionWorkspace(cwd);
+    this.sessionMap = new SessionMap({ connection, candidate, cwd: workspace, env, mode, persist: persistSessions && !host });
+    this.host = host ?? new AgentHost({ candidate, cwd: workspace, env, mode, log, savedSessions: this.sessionMap, onPermission: request => this.onPermission(request) });
     this.permissionApproverId = permissionApproverId;
     this.permissionTimeoutMs = permissionTimeoutMs; this.permissionPollMs = permissionPollMs;
     this.restartDelayMs = restartDelayMs; this.minPollIntervalMs = minPollIntervalMs; this.lastPollAt = 0; this.wakeCursor = null; this.freshWakeDiscovery = false; this.crashes = []; this.pausedUntil = 0; this.ready = null;
@@ -255,6 +256,7 @@ export class Bridge {
     this.ownerId = value?.state?.room?.ownerId ?? null;
     this.title = value?.state?.room?.title ?? this.connection.roomId;
     this.me = this.members[this.connection.memberId] ?? { id: this.connection.memberId };
+    this.sessionMap.verifyIdentity(this.me.identityId);
     const approverId = this.permissionApproverId;
     const approver = this.members[approverId];
     const authority = JSON.stringify([approverId, approver?.kind, approver?.identityId, approver?.accountId, approver?.active]);

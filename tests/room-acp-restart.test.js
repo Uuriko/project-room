@@ -3,6 +3,9 @@
 // when the agent cannot load sessions).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as pathJoin } from "node:path";
 import { Bridge, CRASH_LIMIT } from "../room-acp/src/bridge.mjs";
 import { join } from "../room-acp/src/join.mjs";
 import { SessionMap } from "../room-acp/src/sessions.mjs";
@@ -70,14 +73,86 @@ test('stopping during restart backoff never starts another adapter', async () =>
   assert.equal(starts,0);
 });
 
-test("session map persists, survives reload, and stays bounded", t => {
-  const env = { ROOM_ACP_HOME: `${process.env.TMPDIR ?? "/tmp"}/room-acp-sessions-${process.pid}` };
-  t.after(async () => (await import("node:fs")).rmSync(env.ROOM_ACP_HOME, { recursive: true, force: true }));
-  const map = new SessionMap({ roomId: "r", hostId: "h", env });
+function sessionFixture(t) {
+  const root = mkdtempSync(pathJoin(tmpdir(), "room-acp-session-scope-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ROOM_ACP_HOME: pathJoin(root, "state"), CODEX_HOME: pathJoin(root, "profile") };
+  const candidate = { id: "fake", command: process.execPath, args: [FAKE_AGENT] };
+  const connection = { apiBase: "https://example.test/room", roomId: "r", hostId: "h", memberId: "member",
+    identityId: "identity", credential: "fixture-credential-before-rotation" };
+  return { root, options: { connection, candidate, cwd: root, env }, connection, candidate, env };
+}
+
+test("session map persists across reload and credential rotation and stays bounded", t => {
+  const { options, connection } = sessionFixture(t);
+  const map = new SessionMap(options);
   for (let i = 0; i < 205; i++) map.set(`t${i}`, `s${i}`);
-  const again = new SessionMap({ roomId: "r", hostId: "h", env });
+  const again = new SessionMap({ ...options, connection: { ...connection, apiBase: `${connection.apiBase}/`, credential: "fixture-rotated" } });
   assert.equal(again.get("t204"), "s204");
   assert.equal(again.get("t0"), null);
+  const stored = readFileSync(map.path, "utf8");
+  assert.deepEqual(Object.keys(JSON.parse(stored)).sort(), ["entries", "scope", "version"]);
+  assert.equal(stored.includes("fixture-credential"), false);
+  assert.equal(stored.includes(options.cwd), false);
+});
+
+test("session map isolates Room, launch and profile changes and keeps legacy files untouched", t => {
+  const { root, options, connection, candidate, env } = sessionFixture(t);
+  mkdirSync(env.ROOM_ACP_HOME, { mode: 0o700 });
+  const legacyPath = pathJoin(env.ROOM_ACP_HOME, "sessions-r-h.json");
+  const legacy = JSON.stringify({ thread: "unbound-legacy-session" });
+  writeFileSync(legacyPath, legacy, { mode: 0o600 });
+  const initial = new SessionMap(options);
+  assert.equal(initial.get("thread"), null);
+  initial.set("thread", "bound-session");
+  const otherCheckout = pathJoin(root, "other-checkout");
+  mkdirSync(otherCheckout);
+  const alternatives = [
+    { connection: { ...connection, apiBase: "https://other.test/room" } },
+    { connection: { ...connection, apiBase: "https://example.test" } },
+    { connection: { ...connection, roomId: "other-room" } },
+    { connection: { ...connection, hostId: "other-host" } },
+    { connection: { ...connection, memberId: "other-member" } },
+    { connection: { ...connection, identityId: "other-identity" } },
+    { cwd: otherCheckout },
+    { candidate: { ...candidate, id: "other-implementation" } },
+    { candidate: { ...candidate, command: "/usr/bin/env" } },
+    { candidate: { ...candidate, args: [...candidate.args, "different-argument"] } },
+    { env: { ...env, CODEX_HOME: pathJoin(root, "other-profile") } },
+    { mode: "other-mode" },
+  ];
+  for (const alternative of alternatives) {
+    const different = new SessionMap({ ...options, ...alternative });
+    assert.notEqual(different.path, initial.path);
+    assert.equal(different.get("thread"), null);
+  }
+  const rebound = new SessionMap(options);
+  rebound.verifyIdentity("other-identity");
+  assert.equal(rebound.get("thread"), null);
+  rebound.set("thread", "changed-session");
+  assert.equal(new SessionMap(options).get("thread"), "bound-session");
+  assert.equal(readFileSync(legacyPath, "utf8"), legacy);
+});
+
+test("a cold host resumes an exact saved session and starts fresh in another checkout", async t => {
+  const { root, options, connection, candidate, env } = sessionFixture(t);
+  async function openSession(binding, cwd) {
+    const host = new AgentHost({ candidate, cwd, env, savedSessions: new SessionMap({ ...options, connection: binding, cwd }) });
+    try {
+      await host.start();
+      return await host.session("same-thread");
+    } finally { host.stop(); }
+  }
+  const original = await openSession(connection, root);
+  assert.equal(original.created, true);
+  const rotated = { ...connection, credential: "fixture-rotated" };
+  const resumed = await openSession(rotated, root);
+  assert.deepEqual(resumed, { sessionId: original.sessionId, created: false, loaded: true });
+  const different = pathJoin(root, "different-checkout");
+  mkdirSync(different);
+  const fresh = await openSession(rotated, different);
+  assert.equal(fresh.created, true);
+  assert.notEqual(fresh.sessionId, original.sessionId);
 });
 
 test("a crashed agent restarts and the thread resumes with session/load", async t => {
