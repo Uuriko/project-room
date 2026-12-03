@@ -2021,6 +2021,18 @@ svg[width="20"][height="20"] { width: 1.25rem; height: 1.25rem; }
 .closing-request #composer-options, .closing-request #composer-attach, .closing-request #composer-hint { display: none; }
 
 [data-request-stop]:empty { display: none; }
+.request-activity[data-has-control] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .75rem;
+  flex-basis: 100%;
+  border-inline-start: 2px solid var(--line);
+  padding-inline-start: .65rem;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.request-activity[data-has-control] .request-state { margin: 0; }
 .message-links [data-request-stop] .message-to-work[data-message-action="request-stop"] { opacity: 1; }
 @media (max-width: 520px), (pointer: coarse) {
   .message-links [data-request-stop] .message-to-work[data-message-action="request-stop"] { min-height: 44px; }

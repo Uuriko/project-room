@@ -407,6 +407,7 @@ test("one-click Stop targets the running request and preserves the draft at 320p
   };
   const report = action => f.store.requestRuns.apply(f.keys.producer, "commons", { ...basis, action });
   report("claim");
+  report("activity");
   report("interruptible");
   const control = f.store.requestRuns.list(f.keys.owner, "commons").runs[requestMessageId].control;
   assert.equal(control.state, "available");
@@ -419,6 +420,11 @@ test("one-click Stop targets the running request and preserves the draft at 320p
   const runStatus = row.locator("[data-request-run]");
   const stop = row.getByRole("button", { name: "Stop agent", exact: true });
   await stop.waitFor();
+  const activity = row.locator("[data-request-activity]");
+  const recipient = f.state().members.producer.displayName;
+  assert.equal(await activity.locator("[data-request-agent]").textContent(), recipient);
+  assert.equal(await activity.getByRole("button", { name: "Close request", exact: true }).count(), 0);
+  assert.equal(await stop.getAttribute("aria-describedby"), await activity.locator("[data-request-agent]").getAttribute("id"));
   assert.ok((await stop.boundingBox()).height >= 44);
   assert.equal(await stop.evaluate(node => getComputedStyle(node).opacity), "1");
   await row.getByRole("button", { name: "Close request", exact: true }).waitFor();
@@ -461,6 +467,51 @@ test("one-click Stop targets the running request and preserves the draft at 320p
   assert.equal(await input(owner).inputValue(), draft);
   assert.ok(await row.getByRole("button", { name: "Close request", exact: true }).isVisible());
   assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  assert.deepEqual(f.errors, []);
+});
+
+test("a delayed Stop rejection stays with its original request context", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  const requestMessageId = "revised-stop-request";
+  f.request(requestMessageId, "producer");
+  const request = f.state().replyRequests[requestMessageId];
+  for (const action of ["claim", "interruptible"]) f.store.requestRuns.apply(f.keys.producer, "commons", {
+    requestMessageId, action, attemptId: "before-clarification", expectedRequestRevision: request.revision,
+    contextEventId: request.contextEventId,
+  });
+  const owner = await f.login("owner");
+  await enterConversation(owner);
+  const row = await record(owner, requestMessageId);
+  const draft = "Keep the work I typed here.";
+  await input(owner).fill(draft);
+  const gate = Promise.withResolvers(), received = Promise.withResolvers();
+  await owner.route("**/api/rooms/commons/request-runs", async route => {
+    if (route.request().method() === "POST") {
+      received.resolve();
+      await gate.promise;
+    }
+    await route.continue();
+  });
+  const response = owner.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/request-runs"));
+  const stop = row.getByRole("button", { name: "Stop agent", exact: true });
+  try {
+    await stop.press("Enter");
+    await received.promise;
+    f.send("owner", "message.posted", { messageId: "stop-clarification", toMemberId: "producer",
+      replyToId: requestMessageId, body: "Please use the revised scope." });
+    await stop.waitFor({ state: "detached" });
+    assert.equal(await row.locator("[data-request-run]").evaluate(node => document.activeElement === node), true);
+    await input(owner).focus();
+  } finally {
+    gate.resolve();
+  }
+  assert.equal((await response).status(), 409);
+  // Wait for the client's follow-up read after handling the delayed rejection.
+  await owner.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/request-runs"));
+  assert.doesNotMatch(await owner.locator("#status").textContent(), /Stop could not be confirmed/);
+  assert.notEqual(await owner.locator("#connection-status").getAttribute("data-interrupted"), "true");
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.equal(await input(owner).evaluate(node => document.activeElement === node), true);
   assert.deepEqual(f.errors, []);
 });
 

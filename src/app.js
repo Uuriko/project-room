@@ -2920,7 +2920,8 @@ function renderMessages() {
   if (focused && !focused.isConnected) {
     const row = [...list.children].find(e => e.dataset.key === focusKey);
     const replacement = focusedMessage ? row : focusedFeedback ? row?.querySelector(".draft-state")
-      : [...(row?.querySelectorAll("[data-message-action]") || [])].find(e => e.dataset.messageAction === focusAction);
+      : [...(row?.querySelectorAll("[data-message-action]") || [])].find(e => e.dataset.messageAction === focusAction
+        && (focusAction !== "request-stop" || e.dataset.controlId === focused.dataset.controlId));
     const target = replacement ?? (focusedRunStatus || focusAction === "request-stop" ? row?.querySelector("[data-request-run]") : null);
     target?.focus({ preventScroll: true });
   }
@@ -3324,24 +3325,31 @@ function requestStopMarkup(id) {
   if (control?.state !== "available" || isRoomArchived(state)) return "";
   const pending = pendingRequestStops.get(id);
   const stopping = pending?.identity === session && pending.controlId === control.id;
-  return `<button type="button" class="message-to-work" data-message-id="${esc(id)}" data-message-action="request-stop"${stopping ? ' aria-disabled="true" aria-busy="true"' : ""}>Stop agent</button>`;
+  return `<button type="button" class="message-to-work" data-message-id="${esc(id)}" data-message-action="request-stop" data-control-id="${esc(control.id)}" aria-describedby="${esc(recordDomId("message", id))}-agent"${stopping ? ' aria-disabled="true" aria-busy="true"' : ""}>Stop agent</button>`;
 }
 function paintRequestRuns() {
   for (const node of document.querySelectorAll("[data-request-run]")) {
     const id = node.dataset.requestRun, label = requestRunLabel(id);
+    const named = Boolean(requestStopControl(id));
+    const activity = node.closest("[data-request-activity]");
+    activity?.toggleAttribute("data-has-control", named);
+    const agent = activity?.querySelector("[data-request-agent]");
+    if (agent) agent.hidden = !named;
     if (node.textContent !== label) node.textContent = label;
     const stop = node.nextElementSibling;
     if (!stop?.hasAttribute("data-request-stop")) continue;
     const markup = requestStopMarkup(id);
     if (stop.innerHTML === markup) continue;
-    const focused = stop.contains(document.activeElement);
+    const focused = stop.contains(document.activeElement) ? document.activeElement.dataset.controlId : null;
     stop.innerHTML = markup;
-    if (focused) (stop.querySelector("button") ?? node).focus({ preventScroll: true });
+    const replacement = stop.querySelector("button");
+    if (focused) (replacement?.dataset.controlId === focused ? replacement : node).focus({ preventScroll: true });
   }
 }
-async function stopRequest(id) {
+async function stopRequest(id, controlId) {
   const control = requestStopControl(id), request = state?.replyRequests?.[id], identity = session;
-  if (control?.state !== "available" || isRoomArchived(state) || pendingRequestStops.get(id)?.identity === identity) return;
+  if (control?.state !== "available" || control.id !== controlId || isRoomArchived(state) ||
+    pendingRequestStops.get(id)?.identity === identity) return;
   const ticket = { identity, controlId: control.id };
   const generation = client.generation, roomId = state.room.id;
   const current = () => generation === client.generation && session === identity && client.session === identity &&
@@ -3364,8 +3372,11 @@ async function stopRequest(id) {
       requestRuns[id] = { ...requestRuns[id], control: receipt.control };
   } catch (error) {
     if (current()) {
-      client.handleFailure(error);
-      if (current()) notice("Stop could not be confirmed. Check the request status.", true);
+      const sameControl = requestStopControl(id)?.id === controlId;
+      if ([401, 403].includes(error.status) || error.code === "session_binding_changed" ||
+        (sameControl && error.status !== 409)) client.handleFailure(error);
+      if (current() && sameControl)
+        notice("Stop could not be confirmed. Check the request status.", true);
     }
   } finally {
     if (pendingRequestStops.get(id) === ticket) pendingRequestStops.delete(id);
@@ -3433,7 +3444,9 @@ function requestControls(message) {
   if (replyFollowUp(state, request.id, own)) actions.push(["follow-up", "Follow up"]);
   if (open && own === request.recipientId) actions.push(["answered", "Answer request"], ["declined", "Decline"]);
   if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Close request"]);
-  return `<span class="request-state" data-request-run="${esc(message.id)}" role="status" tabindex="-1">${esc(requestRunLabel(message.id))}</span><span data-request-stop>${requestStopMarkup(message.id)}</span>${actions.map(([kind, label]) =>
+  const activity = Boolean(requestStopControl(message.id));
+  const target = displayName(request.recipientId);
+  return `<span class="request-activity" data-request-activity${activity ? " data-has-control" : ""}><strong data-request-agent id="${esc(recordDomId("message", message.id))}-agent"${activity ? "" : " hidden"}>${esc(target)}</strong><span class="request-state" data-request-run="${esc(message.id)}" role="status" tabindex="-1">${esc(requestRunLabel(message.id))}</span><span data-request-stop>${requestStopMarkup(message.id)}</span></span>${actions.map(([kind, label]) =>
     `<button type="button" class="message-to-work" data-message-id="${esc(message.id)}" data-message-action="request-${kind}">${label}</button>`).join("")}`;
 }
 function syncRequestComposer() {
@@ -5291,7 +5304,7 @@ $("#message-list").addEventListener("click", e => {
   if (chip && state) { applyMentionMember(state.members[chip.dataset.mentionId]); return; }
   const button = e.target.closest("[data-message-id]"); if (!button || !state) return;
   const id = button.dataset.messageId;
-  if (button.dataset.messageAction === "request-stop") { void stopRequest(id); return; }
+  if (button.dataset.messageAction === "request-stop") { void stopRequest(id, button.dataset.controlId); return; }
   if (busy) return;
   // An action picked from the "⋯" overflow menu closes the menu behind it.
   button.closest("details.message-more")?.removeAttribute("open");
