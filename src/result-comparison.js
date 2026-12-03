@@ -2,6 +2,23 @@ import { exactResultHref } from "./room-deep-link.js";
 import { diffResultLines, diffResultSummary } from "./workflow.js";
 import { uiText } from "./strings.js";
 
+// Vibestack's MIT context window retains every change and three adjacent
+// operations on either side. See third_party/vibestack-result-context/UPSTREAM.md.
+function renderComparisonRows(rows, esc) {
+  const near = rows.map((_, index) => rows.slice(Math.max(0, index - 3), index + 4).some(row => row.type !== "same"));
+  return rows.flatMap((row, index) => {
+    if (near[index]) {
+      const prefix = row.type === "added" ? "+ " : row.type === "removed" ? "- " : "  ";
+      return [`<span class="diff-${row.type}">${esc(prefix + row.text)}</span>`];
+    }
+    if (index !== 0 && !near[index - 1]) return [];
+    const next = near.indexOf(true, index);
+    const count = (next < 0 ? rows.length : next) - index;
+    const key = count === 1 ? "result.comparisonOmittedLine" : "result.comparisonOmittedLines";
+    return [`<span class="form-hint">${esc(uiText(key, { count }))}</span>`];
+  }).join("\n");
+}
+
 // A comparison owns its pending read until cleared, replaced or invalidated.
 export function createResultComparison({ client, getState, esc }) {
   // Both reading and reviewing compare the same pinned completion versions.
@@ -10,13 +27,19 @@ export function createResultComparison({ client, getState, esc }) {
   function clearResultComparison(box) {
     resultComparisons.delete(box);
     box.hidden = true; box.replaceChildren();
+    box.removeAttribute("tabindex");
   }
   function syncResultComparisons() {
     for (const [box, comparison] of resultComparisons) {
       if (!comparison.owns()) { clearResultComparison(box); continue; }
       if ([comparison.currentId, comparison.previousId].some(id => getState()?.messages.find(message => message.id === id)?.deletedAt)) {
+        const restoreFocus = box.contains(document.activeElement);
         clearResultComparison(box);
         box.textContent = uiText("result.comparisonWithdrawn"); box.hidden = false;
+        if (restoreFocus) {
+          box.tabIndex = -1;
+          box.focus({ preventScroll: true });
+        }
       } else if (comparison.evidenceIds && getState()?.messages.some(message =>
         (message.deletedAt || message.editedAt) && comparison.evidenceIds.has(message.id))) {
         box.querySelector("[data-previous-release-checks]")?.remove();
@@ -51,10 +74,12 @@ export function createResultComparison({ client, getState, esc }) {
       const note = "Previous approval never carries over; review the exact new text.";
       box.innerHTML = rows === null
         ? `<p class="form-hint"><strong>Resubmitted result.</strong> The previous version differs but is too large to compare line by line. ${esc(note)}</p>`
-        : (() => { const summary = diffResultSummary(rows);
-            const body = rows.length > 200 ? rows.slice(0, 200) : rows;
+        : (() => {
+            const summary = diffResultSummary(rows);
             return `<p class="form-hint"><strong>Resubmitted result.</strong> ${esc(uiText("result.comparisonSummary", { removed: summary.removedLines, added: summary.addedLines }))}</p>` +
-              (summary.changedBytes ? `<pre class="result-diff">${body.map(row => `<span class="diff-${row.type}">${esc(row.type === "added" ? "+ " : row.type === "removed" ? "- " : "  ")}${esc(row.text)}</span>`).join("\n")}${rows.length > 200 ? `<span class="form-hint">… ${rows.length - 200} more rows</span>` : ""}</pre>` : `<p class="form-hint">No text changes from the previous version.</p>`);
+              (summary.removedLines || summary.addedLines
+                ? `<pre class="result-diff">${renderComparisonRows(rows, esc)}</pre>`
+                : '<p class="form-hint">No text changes from the previous version.</p>');
           })();
       const earlierLink = exactResultHref({ roomId: previous.roomId, workItemId, completionEventId: previousId });
       if (earlierLink) {
