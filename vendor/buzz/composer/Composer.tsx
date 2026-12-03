@@ -15,6 +15,7 @@ export type ComposerProps = {
   disabled?: boolean;
   sendDisabled?: boolean;
   submitLabel?: string;
+  submitText?: string;
   textareaProps?: Pick<ComponentProps<"textarea">, "onKeyDown" | "aria-describedby" | "readOnly" | "name">;
   sending?: boolean;
   rows?: number;
@@ -40,6 +41,7 @@ export function Composer({
   disabled = false,
   sendDisabled = false,
   submitLabel = "Send message",
+  submitText,
   textareaProps,
   sending = false,
   rows = 1,
@@ -91,7 +93,7 @@ export function Composer({
           title={sending ? undefined : submitLabel}
           data-loading={sending || undefined}
         >
-          <svg className={sending ? "buzz-composer-spinner" : undefined} viewBox="0 0 24 24"
+          {submitText && !sending ? submitText : <svg className={sending ? "buzz-composer-spinner" : undefined} viewBox="0 0 24 24"
             fill="none" stroke="currentColor" strokeWidth="2"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             {sending ? <path d="M12 3a9 9 0 1 0 9 9" /> : (
@@ -101,7 +103,7 @@ export function Composer({
                 <path d="M6 11l6 -6" />
               </>
             )}
-          </svg>
+          </svg>}
         </button>
       </div>
       {status ? (

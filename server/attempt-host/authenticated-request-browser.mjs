@@ -71,20 +71,22 @@ test("the React task card uses the real account and exact Stop route", { timeout
     await guest.getByText("Request unavailable.").waitFor();
     assert.equal(await guest.getByText(privateBody, { exact: true }).count(), 0);
     assert.equal(await guest.getByRole("button", { name: "Stop agent" }).count(), 0);
-    if (width === 320) await guest.getByRole("button", { name: "Back to room", exact: true }).click();
+    await timeline(guest).waitFor({ state: "hidden" });
+    await guest.getByRole("button", { name: "Back to room", exact: true }).click();
     await checkRoomMessages(guest);
     await guest.close();
   }
 
   const desktop = await candidatePage("owner", { width: 1280 });
-  await checkRoomMessages(desktop);
   await task(desktop).getByText(privateBody, { exact: true }).waitFor();
-  await editor(desktop).waitFor();
-  const timelineBounds = await timeline(desktop).boundingBox(), panelBounds = await panel(desktop).boundingBox();
-  assert.ok(timelineBounds && panelBounds && timelineBounds.x + timelineBounds.width <= panelBounds.x + 1,
-    "desktop keeps the room conversation and private request in separate panes");
+  await editor(desktop).waitFor({ state: "hidden" });
+  await timeline(desktop).waitFor({ state: "hidden" });
+  assert.equal(await desktop.locator("header > h1:visible").count(), 1);
   assert.equal(await desktop.getByText(privateBody, { exact: true }).count(), 1);
   await desktop.screenshot({ path: "test-results/authenticated-room-1280.png" });
+  await desktop.getByRole("button", { name: "Back to room", exact: true }).click();
+  await checkRoomMessages(desktop);
+  await desktop.screenshot({ path: "test-results/authenticated-conversation-1280.png" });
   await desktop.close();
 
   const owner = await candidatePage("owner", { selected: false });
@@ -95,6 +97,8 @@ test("the React task card uses the real account and exact Stop route", { timeout
   const originalEditor = await editor(owner).elementHandle();
   const open = owner.getByRole("navigation", { name: "Private requests", exact: true })
     .getByRole("button", { name: "Open request to Test producer", exact: true });
+  const history = owner.getByText("Requests", { exact: true });
+  await history.click();
   await open.click();
   await task(owner).getByText(privateBody, { exact: true }).waitFor();
   await editor(owner).waitFor({ state: "hidden" });
@@ -107,6 +111,7 @@ test("the React task card uses the real account and exact Stop route", { timeout
   assert.deepEqual(await editor(owner).evaluate(node => [node === document.activeElement,
     node.selectionStart, node.selectionEnd, node.selectionDirection]), [true, 4, 9, "backward"]);
   await owner.screenshot({ path: "test-results/authenticated-room-320.png" });
+  await history.click();
   await open.click();
 
   const stop = task(owner).getByRole("button", { name: "Stop agent", exact: true });
@@ -139,6 +144,7 @@ test("the React task card uses the real account and exact Stop route", { timeout
   await owner.getByRole("button", { name: "Back to room", exact: true }).click();
   await checkRoomMessages(owner);
   assert.equal(await timeline(owner).getByText(answerBody, { exact: true }).count(), 0);
+  await history.click();
   await open.click();
   await panel(owner).getByRole("region", { name: "Agent reply", exact: true }).waitFor();
 
@@ -191,10 +197,13 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   assert.equal(await target.inputValue(), draft);
   assert.equal(await target.evaluate(node => document.activeElement === node), true);
   assert.equal(await target.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true);
-  await page.getByText("Private request", { exact: true }).waitFor();
+  const privacy = page.getByText("Private", { exact: true });
+  await privacy.waitFor();
   const send = page.getByRole("button", { name: "Send to Review agent (review-linux)", exact: true });
   const sendBounds = await send.boundingBox();
   assert.ok(sendBounds && sendBounds.x >= 0 && sendBounds.x + sendBounds.width <= 320);
+  assert.equal(await send.textContent(), "Send");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   await page.screenshot({ path: "test-results/authenticated-compose-320.png" });
   const posts = [];
   await page.route(`${origin}/api/rooms/${roomId}/commands`, async route => {

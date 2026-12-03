@@ -6,7 +6,6 @@ import { DM_CONSENT_REFUSAL_CODES } from "../../../src/dm-consents.js";
 import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { confirmsReplyCommand, replyDraftData } from "../../../src/reply-requests.js";
 import { ChatView, clearChatDraft, type ChatAgent } from "../chat-ui/ChatView";
-import { SidebarFrame } from "../../../vendor/buzz/sidebar-frame/index.ts";
 import { RoomTimeline } from "./RoomTimeline";
 
 type RequestCommand = { id: string; type: "message.posted"; data: {
@@ -50,6 +49,7 @@ export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
   const busy = useRef(false);
   const workspace = useRef<HTMLDivElement>(null);
   const selectedPanel = useRef<HTMLElement>(null);
+  const historyTrigger = useRef<HTMLElement>(null);
   const returnTo = useRef<{ focus: HTMLElement | null; editor?: HTMLTextAreaElement; start?: number; end?: number;
     direction?: "forward" | "backward" | "none"; scroll?: HTMLElement; top?: number } | undefined>(undefined);
 
@@ -118,7 +118,8 @@ export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
     returnTo.current = undefined;
     if (!restore) return;
     if (restore.scroll?.isConnected) restore.scroll.scrollTop = restore.top ?? 0;
-    if (restore.focus?.isConnected) restore.focus.focus({ preventScroll: true });
+    const focus = restore.focus?.getClientRects().length ? restore.focus : historyTrigger.current;
+    focus?.focus({ preventScroll: true });
     if (restore.editor?.isConnected && restore.start !== undefined && restore.end !== undefined)
       restore.editor.setSelectionRange(restore.start, restore.end, restore.direction);
   }, [requestId]);
@@ -171,23 +172,31 @@ export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
     <a href={standardRoom}>Open Room</a>
   </main>;
 
-  return <main className="room-live-workspace" data-request-open={Boolean(requestId)}>
-    <header className="room-live-header"><a href={standardRoom}>Project Room</a><h1>{view.title}</h1></header>
-    <div className="room-live-layout" ref={workspace}>
-      <div className="room-live-rail">
-        <SidebarFrame label="Room navigation" header={<button type="button" className="room-live-home" aria-current={!requestId ? "page" : undefined}
-          onClick={() => onSelectRequest(null)}>Room conversation</button>}>
-          {view.requests.length > 0 && <nav aria-label="Private requests" className="room-live-requests">
-            <h2>Private requests</h2>
+  return <main className="room-live-workspace">
+    <header className="room-live-header" data-private={Boolean(requestId)}>
+      {requestId ? <>
+        <button type="button" onClick={() => onSelectRequest(null)}>Back to room</button>
+        <h1>Private request</h1>
+      </> : <>
+        <h1>{view.title}</h1>
+        {view.requests.length > 0 && <details className="room-live-history" onKeyDown={event => {
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.preventDefault();
+          event.currentTarget.open = false;
+          historyTrigger.current?.focus();
+        }}>
+          <summary ref={historyTrigger}>Requests</summary>
+          <nav aria-label="Private requests" className="room-live-requests">
             {view.requests.map(request => <button type="button" key={request.id} aria-label={`Open request ${request.label[0].toLowerCase() + request.label.slice(1)}`}
-              aria-current={requestId === request.id ? "page" : undefined} onClick={() => openRequest(request.id)}>
-              <strong>{request.label}</strong>{request.summary && requestId !== request.id && <span>{request.summary}</span>}
+              onClick={() => openRequest(request.id)}>
+              <strong>{request.label}</strong>{request.summary && <span>{request.summary}</span>}
             </button>)}
-          </nav>}
-        </SidebarFrame>
-      </div>
-      <section className="room-live-conversation" aria-label="Room conversation">
-        <h2>Room conversation</h2>
+          </nav>
+        </details>}
+      </>}
+    </header>
+    <div className="room-live-layout" ref={workspace}>
+      <section className="room-live-conversation" hidden={Boolean(requestId)} aria-label="Room conversation">
         <RoomTimeline client={client} sequence={view.sequence} name={view.name} />
         <div className="room-live-composer room-authenticated-request">
         {pending ? <section className="room-chat-task" aria-label="Unconfirmed request">
@@ -196,13 +205,12 @@ export function AuthenticatedComposer({ roomId, requestId, onSelectRequest }: {
       <button type="button" className="room-chat-primary" disabled={retrying || !view.canSend}
         onClick={() => void post(pending, true).catch(() => {})}>Retry original request</button>
         </section> : view.agents.length ? <ChatView task={null} agents={view.agents}
-      draftScope={view.scope} sendContext={{ audience: "Private request" }} placeholder="Ask an agent privately…"
+      draftScope={view.scope} sendContext={{ audience: "Private" }} placeholder="Ask an agent…" compact
       canSend={view.canSend} onSend={send} onOpen={() => {}} />
       : <p role="status">No agents available in this room.</p>}
         </div>
       </section>
       {requestId && <section ref={selectedPanel} tabIndex={-1} className="room-live-request room-authenticated-request" aria-label="Private request">
-        <header><button type="button" onClick={() => onSelectRequest(null)}>Back to room</button><h2>Private request</h2></header>
         <Suspense fallback={<p role="status">Opening request…</p>}>
           <AuthenticatedRequest key={requestId} client={client} memberNames={view.name} roomId={roomId} requestId={requestId} />
         </Suspense>

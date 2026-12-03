@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import { ChatView, type ChatTask, type ChatAgent, type ChatSendContext } from "../chat-ui/ChatView";
 import { GroupedFind, type FindEntry } from "../find-ui/GroupedFind";
 import { ResultView, type ResultSelection, type ResultFeedback, type Result } from "./ResultView";
-import { SidebarFrame } from "../../../vendor/buzz/sidebar-frame/index.ts";
 import { AuthenticatedRoom } from "./AuthenticatedRoom";
 import "./shell.css";
 
@@ -237,20 +236,16 @@ function Room() {
   }
 
   return <div className="room-fixture">
-    <div className="room-sidebar">
-      <SidebarFrame label="Parser" header={<div className="room-project">
-        <strong>Parser</strong>
-      </div>}>
+    <header className="room-fixture-header">
+      {route ? <button type="button" onPointerDown={snapshotDraft} onClick={() => { snapshotDraft(); open(null); }}>Chat</button>
+        : <strong>Parser</strong>}
       <nav className="room-navigation" aria-label="Room navigation">
         <button className="room-find-trigger" type="button" onPointerDown={snapshotDraft} onClick={showFind}
           aria-keyshortcuts="Meta+K Control+K">Find <kbd aria-hidden="true">⌘K</kbd></button>
-        <button type="button" aria-current={!route ? "page" : undefined} onPointerDown={snapshotDraft}
-          onClick={() => { snapshotDraft(); open(null); }}>Chat</button>
         <button type="button" aria-current={tasksOpen || (recordId.startsWith("task:")) ? "page" : undefined}
           onPointerDown={snapshotDraft} onClick={() => { snapshotDraft(); open({ param: "page", id: "tasks" }); }}>Tasks</button>
       </nav>
-      </SidebarFrame>
-    </div>
+    </header>
     <div className="room-workspace">
     <main ref={target} tabIndex={-1} className={reviewPath ? "result-stage" : route ? "task-stage" : "chat-stage"}>
       {error && <p role="alert">{error}</p>}
@@ -277,7 +272,7 @@ function Room() {
         {currentRecord.resultId && <button type="button" onClick={() => open({ param: "result", id: currentRecord.resultId! })}>Review result</button>}
       </article> : <p role="status">{unavailable === recordId ? "Record unavailable" : "Loading record…"}</p>
       : view ? <ChatView task={view.task} onSend={send} draftScope="parser-fixture"
-        agents={view.agents} sendContext={view.sendContext}
+        agents={view.agents} sendContext={view.sendContext} placeholder="Ask an agent…" compact
         onOpen={() => { if (view.result) open({ param: "revision", id: view.result.revision }); }} />
       : <p role="status">Opening the room…</p>}
     </main>

@@ -39,6 +39,7 @@ type ChatViewProps = {
   sendContext?: ChatSendContext;
   draftScope?: string;
   placeholder?: string;
+  compact?: boolean;
   canSend?: boolean;
   onSend: (message: string, seatId?: string) => void | Promise<void>;
   onOpen: () => void;
@@ -73,7 +74,7 @@ function saveTabValue(key: string, draft: string) {
 const chatDraftKey = (scope: string, seatId: string) => JSON.stringify(["room-chat-draft", scope, seatId]);
 export function clearChatDraft(scope: string, seatId: string) { saveTabValue(chatDraftKey(scope, seatId), ""); }
 
-function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, onDraftChange, onSend }: {
+function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, compact, onDraftChange, onSend }: {
   agent: string;
   host?: string;
   distinguishHost: boolean;
@@ -83,6 +84,7 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   canSend: boolean;
   unavailable?: string;
   placeholder?: string;
+  compact?: boolean;
   onDraftChange: (draft: string) => void;
   onSend: ChatViewProps["onSend"];
 }) {
@@ -107,14 +109,23 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   }
 
   const label = distinguishHost && host ? `${agent} · ${host}` : agent;
+  const checkout = sendContext?.repository && sendContext.baseRef
+    ? `${sendContext.repository} @ ${sendContext.baseRef}` : undefined;
+  const context = sendContext && <span className="room-chat-target">
+    {sendContext.audience}{checkout && ` · ${checkout}`}
+  </span>;
+  const scope = compact && checkout && sendContext ? <details className="room-chat-scope">
+    <summary>{sendContext.audience} · {sendContext.baseRef}</summary>
+    <span>{checkout}</span>
+  </details> : context;
   return <BuzzComposer
     value={draft}
     label={`Message to ${label}`}
     submitLabel={`Send to ${label}`}
     placeholder={placeholder}
-    context={sendContext && <span className="room-chat-target">
-      {sendContext.audience}{sendContext.repository && sendContext.baseRef && ` · ${sendContext.repository} @ ${sendContext.baseRef}`}
-    </span>}
+    context={compact ? undefined : context}
+    tools={compact && scope}
+    submitText={compact ? "Send" : undefined}
     trailingTool={recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}
     sendDisabled={!canSend}
@@ -230,6 +241,7 @@ function ChatConversation({
   draftScope,
   canSend = task === null,
   placeholder,
+  compact,
   onSend,
   onOpen,
   onStop,
@@ -309,7 +321,7 @@ function ChatConversation({
   }
 
   return (
-    <section ref={conversation} className="room-chat" aria-labelledby={titleId} data-room-draft={draftKey}>
+    <section ref={conversation} className={compact ? "room-chat room-chat-compact" : "room-chat"} aria-labelledby={titleId} data-room-draft={draftKey}>
       <h1 id={titleId} className="room-chat-heading">Conversation</h1>
       {task && (
         <>
@@ -329,6 +341,7 @@ function ChatConversation({
         initialDraft={readDraft(draftKey)}
         onDraftChange={draft => writeDraft(draftKey, draft)}
         placeholder={placeholder}
+        compact={compact}
         canSend={canSend && !recipientUnavailable}
         unavailable={!task && recipientUnavailable
           ? requestedSeat ? "This recipient is unavailable. Choose another agent. Your draft stays with this recipient." : undefined

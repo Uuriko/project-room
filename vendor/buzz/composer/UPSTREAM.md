@@ -14,3 +14,5 @@ The native button embeds the same Tabler icons that Buzz resolves from `@tabler/
 The stylesheet expands the four Tailwind applications using the role values in upstream `materials.css`, `typography.css`, and `tokens.css`. The light and dark color aliases and spacing values are scoped to the composer. Fonts fall back to the system stack if Inter is unavailable. The visible submit affordance follows the source toolbar size.
 
 Room can supply a specific button label with `submitLabel`, prevent submission while preserving editability with `sendDisabled`, and set native textarea behavior through `textareaProps`. During a send, the input becomes read-only and keeps focus. Room manages drafts, recipients, and submission. The component requires React and ordinary CSS, with no additional package.
+
+The Room workspace supplies `submitText` for a visible Send button and uses the existing tools slot for compact audience and checkout context.
