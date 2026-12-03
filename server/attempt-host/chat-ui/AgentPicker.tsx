@@ -4,11 +4,11 @@ import { matchPerson } from "../../../vendor/buzz/mention-ranking/person-match.t
 export type ChatAgent = {
   seatId: string;
   name: string;
-  host: string;
+  host?: string;
   available?: boolean;
 };
 
-const recipientLabel = ({ name, host }: ChatAgent) => `${name} · ${host}`;
+const recipientLabel = ({ name, host }: ChatAgent) => host ? `${name} · ${host}` : name;
 
 export function AgentPicker({ agents, selectedSeat, disabled, onSelect, onRestoreDraft }: {
   agents: readonly ChatAgent[];

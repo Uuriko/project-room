@@ -5,6 +5,7 @@ import {
 } from "../../../vendor/buzz/activity-presentation/activity-presentation.ts";
 import { AgentPicker, type ChatAgent } from "./AgentPicker.tsx";
 import { Composer as BuzzComposer } from "../../../vendor/buzz/composer/Composer.tsx";
+import { sendsOnEnter } from "../../../src/conversation.js";
 import "./chat.css";
 
 export type { ChatAgent } from "./AgentPicker.tsx";
@@ -27,7 +28,7 @@ export type ChatTask = {
   statusLabel?: string;
 };
 
-export type ChatSendContext = { audience: string; repository: string; baseRef: string };
+export type ChatSendContext = { audience: string; repository?: string; baseRef?: string };
 
 type ChatViewProps = {
   task: ChatTask | null;
@@ -68,6 +69,9 @@ function saveTabValue(key: string, draft: string) {
   }
 }
 
+const chatDraftKey = (scope: string, seatId: string) => JSON.stringify(["room-chat-draft", scope, seatId]);
+export function clearChatDraft(scope: string, seatId: string) { saveTabValue(chatDraftKey(scope, seatId), ""); }
+
 function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, onDraftChange, onSend }: {
   agent: string;
   host?: string;
@@ -106,13 +110,18 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
     label={`Message to ${label}`}
     submitLabel={`Send to ${label}`}
     context={sendContext && <span className="room-chat-target">
-      {sendContext.audience} · {sendContext.repository} @ {sendContext.baseRef}
+      {sendContext.audience}{sendContext.repository && sendContext.baseRef && ` · ${sendContext.repository} @ ${sendContext.baseRef}`}
     </span>}
     trailingTool={recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}
     sendDisabled={!canSend}
     status={!canSend ? unavailable : undefined}
     error={error || undefined}
+    textareaProps={{ onKeyDown(event) {
+      if (!sendsOnEnter(event.nativeEvent, matchMedia("(hover: none) and (pointer: coarse)").matches)) return;
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    } }}
     onValueChange={next => {
       setDraft(next);
       onDraftChange(next);
@@ -239,7 +248,7 @@ function ChatConversation({
   const recipientUnavailable = agents !== undefined && (!recipient || recipient.available === false);
   const selectedAgent = task?.agent ?? recipient?.name ?? (agents === undefined ? agent : "an agent");
   const selectedHost = task?.host ?? recipient?.host ?? (agents === undefined ? host : undefined);
-  const draftKeyFor = (target: string) => JSON.stringify(["room-chat-draft", draftScope, target]);
+  const draftKeyFor = (target: string) => chatDraftKey(draftScope, target);
   const draftKey = draftKeyFor(requestedSeat || selectedAgent);
   const readDraft = (key: string) => drafts.current.get(key) ?? readTabValue(key);
   function writeDraft(key: string, draft: string) {

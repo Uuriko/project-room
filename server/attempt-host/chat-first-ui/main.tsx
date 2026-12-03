@@ -288,8 +288,27 @@ function Room() {
 }
 
 const entry = new URLSearchParams(location.search);
-const roomId = entry.get("room"), requestId = entry.get("request");
+const roomId = entry.get("room");
 const AuthenticatedRequest = lazy(() => import("./AuthenticatedRequest").then(module => ({ default: module.AuthenticatedRequest })));
-createRoot(document.getElementById("root")!).render(roomId && requestId
-  ? <Suspense fallback={<p role="status">Opening request…</p>}><AuthenticatedRequest roomId={roomId} requestId={requestId} /></Suspense>
+const AuthenticatedComposer = lazy(() => import("./AuthenticatedComposer").then(module => ({ default: module.AuthenticatedComposer })));
+
+function AuthenticatedRoom({ roomId }: { roomId: string }) {
+  const [requestId, setRequestId] = useState(() => new URLSearchParams(location.search).get("request"));
+  useEffect(() => {
+    const sync = () => setRequestId(new URLSearchParams(location.search).get("request"));
+    addEventListener("popstate", sync);
+    return () => removeEventListener("popstate", sync);
+  }, []);
+  function openRequest(id: string) {
+    const url = new URL(location.href);
+    url.searchParams.set("request", id);
+    history.pushState(null, "", url);
+    setRequestId(id);
+  }
+  return requestId ? <AuthenticatedRequest roomId={roomId} requestId={requestId} />
+    : <AuthenticatedComposer roomId={roomId} onOpenRequest={openRequest} />;
+}
+
+createRoot(document.getElementById("root")!).render(roomId
+  ? <Suspense fallback={<p role="status">Opening the room…</p>}><AuthenticatedRoom roomId={roomId} /></Suspense>
   : <Room />);

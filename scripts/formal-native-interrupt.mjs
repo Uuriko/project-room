@@ -97,11 +97,13 @@ async function qualify(executable, hideTerminal) {
   try {
     const origin = `http://127.0.0.1:${await start(server)}`;
     const connection = { origin, roomId, memberId: "producer", token: fixture.keys.producer };
-    const requestMessageId = randomUUID();
-    const opening = fixture.store.command(fixture.keys.owner, roomId, {
+    const marker = randomUUID();
+    const body = `Check this read-only fixture ${marker}.`;
+    let requestMessageId = marker;
+    let opening;
+    if (!candidate) opening = fixture.store.command(fixture.keys.owner, roomId, {
       id: randomUUID(), type: "message.posted",
-      data: { messageId: requestMessageId, toMemberId: connection.memberId, requestKind: "reply",
-        body: `Check this read-only fixture ${requestMessageId}.` },
+      data: { messageId: requestMessageId, toMemberId: connection.memberId, requestKind: "reply", body },
     }).event;
     const browser = await chromium.launch({ headless: true, args: ["--disable-background-networking"],
       ...(process.env.ROOM_TEST_CHROMIUM_PATH ? { executablePath: process.env.ROOM_TEST_CHROMIUM_PATH } : {}) });
@@ -114,7 +116,19 @@ async function qualify(executable, hideTerminal) {
     if (candidate) {
       await signInFixtureInPlace(page, fixture.store, fixture.keys.owner, roomId);
       const prefix = await mountCandidateAssets(page, origin);
-      await page.goto(`${prefix}?room=${roomId}&request=${requestMessageId}`);
+      await page.goto(`${prefix}?room=${roomId}`);
+      await page.getByRole("button", { name: "Choose an agent", exact: true }).click();
+      await page.getByRole("button", { name: "Test producer", exact: true }).click();
+      await page.getByRole("textbox", { name: "Message to Test producer", exact: true }).fill(body);
+      const sent = page.waitForResponse(response => response.url() === `${origin}/api/rooms/${roomId}/commands` &&
+        response.request().postDataJSON()?.data?.requestKind === "reply");
+      await page.getByRole("button", { name: "Send to Test producer", exact: true }).click();
+      const response = await sent;
+      assert.equal(response.status(), 201);
+      opening = (await response.json()).event;
+      requestMessageId = opening.data.messageId;
+      assert.equal(opening.data.toMemberId, connection.memberId);
+      assert.equal(opening.data.body, body);
       row = page.getByRole("article", { name: "Reply request" });
     } else {
       await signInFixture(page, fixture.keys.owner);
@@ -133,7 +147,7 @@ async function qualify(executable, hideTerminal) {
     mkdirSync(codexHome, { mode: 0o700 });
     const db = openRequestJournal(journalPath);
     cleanup.push(() => db.close());
-    const offline = await heldModel(requestMessageId);
+    const offline = await heldModel(marker);
     cleanup.push(offline.close);
     const sandbox = `(version 1) (allow default) (deny network*) (allow network-outbound (remote ip "localhost:${offline.port}"))`;
     const provider = `{name="Room offline interrupt",base_url="http://127.0.0.1:${offline.port}/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}`;
@@ -242,7 +256,8 @@ async function qualify(executable, hideTerminal) {
     assert.deepEqual(interrupts, [{ threadId: receipt.threadId, turnId: receipt.turnId }]);
     return { requestMessageId, openingEventId: opening.id, attemptId: receipt.attemptId,
       threadId: receipt.threadId, turnId: receipt.turnId, interruptAcknowledged: true,
-      authenticatedBrowserStop: true, surface: candidate ? "chat-task-card" : "conversation", browserObservedPendingStop: true, browserStopStatus: stopStatus,
+      authenticatedBrowserStop: true, surface: candidate ? "chat-task-card" : "conversation", browserSentRequest: candidate,
+      browserObservedPendingStop: true, browserStopStatus: stopStatus,
       nativeTerminal: terminal.turn.status, terminalDeliveredToAdapter: !hideTerminal,
       durableRuntimeState: before.state, freshReconciliation: hideTerminal ? "unconfirmed" : "interrupted",
       roomRequest: current().status, storedRun: storedRun.state, storedStop: storedRun.control.state, modelCalls: offline.calls(),

@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
 import { createAcceptanceFixture } from "../../scripts/acceptance-fixture.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
 import { createRoomServer } from "../http.mjs";
+import { initialRoom } from "../bootstrap.mjs";
+import { RoomStore } from "../store.mjs";
+import { event } from "../../src/events.js";
 import { mountCandidateAssets } from "./candidate-browser-assets.mjs";
 
 test("the React task card uses the real account and exact Stop route", { timeout: 45000 }, async t => {
@@ -81,4 +86,81 @@ test("the React task card uses the real account and exact Stop route", { timeout
   await owner.getByText("Sign in to open this request.").waitFor();
   assert.equal(await owner.getByText("Review the private parser notes.").count(), 0);
   assert.deepEqual(errors, []);
+});
+
+test("the authenticated composer preserves a lost send and retries the exact namesake request", { timeout: 45000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "room-authenticated-compose-"));
+  const store = new RoomStore(join(directory, "room.sqlite"));
+  const roomId = "commons";
+  const namesakes = ["review-linux", "review-mac"];
+  store.initialize([...initialRoom(), ...namesakes.map(memberId => event({ roomId, actorId: "owner", type: "member.added", data: {
+    memberId, displayName: "Review agent", kind: "agent", permissions: [], accountableHumanId: "owner",
+  } }))], { representation: "normalized-current-v1" });
+  const ownerKey = store.issueAccessKey(roomId, "owner");
+  const server = createRoomServer({ store, streamInterval: 60 });
+  const browser = await chromium.launch({ ...(process.env.ROOM_TEST_CHROMIUM_PATH ? { executablePath: process.env.ROOM_TEST_CHROMIUM_PATH } : {}) });
+  t.after(async () => {
+    await browser.close(); server.closeStreams(); server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    store.close(); await rm(directory, { recursive: true, force: true });
+  });
+  await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+  await page.goto(`${origin}/?room=${roomId}`);
+  await signInFixtureInPlace(page, store, ownerKey, roomId);
+  const prefix = await mountCandidateAssets(page, origin);
+  await page.goto(`${prefix}?room=${roomId}`);
+  const editor = page.getByRole("textbox", { name: "Message to an agent" });
+  const draft = "Check the exact parser revision and cite what changed.";
+  await editor.fill(draft);
+  await page.getByRole("button", { name: "Choose an agent", exact: true }).click();
+  await page.getByRole("button", { name: "Review agent (review-linux)", exact: true }).click();
+  const target = page.getByRole("textbox", { name: "Message to Review agent (review-linux)", exact: true });
+  assert.equal(await target.inputValue(), draft);
+  assert.equal(await target.evaluate(node => document.activeElement === node), true);
+  assert.equal(await target.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true);
+  await page.getByText("Private request", { exact: true }).waitFor();
+  const send = page.getByRole("button", { name: "Send to Review agent (review-linux)", exact: true });
+  const sendBounds = await send.boundingBox();
+  assert.ok(sendBounds && sendBounds.x >= 0 && sendBounds.x + sendBounds.width <= 320);
+  await page.screenshot({ path: "test-results/authenticated-compose-320.png" });
+  const posts = [];
+  await page.route(`${origin}/api/rooms/${roomId}/commands`, async route => {
+    const payload = route.request().postDataJSON();
+    if (payload?.data?.requestKind !== "reply") return route.continue();
+    posts.push(payload);
+    const receipt = await route.fetch();
+    assert.equal(receipt.ok(), true);
+    if (posts.length === 1) return route.abort("failed");
+    assert.equal((await receipt.json()).duplicate, true);
+    return route.fulfill({ response: receipt });
+  });
+  await target.press("Enter");
+  const retry = page.getByRole("button", { name: "Retry original request" });
+  await retry.waitFor();
+  assert.equal(await page.getByRole("textbox").count(), 0, "uncertain send stays pinned to its original draft and recipient");
+  assert.equal(posts[0]?.data.toMemberId, namesakes[0]);
+  assert.equal(posts[0]?.data.replyToId, null);
+  await page.reload();
+  await retry.click();
+  await page.getByRole("article", { name: "Reply request" }).getByText(draft).waitFor();
+  assert.deepEqual(posts, [posts[0], posts[0]]);
+  const requestId = posts[0].data.messageId;
+  assert.equal(new URL(page.url()).searchParams.get("request"), requestId);
+  const records = store.replyRequests.list(ownerKey, roomId, { direction: "outgoing" }).requests;
+  assert.deepEqual(records.map(record => [record.id, record.recipientId]), [[requestId, namesakes[0]]]);
+  await page.goBack();
+  assert.equal(await target.inputValue(), "", "confirmed exact send clears only its recipient's draft");
+
+  await page.unroute(`${origin}/api/rooms/${roomId}/commands`);
+  store.dmConsents.block(roomId, namesakes[0], "owner");
+  const blockedDraft = "Check the next parser revision.";
+  await target.fill(blockedDraft);
+  const denied = page.waitForResponse(response => response.url().endsWith("/commands") && response.request().method() === "POST");
+  await target.press("Enter");
+  assert.equal((await denied).status(), 403);
+  await page.getByRole("alert").filter({ hasText: "Your draft is still here" }).waitFor();
+  assert.equal(await target.inputValue(), blockedDraft);
+  assert.equal(await retry.count(), 0, "a definite consent refusal does not lock an uncertain retry");
 });

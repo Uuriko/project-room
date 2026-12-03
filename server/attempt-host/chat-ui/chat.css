@@ -21,6 +21,11 @@
 .room-authenticated-request .room-chat-activity { border-block-start: 1px solid var(--line, #383b42); padding-block-start: .65rem; }
 .room-authenticated-request .room-chat-actor { display: block; }
 .room-authenticated-request .room-chat-actor-separator { display: none; }
+.room-authenticated-request .buzz-composer-input {
+  field-sizing: content;
+  min-block-size: 3lh;
+  max-block-size: 10lh;
+}
 
 .room-chat-task {
   display: grid;
