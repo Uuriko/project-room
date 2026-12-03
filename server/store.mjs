@@ -7514,6 +7514,10 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
           if (m.toMemberId && m.authorId !== auth.member.id && m.toMemberId !== auth.member.id) {
             fail(422, "command_rejected", "Reply must reference a message in this Room");
           }
+          if (requestMode === "open" && m.toMemberId
+            && m.authorId !== command.data.toMemberId && m.toMemberId !== command.data.toMemberId) {
+            fail(422, "command_rejected", "Start a new request in the selected recipient's conversation.");
+          }
           if (!dmAncestor && m.toMemberId) dmAncestor = m;
           if (!m.replyToId) break;
         }

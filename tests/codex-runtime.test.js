@@ -13,7 +13,7 @@ const binding = { origin: "http://room", roomId: "commons", memberId: "producer"
   requestId: "host-question", attemptId: "attempt-one", roomCreatedEventId: "room-created", openingEventId: "question-opened" };
 const input = { requestId: binding.requestId, request: { id: "question" }, messages: [], preparation: {} };
 const turn = (status = "inProgress") => ({ id: "turn-one", status, items: status === "completed" ? [{ type: "agentMessage", id: "answer-one", text: "Reviewed result" }] : [] });
-function transport({ complete = true, loseSteer = false, loseStart = false, early = false } = {}) {
+function transport({ complete = true, loseSteer = false, loseStart = false, early = false, startGate } = {}) {
   const calls = [], listeners = new Set(); let state = "inProgress";
   const event = (method, params) => listeners.forEach(fn => fn({ method, params }));
   const finish = () => { state = "completed"; event("turn/completed", { threadId: "thread-one", turn: turn(state) }); };
@@ -28,6 +28,7 @@ function transport({ complete = true, loseSteer = false, loseStart = false, earl
           assert.deepEqual(Object.keys(params).sort(), ["input", "threadId"]);
           assert.equal(params.threadId, "thread-one");
           assert.deepEqual(Object.keys(params.input[0]).sort(), ["text", "text_elements", "type"]);
+          if (startGate) await startGate;
           if (loseStart) {
             finish(); // A notification alone cannot attribute this attempt.
             throw new Error("Disconnected before turn start was confirmed");
@@ -161,6 +162,49 @@ test("interrupt acknowledgement remains stopping until terminal observation", as
   await assert.rejects(executing, /interrupted/);
   await assert.rejects(host.steer(binding, "later", "No"), /not accepting/);
 });
+test("abort during turn start interrupts once the exact turn is confirmed", async t => {
+  const start = Promise.withResolvers();
+  const { host, rpc, db } = setup(t, { complete: false, startGate: start.promise });
+  const controller = new AbortController();
+  const executing = host({ ...input, signal: controller.signal }, { binding });
+  const stopped = assert.rejects(executing, /cancellation requested/);
+  try {
+    await waitUntil(() => rpc.calls.some(call => call.method === "turn/start"));
+    controller.abort();
+    assert.equal(rpc.calls.filter(call => call.method === "turn/interrupt").length, 0);
+    assert.deepEqual(await host.turnReceipt(binding), { status: "unavailable" });
+  } finally {
+    start.resolve();
+  }
+  await stopped;
+  assert.deepEqual(rpc.calls.filter(call => call.method === "turn/interrupt"), [
+    { method: "turn/interrupt", params: { threadId: "thread-one", turnId: "turn-one" } },
+  ]);
+  assert.equal(db.prepare("SELECT state FROM codex_runtime_attempts").get().state, "stopping");
+  await assert.rejects(host(input, { binding }), /already exists/);
+  assert.equal(rpc.calls.filter(call => call.method === "turn/start").length, 1);
+});
+
+test("abort and lost turn start leave an uncertain attempt without a guessed interrupt", async t => {
+  const start = Promise.withResolvers();
+  const { host, rpc } = setup(t, { complete: false, loseStart: true, startGate: start.promise });
+  const controller = new AbortController();
+  const executing = host({ ...input, signal: controller.signal }, { binding });
+  const stopped = assert.rejects(executing, /Disconnected before turn start/);
+  try {
+    await waitUntil(() => rpc.calls.some(call => call.method === "turn/start"));
+    controller.abort();
+  } finally {
+    start.resolve();
+  }
+  await stopped;
+  assert.equal(rpc.calls.filter(call => call.method === "turn/interrupt").length, 0);
+  assert.deepEqual(await host.turnReceipt(binding), { status: "unavailable" });
+  await assert.rejects(host.reconcile(binding), /start is uncertain/);
+  await assert.rejects(host(input, { binding }), /already exists/);
+  assert.equal(rpc.calls.filter(call => call.method === "turn/start").length, 1);
+});
+
 test("foreign room identity fails before authorization or runtime access", async t => {
   const { host, rpc, authorized } = setup(t);
   await assert.rejects(host(input, { binding: { ...binding, roomId: "foreign" } }), /wrong Room/);

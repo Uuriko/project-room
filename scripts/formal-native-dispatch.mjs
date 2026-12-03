@@ -77,7 +77,7 @@ async function startModel(marker) {
 
 // A secondary factory may supply its own execute and observation methods.
 // It receives fixture paths and callbacks, without the Room connection.
-export async function createRestrictedCodexAdapter({ directory, executable, marker, beforeTurn, launch }) {
+export async function createRestrictedCodexAdapter({ directory, executable, marker, beforeTurn, beforeAdmission, launch }) {
   assert.equal(process.platform, "darwin", "this runner needs the macOS loopback-only Seatbelt profile");
   const cwd = join(directory, "checkout"), codexHome = join(directory, "codex-home");
   mkdirSync(cwd, { mode: 0o700 });
@@ -98,13 +98,16 @@ export async function createRestrictedCodexAdapter({ directory, executable, mark
     raw = openCodexStdio({ command, cwd, codexHome, policy, model: modelName, turnTimeoutMs: 20000 });
     const rpc = { ...raw, async request(method, params) {
       if (method === "turn/start") await beforeTurn();
-      return raw.request(method, params);
+      const response = await raw.request(method, params);
+      if (method === "thread/start") await beforeAdmission?.(response.thread?.id);
+      return response;
     } };
     raw.subscribe(event => {
       if (event.method === "turn/completed" || event.method === "item/completed" && event.params?.item?.type === "agentMessage") native.push(event);
     });
     return {
       execute: launch({ rpc, cwd, policy }),
+      modelCalls: offline.calls,
       observe({ threadId, turnId }) {
         const matched = native.filter(event => event.params.threadId === threadId
           && (event.params.turnId ?? event.params.turn?.id) === turnId);
@@ -154,7 +157,25 @@ async function sendFormal(page, memberId, marker) {
   return { requestMessageId: event.data.messageId, openingEventId: event.id };
 }
 
-export async function qualify(executable, secondary = createRestrictedCodexAdapter) {
+async function closeFormal(page, requestMessageId) {
+  const row = await revealRecord(page, requestMessageId);
+  await row.locator('[data-message-action="request-cancelled"]').click();
+  const input = page.locator("#message-input");
+  await input.fill("Close this request before the host starts the turn.");
+  const posted = page.waitForResponse(response => response.request().method() === "POST"
+    && new URL(response.url()).pathname.endsWith("/commands")
+    && response.request().postDataJSON()?.type === "reply_request.cancelled");
+  await input.press("Enter");
+  const response = await posted;
+  assert.equal(response.status(), 201);
+  const { event } = await response.json();
+  assert.equal(event.actorId, "owner");
+  assert.equal(event.data.requestMessageId, requestMessageId);
+  await row.getByText("Request closed", { exact: true }).waitFor();
+  await page.locator("#request-mode-bar").waitFor({ state: "hidden" });
+}
+
+export async function qualify(executable, secondary = createRestrictedCodexAdapter, { closeBeforeAdmission = false } = {}) {
   assert.ok(isAbsolute(executable), "local Codex path must be absolute");
   executable = realpathSync(executable);
   const f = createAcceptanceFixture({ dmConsent: true });
@@ -177,6 +198,7 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
     await owner.goto(origin);
     await signInFixture(owner, f.keys.owner);
     const seats = [];
+    const sameTextMarker = closeBeforeAdmission ? randomUUID() : undefined;
     for (const displayName of ["Codex proof", "Secondary proof"]) {
       const connection = await register(owner, displayName);
       assert.equal(connection.origin, origin);
@@ -185,12 +207,27 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
       // The runner's reply and reservation require the recipient→owner consent.
       f.store.dmConsents.request(roomId, connection.memberId, "owner", "disposable qualification");
       f.store.dmConsents.decide(roomId, "owner", connection.memberId, "approve");
-      const marker = randomUUID();
-      seats.push({ connection, marker, ...(await sendFormal(owner, connection.memberId, marker)) });
+      const marker = sameTextMarker ?? randomUUID();
+      const deferred = closeBeforeAdmission && seats.length > 0;
+      seats.push({ connection, marker, ...(deferred ? {} : await sendFormal(owner, connection.memberId, marker)) });
     }
     assert.notEqual(seats[0].connection.memberId, seats[1].connection.memberId);
     const evidence = [];
     for (const [index, seat] of seats.entries()) {
+      const closing = closeBeforeAdmission && index === 0;
+      if (closeBeforeAdmission && index === 1) {
+        const prior = f.store.room(roomId).state;
+        assert.equal(prior.replyRequests[evidence[0].requestMessageId].status, "cancelled");
+        assert.equal(Object.values(prior.replyRequests).filter(request => request.recipientId === seat.connection.memberId).length, 0);
+        // Leave the original private conversation open while choosing B.
+        assert.equal(await owner.locator('#direct-message-list [aria-current="page"]').getAttribute("data-direct-member"),
+          evidence[0].memberId);
+        Object.assign(seat, await sendFormal(owner, seat.connection.memberId, seat.marker));
+        const messages = f.store.room(roomId).state.messages;
+        const replacement = messages.find(message => message.id === seat.requestMessageId);
+        assert.equal(replacement.body, messages.find(message => message.id === evidence[0].requestMessageId).body);
+        assert.ok(!replacement.replyToId, "new request must not reference A's private thread");
+      }
       const { connection, marker, requestMessageId, openingEventId } = seat;
       const directory = join(realpathSync(f.directory), `native-${index}`);
       mkdirSync(directory, { mode: 0o700 });
@@ -205,9 +242,7 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
       await assert.rejects(runRequestOnce({ connection: otherSeat, db, requestMessageId, execute: neverExecute }),
         { status: 404, code: "reply_request_not_found" });
       let checkedBeforeTurn = false;
-      const beforeTurn = async () => {
-        assert.equal(checkedBeforeTurn, false);
-        checkedBeforeTurn = true;
+      const requirePickup = async () => {
         const incoming = f.store.requestRuns.list(f.keys.owner, roomId).runs[requestMessageId];
         assert.equal(incoming.state, "working", "actual Room reservation exists before native turn");
         assert.equal(incoming.firstActivityAt, undefined, "reservation does not prove native activity");
@@ -222,10 +257,41 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
             { status: 409, code: "request_run_owned" });
         } finally { competing.close(); }
       };
+      const beforeTurn = async () => {
+        assert.equal(checkedBeforeTurn, false);
+        checkedBeforeTurn = true;
+        if (!closing) await requirePickup();
+      };
+      let closedThreadId;
+      const beforeAdmission = closing ? async threadId => {
+        assert.ok(threadId, "real native thread initialized before closing");
+        await requirePickup();
+        await closeFormal(owner, requestMessageId);
+        closedThreadId = threadId;
+      } : undefined;
       const adapter = await (index === 0 ? createRestrictedCodexAdapter : secondary)({
-        directory, executable, marker, beforeTurn, onAdmission, launch,
+        directory, executable, marker, beforeTurn, beforeAdmission, onAdmission, launch,
       });
       cleanup.push(() => adapter.close());
+      if (closing) {
+        await assert.rejects(runRequestOnce({ connection, db, requestMessageId, execute: adapter.execute }),
+          { status: 409, code: "request_run_changed" });
+        assert.ok(closedThreadId, "the owner closed after pickup and native thread initialization");
+        assert.equal(checkedBeforeTurn, false, "the final Room check refused before turn/start");
+        assert.deepEqual(lifecycle, [], "no native turn admitted for the closed request");
+        assert.equal(adapter.modelCalls(), 0);
+        const closed = f.store.room(roomId).state.replyRequests[requestMessageId];
+        assert.equal(closed.status, "cancelled");
+        assert.equal(closed.recipientId, connection.memberId);
+        assert.ok(!closed.responseMessageId);
+        const prior = db.prepare("SELECT attempt_id, response FROM request_runs").get();
+        assert.ok(prior.attempt_id);
+        assert.equal(prior.response, null);
+        evidence.push({ memberId: connection.memberId, requestMessageId, openingEventId,
+          attemptId: prior.attempt_id, threadId: closedThreadId, browserPickupBeforeClose: true,
+          finalRoomCheckRefused: true, nativeAdmissions: 0, modelCalls: 0, status: "cancelled" });
+        continue;
+      }
       let activityBinding;
       const execute = async (input, options) => {
         let activityReport, reportedActivity = 0;
@@ -268,6 +334,15 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
       const answer = f.store.room(roomId).state.messages.find(message => message.id === canonical.request.responseMessageId);
       assert.equal(answer.authorId, connection.memberId);
       assert.equal(answer.body, observed.output);
+      if (closeBeforeAdmission) {
+        const state = f.store.room(roomId).state;
+        const original = state.replyRequests[evidence[0].requestMessageId];
+        assert.notEqual(original.id, canonical.request.id);
+        assert.notEqual(original.openingEventId, openingEventId);
+        assert.equal(original.status, "cancelled");
+        assert.ok(!original.responseMessageId);
+        assert.equal(state.messages.filter(message => message.authorId === connection.memberId && message.body === observed.output).length, 1);
+      }
       const row = await revealRecord(owner, requestMessageId);
       await row.getByText("Answered", { exact: true }).waitFor();
       assert.equal((await runRequestOnce(input)).hostExecuted, false);
@@ -286,7 +361,8 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
         wrongSeatRefused: true, competingReservationRefused: true });
     }
     assert.notEqual(evidence[0].threadId, evidence[1].threadId);
-    return { evidence, source: "Native executable with loopback synthetic responses. No hosted inference or distinct provider asserted." };
+    return { evidence, ...(closeBeforeAdmission ? { manualNewRequest: true } : {}),
+      source: "Native executable with loopback synthetic responses. No hosted inference or distinct provider asserted." };
   } catch (error) {
     failed = error;
     throw error;
@@ -300,6 +376,8 @@ export async function qualify(executable, secondary = createRestrictedCodexAdapt
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  if (process.argv.length !== 3) throw new Error("Pass the absolute path to the local Codex executable");
-  console.log(JSON.stringify(await qualify(process.argv[2]), null, 2));
+  const closeBeforeAdmission = process.argv[3] === "--close-before-admission";
+  if (process.argv.length !== (closeBeforeAdmission ? 4 : 3))
+    throw new Error("Pass the absolute path to the local Codex executable, optionally with --close-before-admission");
+  console.log(JSON.stringify(await qualify(process.argv[2], undefined, { closeBeforeAdmission }), null, 2));
 }

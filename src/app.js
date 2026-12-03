@@ -1843,7 +1843,8 @@ function syncComposerChrome() {
   const bar = $("#composer-toolbar");
   // Room chat is the default. Direct messaging is an explicit action in
   // Message options; never hide an already-addressed private draft.
-  if (bar) bar.hidden = Boolean(activeDirectMemberId && !requestMode) || !composerAudiencePickerVisible({
+  const closing = requestMode?.kind === "cancelled";
+  if (bar) bar.hidden = closing || Boolean(activeDirectMemberId && !requestMode) || !composerAudiencePickerVisible({
     recipientId: to,
     requestMode: Boolean(requestMode),
     choosingRecipient: choosingComposerRecipient,
@@ -1859,7 +1860,7 @@ function syncComposerChrome() {
     // (blocked/rejected/revoked) is surfaced, so a refusal is never a
     // surprise. No row / pending / approved needs no callout.
     const audience = composerAudienceNote(state?.members, to);
-    if (audience) {
+    if (audience && !closing) {
       note.textContent = activeDirectMemberId && !requestMode ? uiText("direct.private") : audience;
       note.title = audience;
       const consent = dmConsentPeerSummary(dmConsents, state.members, session?.member?.id, to);
@@ -3292,7 +3293,7 @@ function requestRunLabel(id) {
   const request = state?.replyRequests?.[id];
   if (!request) return "";
   if (request.status !== "open")
-    return ({ answered: "Answered", declined: "Declined", cancelled: "Cancelled" })[request.status] ?? "";
+    return ({ answered: "Answered", declined: "Declined", cancelled: "Request closed" })[request.status] ?? "";
   if (state.members[request.recipientId]?.active === false) return "Recipient unavailable";
   const run = requestRuns[id];
   if (!run || client.sectionAvailability("requestRuns")?.available === false) return "Reply requested";
@@ -3363,28 +3364,37 @@ function requestControls(message) {
   const actions = [];
   if (replyFollowUp(state, request.id, own)) actions.push(["follow-up", "Follow up"]);
   if (open && own === request.recipientId) actions.push(["answered", "Answer request"], ["declined", "Decline"]);
-  if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Cancel request"]);
+  if (open && (own === request.requesterId || own === state.room.ownerId && session.member.kind === "human")) actions.push(["cancelled", "Close request"]);
   return `<span class="request-state" data-request-run="${esc(message.id)}" role="status">${esc(requestRunLabel(message.id))}</span>${actions.map(([kind, label]) =>
     `<button type="button" class="message-to-work" data-message-id="${esc(message.id)}" data-message-action="request-${kind}">${label}</button>`).join("")}`;
 }
 function syncRequestComposer() {
   const mode = requestMode, active = Boolean(mode) || requestReading;
   $("#request-mode-bar").hidden = !active;
+  const closing = mode?.kind === "cancelled", closeWarning = $("#request-close-warning");
+  closeWarning.hidden = !closing;
+  $("#message-form").classList.toggle("closing-request", closing);
   const requestButton = $("#request-reply");
   const requestHost = $("#composer-options .composer-options-panel");
   if (requestButton.parentElement !== requestHost) requestHost.append(requestButton);
   requestButton.hidden = !state || active;
   const request = mode?.requestMessageId && state?.replyRequests?.[mode.requestMessageId];
+  if (closing) closeWarning.textContent = state?.members[request?.recipientId]?.kind === "agent"
+    ? "This closes the reply request. The agent may still be working." : "This closes the reply request.";
   const changed = request && (request.revision !== mode.expectedRequestRevision || request.contextEventId !== mode.contextEventId);
-  const label = mode?.followUpRequestId ? "Follow up · Earlier exchange included" : mode?.resultEventId ? "Ask about credit" : mode ? ({ request: "Request a reply", answered: "Answer request", declined: "Decline", cancelled: "Cancel request" })[mode.kind] : "";
+  const label = mode?.followUpRequestId ? "Follow up · Earlier exchange included" : mode?.resultEventId ? "Ask about credit" : mode ? ({ request: "Request a reply", answered: "Answer request", declined: "Decline", cancelled: "Close request" })[mode.kind] : "";
   const work = mode?.resultEventId && state?.workItems[mode.workItemId];
   const subject = work ? work.title + (work.receipt?.eventId !== mode.resultEventId ? " · Earlier result" : "")
     : request ? (conversation?.byId.get(request.id)?.deletedAt ? "Message deleted" : (conversation?.byId.get(request.id)?.body ?? "").slice(0, 80)) : "";
-  setText("#request-mode-label", requestReading ? "Reading request…" : [label, subject, pendingMessage ? "Retry original" : changed ? "Context changed" : ""].filter(Boolean).join(" · "));
+  const heading = closing && subject ? "" : label;
+  setText("#request-mode-label", requestReading ? "Reading request…" : [heading, subject, pendingMessage ? "Retry original" : changed ? "Context changed" : ""].filter(Boolean).join(" · "));
   $("#request-refresh").hidden = !request || !changed || Boolean(pendingMessage) || requestReading || request.status !== "open";
   $("#request-exit").disabled = busy;
   const input = $("#message-input"), select = $("#message-to-select"), send = $("#message-form button[type=submit]");
   const archived = Boolean(state) && isRoomArchived(state); // Issue #6 A2: an archived room is read only.
+  input.setAttribute("aria-describedby", closeWarning.hidden ? "message-length-status composer-hint"
+    : "message-length-status " + closeWarning.id);
+  input.required = !closing;
   input.readOnly = Boolean(mode && pendingMessage);
   input.disabled = busy || requestReading || archived;
   select.disabled = busy || requestReading || Boolean(assistantDraft) || Boolean(mode && (mode.kind !== "request" || mode.followUpRequestId || pendingMessage));
@@ -3394,6 +3404,9 @@ function syncRequestComposer() {
   send.disabled = busy || requestReading || archived || composerOverLimit() || Boolean(request && request.status !== "open" && !pendingMessage);
   const action = pendingMessage && mode ? "Retry original" : mode ? mode.kind === "request" ? "Send request" : mode.kind === "answered" ? "Send answer" : label : "Send";
   send.setAttribute("aria-label", action); send.title = action;
+  const closeLabel = $("#request-close-submit-label");
+  closeLabel.hidden = !closing;
+  if (closing) setText("#request-close-submit-label", action);
   input.placeholder = archived ? "This room is archived." : (!mode && composerPrivateLabel()) || composerPlaceholder({ workKind: mode?.kind ?? null, inThread: Boolean(currentThreadId), channelName: activeChannel()?.name ?? DEFAULT_CHANNEL_ID });
   if (active) $("#reply-bar").hidden = true;
   syncComposerChrome();
@@ -5101,6 +5114,16 @@ $("#channel-archive-button").addEventListener("click", async e => {
     channelArchiveArmed = false; button.textContent = "Archive channel";
   }
 });
+function detachOtherPrivateThread(recipientId) {
+  if (requestMode?.kind !== "request" || requestMode.followUpRequestId || requestMode.resultEventId
+    || pendingMessage || !recipientId) return;
+  for (let parent = conversation?.byId.get(replyToId); parent; parent = conversation.byId.get(parent.replyToId)) {
+    if (parent.toMemberId && parent.authorId !== recipientId && parent.toMemberId !== recipientId) {
+      replyToId = null;
+      return;
+    }
+  }
+}
 function submitRequest(form) {
   if (!state || busy || requestReading) return;
   const mode = requestMode, key = composerKey(), identity = session, generation = client.generation;
@@ -5108,12 +5131,15 @@ function submitRequest(form) {
   // Keyboard/programmatic submission must respect the terminal-request state
   // used by the disabled button. An uncertain command still retries unchanged.
   if (request && request.status !== "open" && !pendingMessage) return;
-  if (!$("#message-input").value.trim()) return;
+  const typed = $("#message-input").value.trim();
+  if (!typed && mode.kind !== "cancelled" && !pendingMessage) return;
   const hadPending = Boolean(pendingMessage);
   try {
     if (!pendingMessage) {
-      const data = replyDraftData(mode, { body: $("#message-input").value.trim(),
-        toMemberId: $("#message-to-select").value || null, replyToId, messageId: crypto.randomUUID(),
+      const toMemberId = $("#message-to-select").value || null;
+      detachOtherPrivateThread(toMemberId);
+      const data = replyDraftData(mode, { body: typed || "Closed from chat.",
+        toMemberId, replyToId, messageId: crypto.randomUUID(),
         channelId: activeChannelId });
       pendingMessage = draftCommand(null, mode.kind === "cancelled" ? REPLY_CANCELLED : T.MESSAGE_POSTED, data);
     }
@@ -5130,7 +5156,7 @@ function submitRequest(form) {
       drafts.clear(key); requestMode = null; requestEpoch++;
       restoreComposer(drafts.get(composerKey())); updateReply(); persistDrafts();
       if (mode.resultEventId) renderReturnBrief();
-      notice(mode.kind === "request" ? "Request saved." : mode.kind === "cancelled" ? "Request cancelled." : "Reply saved.");
+      notice(mode.kind === "request" ? "Request saved." : mode.kind === "cancelled" ? "Request closed." : "Reply saved.");
     } catch (error) {
       if (generation !== client.generation || session !== identity || !state) return;
       // draftRefused: only a refusal issued after the exact-operation lookup
@@ -5376,6 +5402,7 @@ function applyMentionMember(member, { exact = true } = {}) {
 $("#message-input").addEventListener("input", () => { autosizeComposer(); lastComposerSelection = null; saveComposer(); renderMentions(); updateReply(); syncRequestComposer(); void client.sendTyping({ toMemberId: $("#message-to-select").value }); });
 $("#message-to-select").addEventListener("change", () => {
   choosingComposerRecipient = false;
+  detachOtherPrivateThread($("#message-to-select").value);
   saveComposer(); syncRequestComposer(); syncComposerChrome();
   $("#message-input").focus();
 });

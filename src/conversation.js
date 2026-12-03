@@ -360,7 +360,7 @@ function renderMarkdownLists(text) {
 
 export function composerPlaceholder({ workKind = null, inThread = false, channelName = "general" } = {}) {
   if (workKind === "request") return "What do you need?";
-  if (workKind === "cancelled") return "Reason…";
+  if (workKind === "cancelled") return "Reason (optional)…";
   if (workKind) return "Your reply…";
   return inThread
     ? "Reply in thread"

@@ -299,6 +299,7 @@
               <span id="request-mode-label"></span>
               <button id="request-refresh" class="button ghost" type="button" hidden>Refresh</button>
               <button id="request-exit" class="button ghost" type="button">Back to chat</button>
+              <span id="request-close-warning" hidden>This closes the reply request. The agent may still be working.</span>
             </div>
             <label id="also-send-label" class="form-hint also-send-toggle" hidden><input id="also-send-to-channel" type="checkbox"> Also send to channel</label>
             <div class="composer-row">
@@ -313,7 +314,7 @@
               </details>
               <textarea id="message-input" rows="2" aria-describedby="message-length-status composer-hint" placeholder="Message #general" title="Enter to send · Shift + Enter for a new line" aria-description="Enter to send · Shift + Enter for a new line" aria-controls="mention-list" aria-autocomplete="list" aria-haspopup="listbox" required></textarea>
               <input id="composer-file" type="file" hidden multiple tabindex="-1">
-              <button class="button primary icon-button" type="submit" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+              <button class="button primary icon-button" type="submit" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg><span id="request-close-submit-label" hidden></span></button>
             </div>
             <p id="composer-hint" class="form-hint composer-hint">Enter to send · Shift + Enter for a new line</p>
             <div id="composer-attachments" class="composer-attachments" hidden></div>

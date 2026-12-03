@@ -55,6 +55,21 @@ async function fixture(t) {
   return { ...f, origin, identity, config, configDirectory, client, open, respond, mcp, cli };
 }
 
+test("a new formal request cannot inherit a different recipient's private thread", async t => {
+  const f = await fixture(t);
+  const privateRoot = f.open("private-parent").command.data.messageId;
+  const child = f.store.command(f.keys.owner, "commons", { id: "public-style-reply", type: "message.posted",
+    data: { messageId: "private-child", body: "Additional context for the first request.", replyToId: privateRoot } });
+  assert.ok(child.event);
+  const newId = "another-seat";
+  assert.throws(() => f.open(newId, { toMemberId: "guest", replyToId: "private-child" }),
+    { status: 422, code: "command_rejected", message: /selected recipient's conversation/ });
+  assert.equal(f.store.room("commons").state.replyRequests[`question-${newId}`], undefined);
+  const opened = f.open(newId, { toMemberId: "guest" });
+  assert.equal(opened.receipt.event.data.toMemberId, "guest");
+  assert.equal(opened.receipt.event.data.replyToId ?? null, null);
+});
+
 test("direct, MCP and CLI share one request/clarification/answer journey with exact retries", async t => {
   const f = await fixture(t), q = f.open(), before = f.store.snapshot(f.keys.owner, "commons"), id = q.command.data.messageId;
   assert.equal((await f.client.replyRequests()).requests[0].id, id);

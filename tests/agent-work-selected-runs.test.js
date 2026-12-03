@@ -139,3 +139,21 @@ test('selected first activity is private, idempotent and fenced to the original 
   assert.throws(() => store.requestRuns.apply(worker.secret, 'commons', { ...activity,
     expectedRequestRevision: next().revision, contextEventId: next().contextEventId }), { code: 'request_run_changed' });
 });
+
+test('normalized admission rejects a formal request linked to a different seat’s private context', t => {
+  const f = fixture(); t.after(() => f.store.close());
+  const other = f.store.identities.create('Other worker');
+  linkWithProof(f.store, f.owner.secret, 'commons', other, { displayName: 'Other worker', permissions: [] });
+  const data = { messageId: 'independent-request', requestKind: 'reply',
+    toMemberId: other.identityId, body: 'Review independently.' };
+  assert.throws(() => f.store.command(f.owner.secret, 'commons', { id: 'new-request', type: 'message.posted',
+    data: { ...data, replyToId: 'open' } }), { status: 422, code: 'command_rejected' });
+  assert.throws(() => f.store.replyRequests.selected(other.secret, 'commons', data.messageId),
+    { status: 404, code: 'reply_request_not_found' });
+  f.store.command(f.owner.secret, 'commons', { id: 'new-request', type: 'message.posted', data });
+  const context = f.store.replyRequests.selected(other.secret, 'commons', data.messageId);
+  assert.equal(context.request.recipientId, other.identityId);
+  assert.ok(context.current.answerBasis);
+  assert.throws(() => f.store.replyRequests.selected(other.secret, 'commons', 'open'),
+    { status: 404, code: 'reply_request_not_found' });
+});

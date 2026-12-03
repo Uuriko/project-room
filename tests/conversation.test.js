@@ -288,7 +288,7 @@ test("composer placeholder names the room, the thread, or the work mode", () => 
   assert.equal(composerPlaceholder({ channelName: "design" }), "Message #design");
   assert.equal(composerPlaceholder({ inThread: true }), "Reply in thread");
   assert.equal(composerPlaceholder({ workKind: "request", inThread: true }), "What do you need?");
-  assert.equal(composerPlaceholder({ workKind: "cancelled" }), "Reason…");
+  assert.equal(composerPlaceholder({ workKind: "cancelled" }), "Reason (optional)…");
   assert.equal(composerPlaceholder({ workKind: "answered", inThread: true }), "Your reply…");
   assert.equal(composerPlaceholder({ workKind: null, inThread: false }).includes("Message…"), false);
 });

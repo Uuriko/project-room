@@ -217,9 +217,14 @@ test("a formal request to a removed namesake is refused without retargeting", { 
   assert.deepEqual(f.errors, []);
 });
 
-test("stale answer keeps text, explicit refresh updates context, decline and cancellation are distinct", { timeout: 60000 }, async t => {
-  const f = await setup(t, { width: 390, height: 844 });
-  f.request("first"); f.request("second"); f.request("third");
+test("stale answer keeps text, and declining and closing a request are distinct at 320px", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  f.request("first"); f.request("second"); f.request("third", "producer");
+  const open = f.state().replyRequests.third;
+  f.store.requestRuns.apply(f.keys.producer, "commons", {
+    requestMessageId: open.id, attemptId: "third-host-attempt", action: "claim",
+    expectedRequestRevision: open.revision, contextEventId: open.contextEventId,
+  });
   const guest = await f.login("guest"), owner = await f.login("owner");
   await mode(guest, "first", "answered"); await input(guest).fill("A considered answer");
   f.send("owner", "message.posted", { messageId: "new-context", body: "Also consider the new deadline.", replyToId: "first" });
@@ -237,11 +242,68 @@ test("stale answer keeps text, explicit refresh updates context, decline and can
   assert.equal(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
   await guest.locator('#message-form button[type="submit"]').click(); await saved(guest);
   assert.equal(f.state().replyRequests.second.status, "declined");
-  await mode(owner, "third", "cancelled"); await input(owner).fill("No longer needed.");
-  await owner.locator('#message-form button[type="submit"]').click(); await saved(owner);
-  assert.equal(f.state().replyRequests.third.status, "cancelled");
-  assert.equal(f.state().replyRequests.third.reason, "No longer needed.");
-  assert.equal(f.state().messages.some(message => message.body === "No longer needed."), false);
+  const original = await record(owner, open.id);
+  const draft = "Keep my ordinary draft for this agent.";
+  const reason = "No longer needed.";
+  await input(owner).fill(draft);
+  await original.locator("[data-request-run]").filter({ hasText: /^Host picked up request$/ }).waitFor();
+  await original.getByRole("button", { name: "Close request", exact: true }).waitFor();
+  await mode(owner, open.id, "cancelled");
+  await owner.getByText("This closes the reply request. The agent may still be working.", { exact: true }).waitFor();
+  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await input(owner).fill(reason);
+  const close = owner.waitForRequest(request => request.method() === "POST"
+    && new URL(request.url()).pathname === "/api/rooms/commons/commands"
+    && request.postDataJSON()?.type === "reply_request.cancelled");
+  await owner.locator("#message-form").getByRole("button", { name: "Close request", exact: true }).click();
+  assert.deepEqual((await close).postDataJSON().data, {
+    requestMessageId: open.id, expectedRequestRevision: open.revision, reason,
+  });
+  await saved(owner);
+  const closed = f.state().replyRequests[open.id];
+  assert.equal(closed.status, "cancelled");
+  assert.equal(closed.reason, reason);
+  assert.equal(f.state().messages.some(message => message.body === reason), false);
+  assert.equal(f.store.requestRuns.list(f.keys.owner, "commons").runs[open.id].state, "working",
+    "closing the request does not change its host reservation");
+  await (await record(owner, open.id)).locator("[data-request-run]").filter({ hasText: /^Request closed$/ }).waitFor();
+  await owner.locator("#thread-back").click();
+  assert.equal(await input(owner).inputValue(), draft);
+  assert.deepEqual(f.errors, []);
+});
+
+test("closing without a note needs a visible confirmation and retries the same close", { timeout: 60000 }, async t => {
+  const f = await setup(t, { width: 320, height: 700 });
+  f.request("empty-close", "producer");
+  const owner = await f.login("owner");
+  await mode(owner, "empty-close", "cancelled");
+  const form = owner.locator("#message-form");
+  const confirm = form.getByRole("button", { name: "Close request", exact: true });
+  assert.equal(await confirm.textContent(), "Close request");
+  assert.equal(await owner.locator("#composer-toolbar").isVisible(), false);
+  assert.equal(await owner.locator("#audience-note").isVisible(), false);
+  assert.equal(await owner.locator("#composer-options").isVisible(), false);
+  assert.equal(await owner.locator("#composer-attach").isVisible(), false);
+  assert.equal(await input(owner).inputValue(), "");
+  await input(owner).press("Enter");
+  assert.equal(f.state().replyRequests["empty-close"].status, "open", "Enter in the empty note does not confirm");
+  assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  await owner.screenshot({ path: "test-results/request-close-320.png", fullPage: true });
+  const attempts = [];
+  await owner.route("**/api/rooms/commons/commands", async route => {
+    attempts.push(route.request().postDataJSON());
+    if (attempts.length === 1) {
+      await route.fetch();
+      await route.abort("failed");
+    } else await route.continue();
+  });
+  await confirm.click();
+  await failed(owner);
+  assert.equal(f.state().replyRequests["empty-close"].reason, "Closed from chat.");
+  await form.getByRole("button", { name: "Retry original", exact: true }).click();
+  await saved(owner);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0]);
   assert.deepEqual(f.errors, []);
 });
 
@@ -330,7 +392,7 @@ test("original conversation distinguishes host pickup from results and recovery"
   report(fresh, "needs_attention");
   // The operational poll does not require a new room event or a page reload.
   await status(fresh.requestMessageId, "Host needs attention");
-  assert.equal(await row.locator('[data-message-action="request-cancelled"]').count(), 1);
+  await row.getByRole("button", { name: "Close request", exact: true }).waitFor();
   assert.deepEqual(f.errors, []);
 });
 
