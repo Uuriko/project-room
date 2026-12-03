@@ -147,5 +147,6 @@ export function AuthenticatedRequest({ roomId, requestId }: { roomId: string; re
     {view ? <TaskCard task={view.task} onStop={controlId => stop.current?.(controlId)}>
       <p className="room-authenticated-opening">{view.task.message}</p>
     </TaskCard> : <p role="status">{status}</p>}
+    {view?.task.control?.state === "available" && <p className="room-chat-hint">Stopping the agent keeps the request open.</p>}
   </main>;
 }

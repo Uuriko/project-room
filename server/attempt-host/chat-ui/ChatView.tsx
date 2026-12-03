@@ -184,7 +184,7 @@ export function TaskCard({ task, onOpen, onStop, children }: Pick<ChatViewProps,
       {children ?? <h2 id={titleId}>{task.title}</h2>}
       <div className="room-chat-activity">
         <p id={statusId} ref={status} className="room-chat-status" role="status" aria-atomic="true" tabIndex={-1}>
-          {reviewable || !stopStatus ? task.statusLabel ?? taskLabels[task.state] : stopStatus} <span>· {task.agent}{task.host ? ` · ${task.host}` : ""}</span>
+          {reviewable || !stopStatus ? task.statusLabel ?? taskLabels[task.state] : stopStatus} <span className="room-chat-actor"><span className="room-chat-actor-separator">· </span>{task.agent}{task.host ? ` · ${task.host}` : ""}</span>
           {reviewable && stopStatus && <span> · {stopStatus}</span>}
         </p>
         {control?.state === "available" && onStop && !reviewable &&

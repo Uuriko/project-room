@@ -19,6 +19,8 @@
 .room-authenticated-request > h1 { font-size: 1.25rem; line-height: 1.35; }
 .room-authenticated-request .room-authenticated-opening { white-space: pre-wrap; overflow-wrap: anywhere; }
 .room-authenticated-request .room-chat-activity { border-block-start: 1px solid var(--line, #383b42); padding-block-start: .65rem; }
+.room-authenticated-request .room-chat-actor { display: block; }
+.room-authenticated-request .room-chat-actor-separator { display: none; }
 
 .room-chat-task {
   display: grid;
