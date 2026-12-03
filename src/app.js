@@ -3297,7 +3297,9 @@ function requestRunLabel(id) {
   const run = requestRuns[id];
   if (!run || client.sectionAvailability("requestRuns")?.available === false) return "Reply requested";
   const status = run.state === "working" && Date.now() - run.updatedAt > 120000 ? "unknown" : run.state;
-  return ({ working: Number.isSafeInteger(run.firstActivityAt) ? "Agent started" : "Host picked up request",
+  const started = Number.isSafeInteger(run.firstActivityAt)
+    && run.requestRevision === request.revision && run.requestContext === request.contextEventId;
+  return ({ working: started ? "Agent started" : "Host picked up request",
     result_ready: "Result saved · delivery pending", needs_attention: "Host needs attention",
     unknown: "Host stopped reporting · outcome unknown" })[status] ?? "Reply requested";
 }
@@ -3310,10 +3312,12 @@ async function refreshRequestRuns({ force = false } = {}) {
   const scope = JSON.stringify([generation, roomId, viewerId, selected]) + "|";
   if (!requestRunsReadKey.startsWith(scope)) requestRuns = Object.create(null);
   if (requestRunsReading) return;
-  const openIds = Object.values(state.replyRequests ?? {}).filter(request => request.status === "open").map(request => request.id).sort();
+  const requests = Object.values(state.replyRequests ?? {}).filter(request => request.status === "open");
+  const openIds = requests.map(request => request.id).sort();
   if (!openIds.length) { requestRuns = {}; requestRunsReadKey = ""; return; }
+  const basis = new Map(requests.map(request => [request.id, [request.revision, request.contextEventId]]));
   const limit = selected ? 8 : openIds.length;
-  const key = scope + JSON.stringify(openIds);
+  const key = scope + JSON.stringify(openIds.map(id => [id, ...basis.get(id)]));
   if (!force && key === requestRunsReadKey) return;
   requestRunsReadKey = key;
   requestRunsReading = true;
@@ -3330,7 +3334,10 @@ async function refreshRequestRuns({ force = false } = {}) {
         !view.runs || typeof view.runs !== "object" || Array.isArray(view.runs) ||
         selected && Object.keys(view.runs).some(id => !ids.includes(id)))
         throw new Error("Request run observation was unconfirmed");
-      Object.assign(runs, view.runs);
+      for (const [id, run] of Object.entries(view.runs)) {
+        const expected = basis.get(id);
+        if (expected) runs[id] = { ...run, requestRevision: expected[0], requestContext: expected[1] };
+      }
     }
     if (current()) requestRuns = runs;
   } catch { /* Last heartbeat still ages into unknown; never claim a new run. */ }

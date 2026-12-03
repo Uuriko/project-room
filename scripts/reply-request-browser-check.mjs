@@ -394,6 +394,15 @@ test("normalized conversation polls the selected request and distinguishes picku
   assert.ok(Number.isSafeInteger((await readRun(pending)).firstActivityAt));
   await runStatus.filter({ hasText: /^Agent started$/ }).waitFor();
   assert.equal(head(), sequence, "run status changes reach the browser without a new Room event");
+
+  // Hold the old observation in the cache while the authoritative request
+  // event moves forward. Chat must stop displaying first output immediately.
+  await owner.route(/\/request-runs(?:\?|$)/, route => route.abort());
+  f.send("owner", "message.posted", { messageId: "activity-clarification", toMemberId: "worker",
+    replyToId: requestMessageId, body: "Please use the revised scope." });
+  await record(owner, "activity-clarification");
+  const clarified = await record(owner, requestMessageId);
+  await clarified.locator("[data-request-run]").filter({ hasText: /^Host picked up request$/ }).waitFor();
   assert.deepEqual(f.errors, []);
 });
 
