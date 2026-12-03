@@ -4,8 +4,7 @@ import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { TaskCard, type ChatStopControl, type ChatTask } from "../chat-ui/ChatView";
 import type { RequestResult } from "./AuthenticatedRoom";
 import { MarkdownResult } from "./MarkdownResult";
-import { PrivateResultFeedback } from "./PrivateResultFeedback";
-import type { ReviewComment } from "../review-ui/ReviewView";
+import { PrivateResultFeedback, type FeedbackLineSelection } from "./PrivateResultFeedback";
 
 const SubmittedCodeDiff = lazy(() => import("./SubmittedCodeDiff").then(module => ({ default: module.SubmittedCodeDiff })));
 
@@ -217,7 +216,7 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
   const [document, setDocument] = useState<{ body: string; summary: string; reporterId: string; latest: string | null;
     messageId: string; workRevision: number; authorId: string; evidenceVersion: string }>();
   const [status, setStatus] = useState("Opening result…");
-  const [selectedLine, setSelectedLine] = useState<ReviewComment>();
+  const [selectedLine, setSelectedLine] = useState<FeedbackLineSelection>();
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus(); }, [Boolean(document)]);
   const { workItemId, completionEventId } = result;
@@ -264,7 +263,7 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
         onClick={() => onSelectResult({ workItemId, completionEventId: document.latest! })}>View latest</button>}
       {document.body.includes("\n\nCode result · host-reported\n") ?
         <Suspense fallback={<p role="status">Opening code changes…</p>}>
-          <SubmittedCodeDiff body={document.body} onSelectLine={canSendFeedback && !document.latest ? setSelectedLine : undefined} />
+          <SubmittedCodeDiff body={document.body} onSelectLine={canSendFeedback && !document.latest ? (comment, trigger) => setSelectedLine({ comment, trigger }) : undefined} />
         </Suspense> : <MarkdownResult body={document.body} />}
       {canSendFeedback && <PrivateResultFeedback client={client} source={result}
         requestId={feedback.requestId} recipientId={feedback.recipientId} recipientName={memberNames(feedback.recipientId)}

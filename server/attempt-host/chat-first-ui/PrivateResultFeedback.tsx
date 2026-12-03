@@ -7,6 +7,23 @@ import { confirmsReplyCommand, replyDraftData } from "../../../src/reply-request
 import type { RequestResult } from "./AuthenticatedRoom";
 import type { ReviewComment } from "../review-ui/ReviewView";
 
+export type FeedbackLineSelection = { comment: ReviewComment; trigger: HTMLButtonElement };
+
+function rememberLinePosition(trigger: HTMLButtonElement) {
+  const positions: { element: Element; top: number; left: number }[] = [];
+  for (let element: HTMLElement | null = trigger.parentElement; element; element = element.parentElement) {
+    if (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth) {
+      positions.push({ element, top: element.scrollTop, left: element.scrollLeft });
+    }
+  }
+  return () => {
+    if (!trigger.isConnected || trigger.disabled || !trigger.getClientRects().length) return false;
+    trigger.focus({ preventScroll: true });
+    for (const { element, top, left } of positions) element.scrollTo({ top, left, behavior: "instant" });
+    return trigger.ownerDocument.activeElement === trigger;
+  };
+}
+
 type Pending = { id: string; messageId: string; expectedRevision: number };
 type LineContext = { label: string; patch: string };
 type Draft = { note: string; line?: LineContext; pending?: Pending; sent?: true };
@@ -33,7 +50,7 @@ function readDraft(key: string): Draft {
 export function PrivateResultFeedback({ client, source, recipientId, recipientName, requestId,
   evidenceMessageId, evidenceVersion, workRevision, historical, selectedLine }: {
   client: RoomClient; source: RequestResult; recipientId: string; recipientName: string; requestId: string;
-  evidenceMessageId: string; evidenceVersion: string; workRevision: number; historical: boolean; selectedLine?: ReviewComment;
+  evidenceMessageId: string; evidenceVersion: string; workRevision: number; historical: boolean; selectedLine?: FeedbackLineSelection;
 }) {
   const identity = client.session;
   const key = JSON.stringify(["room-result-feedback", draftRecoveryScope(identity), requestId, source.completionEventId, recipientId]);
@@ -45,11 +62,15 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
   const editor = useRef<HTMLTextAreaElement>(null);
   const launch = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
+  const restoreLine = useRef<(() => boolean) | undefined>(undefined);
 
   useLayoutEffect(() => {
     if (open && !draft.pending) editor.current?.focus();
-    if (!open && restoreFocus.current) launch.current?.focus({ preventScroll: true });
-    restoreFocus.current = false;
+    if (!open && restoreFocus.current) {
+      if (!restoreLine.current?.()) launch.current?.focus();
+      restoreLine.current = undefined;
+      restoreFocus.current = false;
+    }
   }, [open]);
 
   function save(value: Draft) {
@@ -62,15 +83,19 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
 
   useLayoutEffect(() => {
     if (!selectedLine || draft.pending || historical) return;
-    const side = selectedLine.side === "additions" ? "added" : "removed";
-    const label = `${selectedLine.path} · ${side} line ${selectedLine.startLine}`;
-    if (label.length > 512 || selectedLine.patch.length > noteLimit) {
+    const { comment, trigger } = selectedLine;
+    restoreLine.current = rememberLinePosition(trigger);
+    const side = comment.side === "additions" ? "added" : "removed";
+    const label = `${comment.path} · ${side} line ${comment.startLine}`;
+    if (label.length > 512 || comment.patch.length > noteLimit) {
+      save({ note: draft.note });
       setOpen(true);
+      editor.current?.focus();
       setStatus("This change is too large to attach. You can still send feedback on the submission.");
       return;
     }
     setStatus("");
-    save({ note: draft.note, line: { label, patch: selectedLine.patch } });
+    save({ note: draft.note, line: { label, patch: comment.patch } });
     setOpen(true);
     editor.current?.focus();
   }, [selectedLine]);
@@ -103,6 +128,7 @@ export function PrivateResultFeedback({ client, source, recipientId, recipientNa
       const confirmed = await confirmsReplyCommand(receipt, command, session.roomId, session.member.id);
       if (!owned()) return;
       if (!confirmed) { setStatus("Room could not confirm the send."); return; }
+      restoreLine.current = undefined;
       save({ note: "", sent: true });
       setOpen(false);
     } catch (cause) {

@@ -25,7 +25,7 @@ export type ReviewViewProps = {
   readonly files: readonly ReviewFile[];
 } & ({
   readonly inspectOnly: true;
-  readonly onSelectLine?: (comment: ReviewComment) => void;
+  readonly onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void;
   readonly canDecide?: never;
   readonly onRequestChanges?: never;
   readonly onAccept?: never;
@@ -142,7 +142,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
                           id: "feedback", sectionId: revision, sectionTitle: "Code changes", filePath: path, fileDiff: diff,
                           range: { start: line, side, end: line }, text: "Feedback",
                         });
-                        if (selected) onSelectLine({ path, side, startLine: line, endLine: line, text: "", patch: selected.diff });
+                        if (selected) onSelectLine({ path, side, startLine: line, endLine: line, text: "", patch: selected.diff }, event.currentTarget);
                         return;
                       }
                       commentTrigger.current = event.currentTarget;

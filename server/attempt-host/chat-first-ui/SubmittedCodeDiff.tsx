@@ -32,7 +32,7 @@ async function readReportedPatch(body: string): Promise<ReportedPatch | null> {
     description: body.slice(0, boundary), details: metadata.slice(0, digest.index) };
 }
 
-export function SubmittedCodeDiff({ body, onSelectLine }: { body: string; onSelectLine?: (comment: ReviewComment) => void }) {
+export function SubmittedCodeDiff({ body, onSelectLine }: { body: string; onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void }) {
   const [verified, setVerified] = useState<{ body: string; report: ReportedPatch | null }>();
   useEffect(() => {
     let active = true;

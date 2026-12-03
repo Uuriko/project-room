@@ -18,6 +18,18 @@ const roomId = "commons";
 const file = "parser.mjs";
 const originalLine = 'return Number(value ?? "0");';
 const replacementLine = 'return value == null ? null : Number(value);';
+const laterLineText = "  return value + 9;";
+
+function parserSource(line, expandPatch) {
+  const parser = `export function parseQuantity(value) {\n  ${line}\n}`;
+  const helpers = Array.from({ length: 12 }, (_, index) => {
+    const offset = index + 1;
+    return `export function shift${offset}(value) {\n  return value${expandPatch ? ` + ${offset}` : ""};\n}`;
+  });
+  // Separate edits by more than two Git context windows, including before the
+  // first helper, so every helper contributes its own small hunk.
+  return [parser, ...helpers].join("\n".repeat(9)) + "\n";
+}
 
 async function createPatchEvidence(directory) {
   const repo = join(directory, "git-fixture");
@@ -25,24 +37,25 @@ async function createPatchEvidence(directory) {
   const git = async (...args) => (await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false",
     "-c", "commit.gpgSign=false", "-c", "user.name=Room Fixture", "-c", "user.email=room@example.invalid", ...args], { cwd: repo })).stdout;
   await git("init", "-q");
-  async function commit(line, subject) {
-    await writeFile(join(repo, file), `export function parseQuantity(value) {\n  ${line}\n}\n`);
+  async function commit(source, subject) {
+    await writeFile(join(repo, file), source);
     await git("add", "--", file);
     await git("commit", "-qm", subject);
     return (await git("rev-parse", "HEAD")).trim();
   }
-  const baseRevision = await commit("return Number(value);", "Base parser");
-  async function submission(line, subject) {
-    const revision = await commit(line, subject);
+  const baseRevision = await commit(parserSource("return Number(value);", false), "Base parser");
+  async function submission(line, subject, expandPatch = false) {
+    const source = parserSource(line, expandPatch);
+    const revision = await commit(source, subject);
     const patch = await git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
       baseRevision, revision, "--", file);
     assert.ok(patch.includes(`+  ${line}\n`));
     const body = hostReplyBody({ body: subject, codeResult: { repositoryUrl: "https://example.invalid/room/git-fixture",
       baseRevision, revision, patch, files: [file], checks: [] } });
-    return { body, patch, revision, line };
+    return { body, patch, revision, line, laterLine: source.split("\n").indexOf(laterLineText) + 1 };
   }
   return { original: await submission(originalLine, "Handle missing input in parser"),
-    replacement: await submission(replacementLine, "Distinguish missing input from zero") };
+    replacement: await submission(replacementLine, "Distinguish missing input from zero", true) };
 }
 
 for (const width of [320, 1280]) {
@@ -173,6 +186,43 @@ for (const width of [320, 1280]) {
     assert.equal(new URL(owner.url()).hash, exactHash(workItemId, second));
     assert.equal(await code.getByText(original.line, { exact: false }).count(), 0);
     assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+
+    assert.equal(replacement.patch.match(/^@@ /gm)?.length, 13, "the replacement contains distinct, navigable hunks");
+    const laterComment = code.getByRole("button", { name: `Comment on added line ${replacement.laterLine} in ${file}`, exact: true });
+    const resultScroll = owner.getByRole("region", { name: "Selected result", exact: true });
+    await laterComment.evaluate(button => button.scrollIntoView({ block: "center" }));
+    await laterComment.focus();
+    const originalScroll = await resultScroll.evaluate(node => node.scrollTop);
+    assert.ok(originalScroll > 100, "the selected line is sufficiently far down the result to exercise scroll restoration");
+    const originalLineTop = await laterComment.evaluate(button => button.getBoundingClientRect().top);
+
+    async function assertLineReturn() {
+      await feedback.waitFor({ state: "hidden" });
+      await laterComment.and(owner.locator(":focus")).waitFor();
+      const scrollTop = await resultScroll.evaluate(node => node.scrollTop);
+      const lineTop = await laterComment.evaluate(button => button.getBoundingClientRect().top);
+      assert.ok(Math.abs(scrollTop - originalScroll) <= 1, `expected result scroll ${originalScroll}, got ${scrollTop}`);
+      assert.ok(Math.abs(lineTop - originalLineTop) <= 1, `expected selected line at ${originalLineTop}, got ${lineTop}`);
+    }
+
+    const laterNote = "Explain why this later helper needs a fixed offset.";
+    await laterComment.press("Enter");
+    await feedback.getByText(`${file} · added line ${replacement.laterLine}`, { exact: false }).waitFor();
+    await feedbackField.and(owner.locator(":focus")).waitFor();
+    await feedbackField.fill(laterNote);
+    await feedbackField.press("Escape");
+    await assertLineReturn();
+    await laterComment.press("Enter");
+    await feedbackField.and(owner.locator(":focus")).waitFor();
+    assert.equal(await feedbackField.inputValue(), laterNote);
+    await feedback.getByRole("button", { name: "Cancel", exact: true }).click();
+    await assertLineReturn();
+    await laterComment.press("Enter");
+    await feedbackField.and(owner.locator(":focus")).waitFor();
+    assert.equal(await feedbackField.inputValue(), laterNote);
+    await feedbackField.press("Escape");
+    await assertLineReturn();
+
     await comment.press("Enter");
     await feedback.getByText(`${file} · added line 2`, { exact: false }).waitFor();
     await feedbackField.and(owner.locator(":focus")).waitFor();
