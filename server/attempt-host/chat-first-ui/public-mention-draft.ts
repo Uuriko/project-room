@@ -27,15 +27,15 @@ export function draftAfterEdit(draft: MentionDraft, text: string, caret: number,
   selection?: { start: number; end: number }): MentionDraft {
   const mention = draft.mention;
   if (!mention || inputType === "historyUndo" || inputType === "historyRedo") return { text };
+  const start = mention.start;
+  const end = start + mention.label.length;
+  if (selection && selection.start < selection.end && selection.start < end && selection.end > start) return { text };
   if (draft.text === text) return draft;
 
   // Native editing leaves the unchanged suffix after the resulting caret.
   // Anchor on that boundary so repeated strings cannot move identity to a copy.
   const delta = text.length - draft.text.length;
   const previousEnd = caret - delta;
-  const start = mention.start;
-  const end = start + mention.label.length;
-  if (selection && selection.start < end && selection.end > start) return { text };
   if (previousEnd >= 0 && previousEnd <= start &&
     draft.text.slice(previousEnd) === text.slice(caret)) {
     const moved = { ...mention, start: start + delta };

@@ -242,7 +242,20 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
     }
   }
 
-  return <div className="room-chat room-chat-compact room-public-composer" ref={root}>
+  return <div className="room-chat room-chat-compact room-public-composer" ref={root}
+    onInputCapture={event => {
+      const input = event.target;
+      // React skips onChange when a native replacement produces identical text.
+      if (input instanceof HTMLTextAreaElement && input.value === draft.text) {
+        const next = draftAfterEdit(draft, input.value, input.selectionStart,
+          (event.nativeEvent as InputEvent).inputType, beforeInput.current);
+        beforeInput.current = undefined;
+        if (draft.mention && !next.mention) {
+          updateDraft(next);
+          setQuery(null);
+        }
+      }
+    }}>
     <Composer value={draft.text} onValueChange={change} onSubmit={submit}
       label={`Message room ${roomTitle}`} placeholder="Message the room · @ to ask an agent" tools={composerTool}
       sending={sending} sendDisabled={disabled || unavailable || menuOpen || !body} error={error}

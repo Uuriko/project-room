@@ -29,3 +29,30 @@ it("restores only a structurally valid saved token, preserving literal text inde
   expect(readMentionDraft(JSON.stringify({ text: "@Codex task", mention }))).toEqual({ text: "@Codex task", mention });
   expect(readMentionDraft(JSON.stringify({ text: "Ask @Codex", mention }))).toEqual({ text: "Ask @Codex" });
 });
+
+it("preserves exactly the selected, untouched token across bounded native range edits", () => {
+  const leftBoundary = /[\s([{]/u;
+  const rightBoundary = /[\s.,!?;:)\]}]/u;
+  for (const label of ["@A", "@É", "@👩‍💻", "@A B"]) {
+    const text = label + " " + label + "!";
+    for (const start of [0, label.length + 1]) {
+      const selected = { start, label, seatId: start === 0 ? "desktop" : "laptop" };
+      const end = start + label.length;
+      for (let from = 0; from <= text.length; from++) {
+        for (let to = from; to <= text.length; to++) {
+          for (const insert of ["", " ", "x", label, text.slice(from, to)]) {
+            const edited = text.slice(0, from) + insert + text.slice(to);
+            const moved = to <= start ? start + insert.length - (to - from) : start;
+            const untouched = to <= start || from >= end || (from === to && !insert);
+            const valid = untouched && (moved === 0 || leftBoundary.test(edited[moved - 1])) &&
+              (moved + label.length === edited.length || rightBoundary.test(edited[moved + label.length]));
+            const actual = draftAfterEdit({ text, mention: selected }, edited, from + insert.length,
+              "insertReplacementText", { start: from, end: to });
+            expect(actual.mention, JSON.stringify({ label, start, from, to, insert })).toEqual(
+              valid ? { ...selected, start: moved } : undefined);
+          }
+        }
+      }
+    }
+  }
+});
