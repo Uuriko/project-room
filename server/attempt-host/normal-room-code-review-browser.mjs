@@ -194,6 +194,8 @@ for (const width of [320, 1280]) {
       await owner.screenshot({ path: join(process.env.ROOM_CODE_REVIEW_CAPTURE_DIR, `normal-room-code-review-${width}.png`) });
     }
     assert.equal(codeRequests.includes("/room-code-review/ReviewFilePicker.js"), false);
+    const documentTop = await owner.evaluate(() => window.scrollY);
+    const composerTop = await composer.evaluate(node => node.getBoundingClientRect().top);
     await code.getByRole("button", { name: "Jump to file" }).click();
     const query = code.getByRole("combobox", { name: "Search changed files" });
     await query.fill("lib3/parser.mjs");
@@ -201,6 +203,21 @@ for (const width of [320, 1280]) {
     const target = code.locator("details").filter({ has: owner.getByText("lib3/parser.mjs", { exact: true }) });
     await changedLine(target, firstLine).waitFor();
     assert.equal(await target.locator("summary").evaluate(node => globalThis.document.activeElement === node), true);
+    assert.equal(await owner.evaluate(() => window.scrollY), documentTop);
+    assert.equal(await composer.evaluate(node => node.getBoundingClientRect().top), composerTop);
+    const back = owner.locator("#close-result");
+    assert.ok(await back.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), "the return control remains directly reachable after jumping");
+    if (width >= 1100) {
+      const handle = owner.locator("#result-resize");
+      assert.ok(await handle.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return [0.1, 0.9].every(fraction =>
+          document.elementFromPoint(box.x + box.width / 2, box.top + box.height * fraction) === node);
+      }), "the resize handle remains reachable along the dock edge");
+    }
     assert.ok(codeRequests.includes("/room-code-review/ReviewFilePicker.js"));
     await owner.locator("#close-result").click();
     assert.equal(await read.evaluate(node => globalThis.document.activeElement === node), true);
