@@ -14,6 +14,41 @@ const prefix = "ROOM-RETURN ";
 const referenceFields = ["version", "roomId", "workItemId", "packetId", "basisRevision"];
 const invalid = message => { throw new Error(message); };
 export const validResultBody = body => typeof body === "string" && body.length <= 4096 && body.trim().length > 0 && body.isWellFormed();
+export const resultCodeDivider = "\n\nCode result · host-reported\n";
+export const resultInlinePatchStart = "\nPatch (exact bytes after this line):\n";
+export const resultPatchFileLimit = 100_000;
+export const resultPatchMediaType = type => type === "text/plain" || type === "text/x-diff";
+
+export function parseReportedPatchAttachment(body) {
+  const boundary = body.indexOf(resultCodeDivider);
+  if (boundary < 0) return null;
+  const report = body.slice(boundary + resultCodeDivider.length);
+  const inline = report.indexOf(resultInlinePatchStart);
+  const metadata = inline < 0 ? report : report.slice(0, inline);
+  const entries = metadata.split("\n").filter(line => line.startsWith("Patch attachment:"));
+  if (!entries.length) return null;
+  const fields = /^Patch attachment: (\S+) ([1-9][0-9]{0,5}) ([a-f0-9]{64})$/.exec(entries[0]);
+  if (inline >= 0 || entries.length !== 1 || !metadata.replace(/\n$/, "").endsWith(entries[0]) ||
+    !fields || !id(fields[1]) || Number(fields[2]) > resultPatchFileLimit)
+    invalid("Invalid reported patch attachment");
+  return { id: fields[1], byteLength: Number(fields[2]), sha256: fields[3] };
+}
+
+
+export async function verifyReportedPatchAttachment(value, pin, { roomId, messageId, authorId }) {
+  const file = value?.attachment;
+  const refuse = () => invalid("Exact reviewed patch is unavailable");
+  if (value?.roomId !== roomId || file?.id !== pin.id || file.messageId !== messageId ||
+    file.uploaderId !== authorId || file.state !== "committed" || file.encoding !== "base64" ||
+    !resultPatchMediaType(file.mediaType) || file.byteLength !== pin.byteLength || file.sha256 !== pin.sha256 ||
+    typeof file.data !== "string" || file.data.length !== 4 * Math.ceil(pin.byteLength / 3)) refuse();
+  const bytes = Uint8Array.from(atob(file.data), char => char.charCodeAt(0));
+  if (bytes.length !== pin.byteLength) refuse();
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+  if (digest !== pin.sha256) refuse();
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
 
 // RC-2026-09-19-063: fact / inference / proposal. A result (or a passage of
 // it) is marked as observed fact, derived inference, or suggested action, so

@@ -4,6 +4,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import test from "node:test";
+import { hostPatchAttachmentReplyBody } from "../client/host-result.mjs";
 import { openRequestJournal, runRequestOnce } from "../client/request-runner.mjs";
 import { createAcceptanceFixture } from "../scripts/acceptance-fixture.mjs";
 import { createRoomServer } from "../server/http.mjs";
@@ -20,6 +21,8 @@ const feedbackId = "private-feedback-on-original";
 const originalBody = "Original findings: the parser accepts a blank quantity.";
 const replacementBody = "Replacement findings: the parser rejects a blank quantity.";
 const feedbackNote = "Please explain why the original parser accepted this input.";
+const patchId = "private-feedback-original-patch";
+const originalPatch = `diff --git a/parser.mjs b/parser.mjs\n--- a/parser.mjs\n+++ b/parser.mjs\n@@ -1 +1 @@\n-// ${"x".repeat(2200)}\n+// ${"é".repeat(2200)}\n`;
 
 async function normalizedFixture() {
   const directory = await mkdtemp(join(tmpdir(), "room-normalized-feedback-"));
@@ -41,7 +44,7 @@ async function normalizedFixture() {
   }
 }
 
-async function fixture(t, normalized = false) {
+async function fixture(t, normalized = false, patch = null) {
   const { store, keys, directory } = normalized ? await normalizedFixture() : createAcceptanceFixture({ dmConsent: true });
   const server = createRoomServer({ store });
   const journalPath = join(directory, "feedback-runner.sqlite");
@@ -57,6 +60,7 @@ async function fixture(t, normalized = false) {
   await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
   const origin = `http://127.0.0.1:${server.address().port}`;
   const resultReads = [];
+  const attachmentReads = [];
   const workContextReads = [];
   const connection = { origin, roomId, memberId: "producer", token: keys.producer, fetchImpl(url, options) {
     const requested = new URL(url);
@@ -65,15 +69,18 @@ async function fixture(t, normalized = false) {
       resultReads.push([requested.searchParams.get("workItemId"), requested.searchParams.get("completionEventId")]);
     if (requested.pathname === `/api/rooms/${roomId}/work-context`)
       workContextReads.push(requested.searchParams.get("workItemId"));
+    if (requested.pathname.startsWith(`/api/rooms/${roomId}/files/`))
+      attachmentReads.push(requested.pathname.slice(`/api/rooms/${roomId}/files/`.length));
     return fetch(url, options);
   } };
 
   const send = (actor, type, data) => store.command(keys[actor], roomId, { id: randomUUID(), type, data });
   const item = () => store.workContext(keys.owner, roomId, workItemId).work;
   const change = (actor, type, data = {}) => send(actor, type, { workItemId, expectedRevision: item().revision, ...data });
-  const complete = (body, summary) => {
+  const complete = (body, summary, attachment) => {
     const messageId = randomUUID();
     const evidence = send("producer", T.MESSAGE_POSTED, { messageId, workItemId, toMemberId: "owner", body });
+    if (attachment) store.roomAttachments.commit(keys.producer, roomId, { id: attachment.id, messageId });
     change("producer", T.WORK_COMPLETED, { evidenceKind: "room_text", evidenceMessageId: messageId,
       evidenceMessageEventId: evidence.event.id, previousCompletionEventId: item().receipt?.eventId ?? null,
       evidenceVersion: textVersion(body), producerId: "producer", summary, nextAction: "Review the findings." });
@@ -85,7 +92,14 @@ async function fixture(t, normalized = false) {
     body: "Report parser findings privately." });
   change("producer", T.WORK_ACCEPTED);
   change("producer", T.WORK_STARTED);
-  const original = complete(originalBody, "Original parser findings");
+  const attachment = patch && store.roomAttachments.stage(keys.producer, roomId, {
+    id: patchId, filename: "parser.patch", mediaType: "text/plain", data: Buffer.from(patch, "utf8").toString("base64"),
+  }).attachment;
+  const originalReport = attachment ? hostPatchAttachmentReplyBody({ body: originalBody, codeResult: {
+    repositoryUrl: "https://example.invalid/parser", baseRevision: "a".repeat(40), revision: "b".repeat(40),
+    patch, files: ["parser.mjs"], checks: [],
+  } }, attachment) : originalBody;
+  const original = complete(originalReport, "Original parser findings", attachment);
   const target = { workItemId, completionEventId: original.eventId, evidenceVersion: original.evidenceVersion,
     evidenceMessageId: original.nativeText.messageId };
   const account = store.accountForMember(roomId, "owner") ?? store.bindHumanAccount(roomId, "owner");
@@ -108,7 +122,8 @@ async function fixture(t, normalized = false) {
     return complete(replacementBody, replacementBody);
   }
   return {
-    store, keys, directory, connection, command, target, resultReads, workContextReads, sendFeedback, sendOrdinaryRequest, publishReplacement,
+    store, keys, directory, connection, command, target, resultReads, attachmentReads, workContextReads, originalReport,
+    sendFeedback, sendOrdinaryRequest, publishReplacement,
     get db() { return db; },
     withdrawOriginal() {
       const message = store.room(roomId).state.messages.find(entry => entry.id === target.evidenceMessageId);
@@ -175,6 +190,46 @@ test("withdrawing the reviewed version refuses feedback execution without fallin
   assert.equal(f.store.room(roomId).state.replyRequests[feedbackId].status, "open");
 });
 
+test("checked private feedback gives the runner only the historical attachment patch, once across restart", async t => {
+  assert.ok(Buffer.byteLength(originalPatch, "utf8") > 4096);
+  const f = await fixture(t, true, originalPatch);
+  f.sendFeedback();
+  const replacement = f.publishReplacement();
+  assert.notEqual(replacement.eventId, f.target.completionEventId);
+  let calls = 0;
+  const execute = async input => {
+    calls++;
+    assert.deepEqual(input.preparation.reviewedResult, { ...f.target, body: f.originalReport, patch: originalPatch,
+      selectionStatus: "historical", trust: "untrusted-room-data" });
+    assert.ok(!JSON.stringify(input).includes(replacementBody), "the replacement document never reaches the receiver");
+    return { body: "Reviewed the original parser patch." };
+  };
+  assert.equal((await f.run(execute)).hostExecuted, true);
+  f.reopenJournal();
+  assert.equal((await f.run(execute)).hostExecuted, false);
+  assert.equal(calls, 1);
+  assert.deepEqual(f.resultReads, [[workItemId, f.target.completionEventId]]);
+  assert.deepEqual(f.attachmentReads, [patchId]);
+  assert.deepEqual(f.workContextReads, []);
+});
+
+test("removing the historical patch refuses feedback before preflight or claim", async t => {
+  const f = await fixture(t, true, originalPatch);
+  f.sendFeedback();
+  f.publishReplacement();
+  f.store.roomAttachments.discard(f.keys.producer, roomId, patchId);
+  let hostCalls = 0, preflightCalls = 0;
+  await assert.rejects(f.run(async () => { hostCalls++; return { body: "Unexpected execution" }; }, () => { preflightCalls++; }),
+    /Exact reviewed patch is unavailable/);
+  assert.equal(hostCalls, 0);
+  assert.equal(preflightCalls, 0);
+  assert.deepEqual(f.resultReads, [[workItemId, f.target.completionEventId]]);
+  assert.deepEqual(f.attachmentReads, [patchId]);
+  assert.deepEqual(f.workContextReads, []);
+  assert.deepEqual(f.store.requestRuns.list(f.keys.producer, roomId, null, [feedbackId]).runs, {});
+  assert.equal(f.store.replyRequests.selected(f.keys.owner, roomId, feedbackId).request.status, "open");
+});
+
 test("an ordinary linked reply request does not automatically attach a result", async t => {
   const f = await fixture(t);
   const sent = f.sendOrdinaryRequest();
@@ -193,7 +248,7 @@ test("an ordinary linked reply request does not automatically attach a result", 
   assert.deepEqual(f.workContextReads, [workItemId]);
 });
 
-test("macOS native Codex sees only the original private feedback target on an offline provider", {
+for (const [artifact, patch] of [["document", null], ["patch", originalPatch]]) test(`macOS native Codex sees the exact historical private ${artifact} on an offline provider`, {
   skip: process.platform !== "darwin" || !process.env.ROOM_FEEDBACK_CODEX_BIN,
   timeout: 30000,
 }, async t => {
@@ -202,7 +257,7 @@ test("macOS native Codex sees only the original private feedback target on an of
   const executable = await realpath(binaryPath);
   const { createRestrictedCodexAdapter } = await import("../scripts/formal-native-dispatch.mjs");
   const { roomCodexHost } = await import("../client/codex-runtime.mjs");
-  const f = await fixture(t);
+  const f = await fixture(t, false, patch);
   const feedback = f.sendFeedback();
   const replacement = f.publishReplacement();
   const admissions = [];
@@ -210,10 +265,13 @@ test("macOS native Codex sees only the original private feedback target on an of
   const adapter = await createRestrictedCodexAdapter({ directory: await realpath(f.directory), executable, marker,
     beforeTurn: async () => {},
     inspectInput(input) {
-      const prompt = JSON.stringify(input);
-      assert.ok(prompt.includes(feedbackNote), "the native provider sees the exact feedback");
-      assert.ok(prompt.includes(originalBody), "the native provider sees the reviewed bytes");
-      assert.ok(!prompt.includes(replacementBody), "the native provider sees neither the replacement text nor its summary");
+      const message = input.find(item => item.role === "user" && item.content?.some(part => part.text?.includes(feedbackNote)));
+      assert.ok(message, "the native provider sees the exact feedback");
+      const prompt = message.content.find(part => part.text?.includes(feedbackNote)).text;
+      const { reviewedResult } = JSON.parse(prompt).context.preparation;
+      assert.equal(reviewedResult.body, f.originalReport, "the native provider sees the reviewed report");
+      assert.equal(reviewedResult.patch, patch ?? undefined, "the native provider receives patch bytes only for the pinned attachment");
+      assert.ok(!JSON.stringify(input).includes(replacementBody), "the native provider sees neither the replacement text nor its summary");
     },
     launch: ({ rpc, cwd, policy }) => roomCodexHost({ connection: f.connection, db: f.db, rpc, cwd, policy,
       timeoutMs: 20000, emit: event => { if (event.type === "runtime_turn_received") admissions.push(event); } }),
@@ -224,6 +282,7 @@ test("macOS native Codex sees only the original private feedback target on an of
     assert.equal(result.runReported, true);
     assert.notEqual(replacement.eventId, f.target.completionEventId);
     assert.deepEqual(f.resultReads, [[workItemId, f.target.completionEventId]]);
+    assert.deepEqual(f.attachmentReads, patch ? [patchId] : []);
     assert.deepEqual(f.workContextReads, []);
     assert.equal(admissions.length, 1);
     assert.equal(admissions[0].requestMessageId, feedbackId);

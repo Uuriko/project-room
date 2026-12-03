@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, openSync, closeSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 import { RoomAgentClient } from "./room-agent.mjs";
+import { parseReportedPatchAttachment } from "../src/work-packet.js";
 import { createWorkBrief } from "./work-brief.mjs";
 
 // The caller selects a private local file and one configured host. This is not
@@ -144,13 +145,22 @@ export async function runRequestOnce({ connection, requestMessageId, db, execute
       result.text.messageId !== target.evidenceMessageId || result.text.postedById !== connection.memberId ||
       typeof result.text.body !== "string")
       throw new Error("Exact reviewed result is unavailable");
+    const pin = parseReportedPatchAttachment(result.text.body);
+    let patch;
+    if (pin) {
+      try { patch = await client.readReviewedPatch(pin, target.evidenceMessageId, { signal }); }
+      catch (error) {
+        signal?.throwIfAborted();
+        throw new Error("Exact reviewed patch is unavailable", { cause: error });
+      }
+    }
     // The current work projection could describe a later submission. Carry
     // only the work identity and the reviewed completion's verified text.
     const { version, evaluatedThrough, room, instructions, previousExchanges, omitted, externalExecution } = context.preparation;
     context = { ...context, preparation: {
       version, evaluatedThrough, room, instructions, previousExchanges, omitted, externalExecution,
       work: { id: target.workItemId }, reviewTarget: target,
-      reviewedResult: { ...target, body: result.text.body, selectionStatus: selection.status, trust: "untrusted-room-data" },
+      reviewedResult: { ...target, body: result.text.body, ...(patch !== undefined && { patch }), selectionStatus: selection.status, trust: "untrusted-room-data" },
     } };
   } else if (context.preparation.work && context.request.workItemId) {
     const selected = await client.workContext(context.request.workItemId, { signal });

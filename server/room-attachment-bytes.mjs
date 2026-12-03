@@ -249,10 +249,12 @@ export class RoomAttachmentBytes {
       this.expire(roomId, this.store.now());
       const messages = this.messageIndex(roomId);
       const memberId = auth.member.id;
+      const floor = this.store.historyFloor(roomId, memberId);
       const files = this.db.prepare(`SELECT ${FILE_METADATA} FROM room_attachments
         WHERE room_id=? AND state IN ('staged','committed')
         ORDER BY created_at DESC, id`).all(roomId)
-        .filter(row => this.visibleTo(row, messages, memberId))
+        .filter(row => this.visibleTo(row, messages, memberId) &&
+          (!floor || !row.message_id || messageInHistory(messages.get(row.message_id), floor)))
         .map(view);
       return { roomId, files };
     });
@@ -289,10 +291,12 @@ export class RoomAttachmentBytes {
       // Knowing a file id is not permission to bypass the conversation floor.
       // Bind every current committed/terminal file to its protected message
       // before fetching bytes; an orphan never becomes a room-wide file.
-      if(current&&(row.message_id||row.state==='committed')){
-        const message=row.message_id?messages.get(row.message_id):undefined;
-        const floor=readCurrentHistoryFloor(this.db,roomId,auth.member.id);
-        if(!message||!messageInHistory(message,floor))fail(404,'attachment_not_found','Attachment not found');
+      if (row.message_id || row.state === "committed") {
+        const floor = current ? readCurrentHistoryFloor(this.db, roomId, auth.member.id) : this.store.historyFloor(roomId, auth.member.id);
+        if (current || floor) {
+          const message = row.message_id ? messages.get(row.message_id) : null;
+          if (!message || !messageInHistory(message, floor)) fail(404, "attachment_not_found", "Attachment not found");
+        }
       }
       if ((row.state !== "staged" && row.state !== "committed") || (row.state==="staged"&&row.expires_at<=this.store.now()) || !row.has_bytes) {
         fail(410, "attachment_unavailable", "Attachment bytes are no longer available");

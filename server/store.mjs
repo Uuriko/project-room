@@ -167,7 +167,7 @@ import { ensurePayoutColumns, ensureGrowthFundingColumn } from "./growth-loop.mj
 import { squadSchema, squadMentionTargets } from "./squads.mjs";
 import { Referrals, referralSchema } from "./referrals.mjs";
 import { AccountLoginMethods, accountLoginMethodsSchema, ensureVerifiedEmailSchema } from "./account-login-methods.mjs";
-import { verifyTextCompletion, selectedWorkResult } from "./text-results.mjs";
+import { verifyTextCompletion, selectedWorkResult, requireReportedPatchAttachment } from "./text-results.mjs";
 import { verifyCompletionEvidence, EvidenceError } from "./signed-evidence.mjs"; // Integration map slice 5: signed external evidence for work.completed.
 import { evaluateReceipt } from "./jev-receipts.mjs"; // Jev-harness receipt gate (docs/JEV-GATES.md): pure scorer, no imports of its own.
 import { charterContext, charterFromEvent } from "../src/room-charter.js";
@@ -7652,11 +7652,16 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
           if (basis?.id !== command.data.contextEventId || JSON.parse(basis.body).type !== T.MESSAGE_POSTED) throw new Error("Stale reply request context sequence");
         }
         state = compact(applyEventWithGrowth(room.state, incoming, growthCollector).state);
-        if (incoming.type === T.WORK_COMPLETED && incoming.data.evidenceKind === "room_text") verifyTextCompletion(this.db, room.state, room.state.workItems[incoming.data.workItemId], incoming.data);
+        if (incoming.type === T.WORK_COMPLETED && incoming.data.evidenceKind === "room_text") {
+          verifyTextCompletion(this.db, room.state, room.state.workItems[incoming.data.workItemId], incoming.data);
+          const message = room.state.messages.find(item => item.id === incoming.data.evidenceMessageId);
+          requireReportedPatchAttachment(this.db, roomId, message, incoming.actorId);
+        }
       }
       catch (error) {
         if (incoming.type === T.CLAIM_ACQUIRED && messageContext?.current?.claimConflict
           && error instanceof ServiceError) throw error;
+        if (error instanceof ServiceError && error.code === "invalid_patch_attachment") throw error;
         if (error?.code === TRUST_OFF_CODE) fail(403, TRUST_OFF_CODE, error.message);
         if (error?.code === CHANNEL_ARCHIVED_CODE) fail(409, CHANNEL_ARCHIVED_CODE, error.message);
         if (error?.code === "display_name_unavailable") fail(422, "display_name_unavailable", error.message);

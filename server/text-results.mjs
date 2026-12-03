@@ -2,9 +2,10 @@ import { releaseSmokePlan, releaseOutcome } from "./release-smoke.mjs";
 import { messageRepository } from "./message-repository.mjs";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { nativeTextEvidence, validResultBody, proposalContext, reportedProducer, validateResultSegments } from "../src/work-packet.js";
+import { nativeTextEvidence, validResultBody, proposalContext, reportedProducer, validateResultSegments, parseReportedPatchAttachment, resultPatchMediaType } from "../src/work-packet.js";
 import { nextWorkStep, workActions, workThreadHref } from "../src/workflow.js";
 import { messageInHistory } from "./history-visibility.mjs";
+import { ServiceError } from "./service-error.mjs";
 import { WORK_REVISION_TYPES } from "../src/events.js";
 
 const check = condition => { if (!condition) throw new Error("Native result evidence requires reconciliation"); };
@@ -83,6 +84,26 @@ export function verifyTextCompletion(db, state, work, data, { allowWithdrawn = f
   const text = storedText(db, state, work.id, data.evidenceMessageId, data.evidenceMessageEventId);
   check(text.evidenceVersion === data.evidenceVersion);
   return { nativeText, text };
+}
+
+// Live admission only. A withdrawn or imported message can retain its receipt
+// without its original bytes. Exact readers still verify the attachment anew.
+export function requireReportedPatchAttachment(db, roomId, message, actorId) {
+  const refusal = () => new ServiceError(422, "invalid_patch_attachment",
+    "Commit the exact patch file to your private evidence message before submitting this result");
+  let pin;
+  try {
+    pin = parseReportedPatchAttachment(message?.body ?? "");
+  } catch {
+    throw refusal();
+  }
+  if (!pin) return;
+  if (!message.toMemberId || message.deletedAt || message.authorId !== actorId) throw refusal();
+  const row = db.prepare(`SELECT media_type, bytes FROM room_attachments WHERE room_id=? AND id=?
+    AND state='committed' AND message_id=? AND uploader_id=? AND byte_length=? AND sha256=?`)
+    .get(roomId, pin.id, message.id, actorId, pin.byteLength, pin.sha256);
+  if (!row?.bytes || !resultPatchMediaType(row.media_type) || row.bytes.length !== pin.byteLength ||
+    createHash("sha256").update(row.bytes).digest("hex") !== pin.sha256) throw refusal();
 }
 
 // The result text follows the room's own visibility rules when a named viewer

@@ -263,7 +263,8 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
         onClick={() => onSelectResult({ workItemId, completionEventId: document.latest! })}>View latest</button>}
       {document.body.includes("\n\nCode result · host-reported\n") ?
         <Suspense fallback={<p role="status">Opening code changes…</p>}>
-          <SubmittedCodeDiff body={document.body} onSelectLine={canSendFeedback && !document.latest ? (comment, trigger) => setSelectedLine({ comment, trigger }) : undefined} />
+          <SubmittedCodeDiff body={document.body} client={client} messageId={document.messageId} authorId={document.authorId}
+            onSelectLine={canSendFeedback && !document.latest ? (comment, trigger) => setSelectedLine({ comment, trigger }) : undefined} />
         </Suspense> : <MarkdownResult body={document.body} />}
       {canSendFeedback && <PrivateResultFeedback client={client} source={result}
         requestId={feedback.requestId} recipientId={feedback.recipientId} recipientName={memberNames(feedback.recipientId)}

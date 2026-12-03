@@ -8,7 +8,7 @@ import { nextWorkStep, workActions, reusableWorkDefinition, workCollaboration, w
 import { isDeepStrictEqual } from "node:util";
 import { searchWork, searchWorkMatches, completedResults, currentResult } from "../src/work-selectors.js";
 import { createHash, randomUUID } from "node:crypto";
-import { workPacket, resultDraft, verifyWorkResult, resumeMarkdown, validSourceObservation } from "../src/work-packet.js";
+import { workPacket, resultDraft, verifyWorkResult, verifyReportedPatchAttachment, resumeMarkdown, validSourceObservation } from "../src/work-packet.js";
 import { prerequisiteHold, stepWithPrerequisiteHold } from "./begin-work.mjs";
 import { submitWorkAction } from "./work-actions.mjs";
 import { submitHelpAction } from "./help-actions.mjs";
@@ -835,6 +835,11 @@ export class RoomAgentClient {
     const value = await this.#request(`/work-result?${query}`, undefined, signal);
     try { return await verifyWorkResult(value, { roomId: this.#roomId, workItemId, completionEventId, draftMessageId }); }
     catch { throw new RoomClientError(200, "invalid_response", "Selected result does not match the request"); }
+  }
+  async readReviewedPatch(pin, messageId, { signal } = {}) {
+    if (!validId(pin?.id) || !validId(messageId)) throw new Error("Choose an exact reviewed patch");
+    const value = await this.#request(`/files/${encodeURIComponent(pin.id)}`, undefined, signal);
+    return verifyReportedPatchAttachment(value, pin, { roomId: this.#roomId, messageId, authorId: this.#memberId });
   }
   async workDefinition(workItemId, options = {}) {
     if (!options || typeof options !== "object" || Array.isArray(options) || Object.keys(options).some(key => key !== "signal")) throw new Error("Use the signal option only");
