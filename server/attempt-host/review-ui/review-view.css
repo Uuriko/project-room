@@ -23,7 +23,7 @@
 }
 
 .room-review :is(h2, p, pre, ul) { margin: 0; }
-.room-review-heading p, .room-review-heading > span { color: var(--review-muted); font-size: .85rem; }
+.room-review-heading p { color: var(--review-muted); font-size: .85rem; }
 .room-review-heading code, .room-review-file summary, .room-review-comments strong { overflow-wrap: anywhere; }
 .room-review-file { border-block-start: 1px solid var(--review-border); }
 .room-review-file summary { padding: .65rem 1rem; cursor: pointer; }
@@ -49,3 +49,50 @@
 .room-review-comments ul { padding-inline-start: 1rem; }
 .room-review-comments p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .room-review-actions p:empty { display: none; }
+
+.room-review-file-tools { display: flex; align-items: baseline; gap: .7rem; flex-wrap: wrap; }
+.room-review-file-tools > span { color: var(--review-muted); font-size: .85rem; }
+.room-review-file-tools button {
+  min-height: 2.25rem;
+  padding: .28rem .65rem;
+  border: 1px solid var(--review-border);
+  border-radius: .35rem;
+  background: transparent;
+  color: var(--review-ink);
+  font-size: .85rem;
+}
+.room-review-file summary { scroll-margin-block-start: .5rem; }
+
+.room-review-file-search-state { padding: 0 .8rem .55rem; }
+.room-review-file-picker { padding: 0 .8rem .55rem; }
+.room-review-file-picker input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: .35rem .6rem;
+  border: 1px solid var(--review-border);
+  border-radius: .35rem;
+  background: var(--review-surface);
+  color: var(--review-ink);
+  font: inherit;
+}
+.room-review-file-picker input:focus-visible {
+  outline: 2px solid var(--accent, #496ac6);
+  outline-offset: 1px;
+}
+.room-review-file-picker [cmdk-list] {
+  max-height: 12rem;
+  margin-block-start: .3rem;
+  overflow: auto;
+}
+.room-review-file-picker [cmdk-item], .room-review-file-picker [cmdk-empty] {
+  padding: .45rem .6rem;
+  overflow-wrap: anywhere;
+}
+.room-review-file-picker [cmdk-item] { cursor: pointer; border-radius: .25rem; }
+.room-review-file-picker [cmdk-item][aria-selected="true"] { background: light-dark(#e8efff, #263754); }
+.room-review-file-picker [cmdk-empty] { color: var(--review-muted); }
+
+.room-review-compact-heading { padding: .35rem .8rem; min-height: 2.5rem; align-items: center; }
+.room-review-compact-heading .room-review-file-tools { width: 100%; justify-content: space-between; }
+.room-review-a11y-title { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

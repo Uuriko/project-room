@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
@@ -21,7 +21,10 @@ const workItemId = "private-attached-parser-patch";
 const requestId = "private-attached-parser-request";
 const parserFile = "parser.mjs";
 const casesFile = "quantities.tsv";
-const files = [parserFile, casesFile];
+const extras = Array.from({ length: 10 }, (_, index) => `samples/group-${String(index + 1).padStart(2, "0")}/config.txt`);
+const targetFile = extras.at(-1);
+const adjacentFile = extras.at(-2);
+const files = [parserFile, casesFile, ...extras];
 const originalLine = 'return Number(value ?? "0");';
 const replacementLine = "return value == null ? null : Number(value);";
 
@@ -36,6 +39,11 @@ async function createPatches(directory) {
     const table = Array.from({ length: 130 }, (_, idx) => `${String(idx + 1).padStart(3, "0")}\tParser sample ${idx + 1} – ${values}`);
     await writeFile(join(repo, parserFile), `export function parseQuantity(value) {\n  ${line}\n}\n`);
     await writeFile(join(repo, casesFile), table.join("\n") + "\n");
+    for (const [index, path] of extras.entries()) {
+      const destination = join(repo, path);
+      await mkdir(dirname(destination), { recursive: true });
+      await writeFile(destination, `Fixture config ${index + 1}: ${values}\n`);
+    }
     await git("add", "--", ...files);
     await git("commit", "-qm", title);
     return (await git("rev-parse", "HEAD")).trim();
@@ -52,7 +60,7 @@ async function createPatches(directory) {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const result = { body: title, codeResult: { repositoryUrl: "https://example.invalid/room/parser-fixture",
       baseRevision, revision, patch, files, checks: [] } };
-    return { line, revision, result, bytes, sha256, tail: `Parser sample 130 – ${values}` };
+    return { line, revision, result, bytes, sha256, values, tail: `Parser sample 130 – ${values}` };
   }
   return { original: await submission(originalLine, "default to zero", "Default blank quantity to zero"),
     replacement: await submission(replacementLine, "report missing value", "Keep missing quantity separate") };
@@ -113,9 +121,12 @@ for (const width of [320, 1280]) {
     browser = await chromium.launch({ executablePath: process.env.ROOM_TEST_CHROMIUM_PATH });
     const errors = [];
     async function signIn(who) {
-      const page = await browser.newPage({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
+      const page = await browser.newPage({ viewport: { width, height: 700 }, reducedMotion: "reduce", hasTouch: width === 320 });
       page.setDefaultTimeout(10000);
       page.on("pageerror", error => errors.push(error.message));
+      page.on("console", entry => {
+        if (entry.type() === "error" && /Content Security Policy/i.test(entry.text())) errors.push(entry.text());
+      });
       await page.goto(`${origin}/?room=${roomId}`);
       await signInFixtureInPlace(page, store, keys[who], roomId);
       return page;
@@ -137,15 +148,43 @@ for (const width of [320, 1280]) {
     }
 
     const owner = await signIn("owner");
+    const pickerRequests = [];
+    owner.on("request", request => {
+      if (new URL(request.url()).pathname.endsWith("/ReviewFilePicker.js")) pickerRequests.push(request.url());
+    });
     await owner.goto(requestURL);
     const linked = owner.getByRole("button", { name: "View linked result", exact: true });
     const latest = owner.getByRole("button", { name: "View latest", exact: true });
+    const heading = owner.getByRole("heading", { name: "Submitted code changes", exact: true });
     const code = owner.getByRole("region", { name: "Code changes", exact: true });
     const cases = code.getByText(casesFile, { exact: true });
+    const jump = code.getByRole("button", { name: "Jump to file", exact: true });
+    const search = code.getByLabel("Search changed files", { exact: true });
+    const summary = path => code.locator("details.room-review-file > summary").filter({
+      has: owner.getByText(path, { exact: true }),
+    });
+    const target = summary(targetFile);
+    const focused = owner.locator(":focus");
+    const toggleFile = locator => width === 320 ? locator.tap() : locator.click();
+    const sample = (index, submission) => code.getByText(`Fixture config ${index}: ${submission.values}`, { exact: false });
+    async function checkRevisionDisclosure(submission) {
+      const disclosure = owner.locator("details.room-code-provenance");
+      const toggle = disclosure.getByText("Reported submission details", { exact: true });
+      const revision = disclosure.getByText(submission.revision, { exact: true });
+      await toggle.waitFor();
+      assert.equal(await disclosure.getAttribute("open"), null);
+      assert.equal(await owner.getByText(submission.revision, { exact: true }).and(owner.locator(":visible")).count(), 0);
+      await toggleFile(toggle);
+      await revision.waitFor();
+      await toggleFile(toggle);
+      await revision.waitFor({ state: "hidden" });
+    }
     async function checkTail(submission) {
-      await cases.click();
-      await code.getByText(submission.tail, { exact: false }).waitFor();
-      await cases.click();
+      await toggleFile(cases);
+      const tail = code.getByText(submission.tail, { exact: false });
+      await tail.waitFor();
+      await toggleFile(cases);
+      await tail.waitFor({ state: "detached" });
     }
     const receivedFirst = owner.waitForResponse(response => response.url() === filesURL + first.fileId);
     await linked.press("Enter");
@@ -153,6 +192,34 @@ for (const width of [320, 1280]) {
     await code.getByText(originalLine, { exact: false }).waitFor();
     await checkTail(first);
     assert.equal(new URL(owner.url()).hash, exactHash(first));
+    assert.equal(await code.locator("details.room-review-file > summary").count(), files.length);
+    assert.deepEqual(await code.locator("details.room-review-file:has([data-review-line]) > summary").allTextContents(), [parserFile]);
+    assert.equal(pickerRequests.length, 0);
+    await jump.press("Enter");
+    await search.and(focused).waitFor();
+    assert.equal(pickerRequests.length, 1);
+    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    await search.fill("config.txt");
+    await code.getByRole("option", { name: targetFile, exact: true }).waitFor();
+    assert.equal(await code.getByRole("option").count(), extras.length);
+    await owner.screenshot({ path: `test-results/authenticated-file-jump-search-${width}.png` });
+    await search.press("Escape");
+    await search.waitFor({ state: "hidden" });
+    await jump.and(focused).waitFor();
+
+    // After opening the result, the targeted file takes three actions: open, type, Enter.
+    await jump.press("Enter");
+    await search.fill("group-10/config.txt");
+    await code.getByRole("option", { name: targetFile, exact: true }).waitFor();
+    assert.equal(await code.getByRole("option").count(), 1);
+    await search.press("Enter");
+    await search.waitFor({ state: "hidden" });
+    await target.and(focused).waitFor();
+    await sample(10, first).waitFor();
+    await owner.screenshot({ path: `test-results/authenticated-file-jump-target-${width}.png` });
+    assert.equal(pickerRequests.length, 1);
+    assert.deepEqual(await code.locator("details.room-review-file:has([data-review-line]) > summary").allTextContents(),
+      [parserFile, targetFile]);
 
     change("reviewer", T.VERIFICATION_RECORDED, { result: "fail", completionEventId: first.completionId,
       evidenceVersion: textVersion(first.body), summary: "Keep missing input distinct.", nextAction: "Revise the patch." });
@@ -164,19 +231,45 @@ for (const width of [320, 1280]) {
     assert.notEqual(second.fileId, first.fileId);
     await latest.waitFor();
     await owner.getByText("Earlier submission", { exact: false }).waitFor();
+    await target.and(focused).waitFor();
+    assert.equal(await sample(10, first).isVisible(), true);
+    assert.equal(await sample(10, replacement).count(), 0);
     assert.equal(new URL(owner.url()).hash, exactHash(first));
-    assert.equal(await code.getByText(first.revision, { exact: true }).isVisible(), true);
+    await checkRevisionDisclosure(first);
     assert.equal(await code.getByText(originalLine, { exact: false }).isVisible(), true);
     assert.equal(await code.getByText(replacementLine, { exact: false }).count(), 0);
-    await owner.getByRole("heading", { name: "Submitted code changes", exact: true }).scrollIntoViewIfNeeded();
+    await heading.scrollIntoViewIfNeeded();
     await owner.screenshot({ path: `test-results/authenticated-file-code-result-${width}.png` });
 
     const receivedSecond = owner.waitForResponse(response => response.url() === filesURL + second.fileId);
-    await latest.press("Enter");
+    if (width === 1280) {
+      const exactLatest = url => url.pathname === `/api/rooms/${roomId}/work-result` &&
+        url.searchParams.get("workItemId") === workItemId && url.searchParams.get("completionEventId") === second.completionId;
+      const release = Promise.withResolvers();
+      await owner.route(exactLatest, async route => {
+        const response = await route.fetch();
+        await release.promise;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      try {
+        await latest.press("Enter");
+        await owner.getByText("Opening result…", { exact: true }).and(owner.getByRole("status")).and(focused).waitFor();
+        assert.equal(new URL(owner.url()).hash, exactHash(second));
+      } finally {
+        release.resolve();
+      }
+      await heading.and(focused).waitFor();
+    } else {
+      await latest.press("Enter");
+    }
     await checkFileResponse(await receivedSecond, second);
     await code.getByText(replacementLine, { exact: false }).waitFor();
-    await code.getByText(second.revision, { exact: true }).waitFor();
+    await checkRevisionDisclosure(second);
     await checkTail(second);
+    assert.equal(await sample(10, second).count(), 0);
+    await toggleFile(target);
+    await sample(10, second).waitFor();
+    assert.equal(await summary(adjacentFile).locator("..").locator("[data-review-line]").count(), 0);
     assert.equal(new URL(owner.url()).hash, exactHash(second));
     assert.equal(await code.getByText(originalLine, { exact: false }).count(), 0);
     assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);

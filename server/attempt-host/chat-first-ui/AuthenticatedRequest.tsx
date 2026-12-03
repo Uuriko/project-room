@@ -217,8 +217,18 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
     messageId: string; workRevision: number; authorId: string; evidenceVersion: string }>();
   const [status, setStatus] = useState("Opening result…");
   const [selectedLine, setSelectedLine] = useState<FeedbackLineSelection>();
+  const article = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus(); }, [Boolean(document)]);
+  const notice = useRef<HTMLParagraphElement>(null);
+  const firstSelection = useRef(true);
+  useLayoutEffect(() => {
+    const target = heading.current ?? notice.current;
+    const active = target?.ownerDocument.activeElement;
+    if (active && (firstSelection.current || active === target?.ownerDocument.body || article.current?.contains(active))) {
+      target?.focus();
+    }
+    firstSelection.current = false;
+  }, [Boolean(document)]);
   const { workItemId, completionEventId } = result;
   useEffect(() => {
     const session = client.session;
@@ -254,7 +264,7 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
     return () => { active = false; clearTimeout(timer); };
   }, [client, workItemId, completionEventId]);
   const canSendFeedback = feedback && feedback.recipientId === document?.authorId;
-  return <article className="room-request-content room-linked-document">
+  return <article ref={article} className="room-request-content room-linked-document">
     {document ? <>
       <h2 ref={heading} tabIndex={-1}>{document.summary}</h2>
       <p role="status"><span>{document.latest ? "Earlier submission" : "Current submission"}</span>
@@ -270,6 +280,6 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
         requestId={feedback.requestId} recipientId={feedback.recipientId} recipientName={memberNames(feedback.recipientId)}
         evidenceMessageId={document.messageId} evidenceVersion={document.evidenceVersion} workRevision={document.workRevision}
         historical={Boolean(document.latest)} selectedLine={selectedLine} />}
-    </> : <p role="status">{status}</p>}
+    </> : <p ref={notice} tabIndex={-1} role="status">{status}</p>}
   </article>;
 }

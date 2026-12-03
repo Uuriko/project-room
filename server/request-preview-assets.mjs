@@ -5,6 +5,7 @@ const files = [
   ["AuthenticatedComposer.js", "AuthenticatedComposer.js", "text/javascript"],
   ["AuthenticatedRequest.js", "AuthenticatedRequest.js", "text/javascript"],
   ["SubmittedCodeDiff.js", "SubmittedCodeDiff.js", "text/javascript"],
+  ["ReviewFilePicker.js", "ReviewFilePicker.js", "text/javascript"],
   ["DEPENDENCY-LICENSES.md", "DEPENDENCY-LICENSES.md", "text/plain"],
 ];
 

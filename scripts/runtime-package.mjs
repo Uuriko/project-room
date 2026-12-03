@@ -522,7 +522,7 @@ const requestPreviewFiles = ["preview.html", "preview.css", "preview.js", "Authe
 // Chunks shared only by particular builds remain optional for earlier revisions.
 // Literal imports require them when that build references them.
 optional.push(requestPreviewModule, ...requestPreviewFiles, "web/request-preview/ChatView.js",
-  "web/request-preview/SubmittedCodeDiff.js");
+  "web/request-preview/SubmittedCodeDiff.js", "web/request-preview/ReviewFilePicker.js");
 export const allowed = new Set([...required, ...optional, ...historicalAssets]);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 // The contract stays exact: any mismatch fails. Each failure now names the

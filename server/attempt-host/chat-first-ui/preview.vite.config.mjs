@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import base from "./vite.config.mjs";
 
@@ -11,7 +11,13 @@ export default {
   ...base,
   plugins: [{
     name: "request-preview-donor-notices",
-    writeBundle() {
+    writeBundle(_options, bundle) {
+      // The generated picker includes indented blank lines in dependency CSS.
+      const picker = bundle["ReviewFilePicker.js"];
+      if (picker?.type === "chunk") {
+        const path = new URL(picker.fileName, destination);
+        writeFileSync(path, picker.code.replace(/^[ \t]+$/gm, ""));
+      }
       const readDonor = file => readFileSync(new URL(file, donor), "utf8");
       const notice = ["\n## Block Buzz App (Apache-2.0)\n", readDonor("NOTICE.md"), readDonor("LICENSE"),
         "\n## Tabler Icons (MIT)\n", readDonor("LICENSE.tabler"),

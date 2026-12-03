@@ -178,8 +178,17 @@ form.room-feedback { display: grid; gap: .5rem; font-size: .88rem; }
 }
 .room-feedback > div { display: flex; justify-content: flex-end; gap: .5rem; }
 .room-feedback-anchor { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; overflow-wrap: anywhere; }
+.room-linked-document .room-code-description .result-markdown {
+  margin-block: .7rem;
+  padding: 0;
+  border: 0;
+  color-scheme: inherit;
+  background: transparent;
+  color: inherit;
+}
+.room-code-description .result-markdown .md-fence { background: var(--chrome-active); }
 .room-code-provenance { margin-block: .75rem; color: var(--chrome-muted); font-size: .85rem; }
-.room-code-provenance pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-code-provenance :is(p, pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .room-feedback button[type="submit"]:not(:disabled) { background: #c5d7f6; color: #121b2c; }
 .room-feedback button:disabled { opacity: .6; cursor: default; }
 .room-fixture { min-height: 100dvh; display: flex; flex-direction: column; }

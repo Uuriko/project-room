@@ -128,6 +128,12 @@ for (const width of [320, 1280]) {
     await owner.goto(requestURL);
     const linked = owner.getByRole("button", { name: "View linked result", exact: true });
     const latest = owner.getByRole("button", { name: "View latest", exact: true });
+    async function checkRevision(revision) {
+      const provenance = owner.getByText("Reported submission details", { exact: true });
+      await provenance.press("Enter");
+      await owner.getByText(revision, { exact: true }).waitFor();
+      await provenance.press("Enter");
+    }
     const code = owner.getByRole("region", { name: "Code changes", exact: true });
     const comment = code.getByRole("button", { name: `Comment on added line 2 in ${file}`, exact: true });
     const feedback = owner.getByRole("form", { name: "Private result feedback", exact: true });
@@ -135,7 +141,7 @@ for (const width of [320, 1280]) {
     await linked.press("Enter");
     await code.getByText(original.line, { exact: false }).waitFor();
     await code.getByText(file, { exact: true }).waitFor();
-    await code.getByText(original.revision, { exact: true }).waitFor();
+    await checkRevision(original.revision);
     assert.equal(new URL(owner.url()).hash, exactHash(workItemId, first));
     assert.equal(await comment.isEnabled(), true);
     let reviewedMessageId;
@@ -182,7 +188,7 @@ for (const width of [320, 1280]) {
 
     await latest.press("Enter");
     await code.getByText(replacement.line, { exact: false }).waitFor();
-    await code.getByText(replacement.revision, { exact: true }).waitFor();
+    await checkRevision(replacement.revision);
     assert.equal(new URL(owner.url()).hash, exactHash(workItemId, second));
     assert.equal(await code.getByText(original.line, { exact: false }).count(), 0);
     assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);

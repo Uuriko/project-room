@@ -49,7 +49,7 @@ async function readReportedPatch(body: string, client: RoomClient, messageId: st
     paths.some(path => typeof path !== "string" || !path.trim() || /[\u0000-\u001f\u007f]/u.test(path))) return null;
   return { revision: heads[0][1], base: bases[0][1],
     files: paths.map((path, index) => ({ path, patch: patch.slice(starts[index], starts[index + 1]) })),
-    description: body.slice(0, boundary), details: metadata.split("\n").filter(line => !/^Patch (?:attachment|SHA-256):/.test(line)).join("\n") };
+    description: body.slice(0, boundary), details: metadata.split("\n").filter(line => !/^(?:Revision|Base|Patch (?:attachment|SHA-256)):/.test(line)).join("\n") };
 }
 
 export function SubmittedCodeDiff({ body, client, messageId, authorId, onSelectLine }: {
@@ -71,11 +71,11 @@ export function SubmittedCodeDiff({ body, client, messageId, authorId, onSelectL
   </>;
   const { base, revision, files, description, details } = verified.report;
   return <>
-    <MarkdownResult body={description} />
+    <div className="room-code-description"><MarkdownResult body={description} /></div>
     <ReviewView revision={revision} files={files} inspectOnly onSelectLine={onSelectLine} />
     <details className="room-code-provenance">
       <summary>Reported submission details</summary>
-      <p>Base <code>{base}</code></p>
+      <p>Reported revision <code>{revision}</code><br />Base <code>{base}</code></p>
       <pre>{details}</pre>
     </details>
   </>;

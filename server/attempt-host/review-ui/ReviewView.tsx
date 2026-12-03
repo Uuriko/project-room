@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { parsePatchFiles } from "../../../vendor/t3/review/pierre.ts";
 import { isCommentSubmitShortcut } from "../../../vendor/t3/review/commentSubmitShortcut.ts";
 import {
@@ -50,6 +50,14 @@ function parseFile(file: ReviewFile) {
 function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide = true, onRequestChanges, onAccept }: ReviewViewProps) {
   const title = useId();
   const correctionLabel = useId();
+  const filesPickerId = useId();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [picker, setPicker] = useState<typeof import("./ReviewFilePicker")>();
+  const [pickerUnavailable, setPickerUnavailable] = useState(false);
+  const [openFiles, setOpenFiles] = useState(() => new Set(files.slice(0, 1).map(file => file.path)));
+  const summaries = useRef(new Map<string, HTMLElement>());
+  const pickerButton = useRef<HTMLButtonElement>(null);
+  const jumpTarget = useRef<string | null>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [text, setText] = useState("");
   const [comments, setComments] = useState<readonly ReviewComment[]>([]);
@@ -58,7 +66,50 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
   const dispatching = useRef(false);
   const commentTrigger = useRef<HTMLButtonElement | null>(null);
   const parsedFiles = useMemo(() => files.map(file => ({ ...file, diff: parseFile(file) })), [files]);
+  const hasFilePicker = inspectOnly && files.length >= 4;
   const editable = !inspectOnly && canDecide && status === "idle";
+
+  function setFileOpen(path: string, open: boolean) {
+    setOpenFiles(previous => {
+      if (previous.has(path) === open) return previous;
+      const next = new Set(previous);
+      if (open) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    if (!pickerOpen || picker) return;
+    let active = true;
+    setPickerUnavailable(false);
+    void import("./ReviewFilePicker").then(module => {
+      if (active) setPicker(module);
+    }, () => {
+      if (active) setPickerUnavailable(true);
+    });
+    return () => { active = false; };
+  }, [pickerOpen, picker]);
+
+  function closePicker() {
+    setPickerOpen(false);
+    pickerButton.current?.focus();
+  }
+
+  function jumpToFile(path: string) {
+    if (!summaries.current.has(path)) return;
+    jumpTarget.current = path;
+    setFileOpen(path, true);
+    setPickerOpen(false);
+  }
+
+  useLayoutEffect(() => {
+    if (pickerOpen || jumpTarget.current === null) return;
+    const summary = summaries.current.get(jumpTarget.current);
+    jumpTarget.current = null;
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: "start" });
+  }, [pickerOpen]);
 
   useEffect(() => {
     if (anchor || !commentTrigger.current) return;
@@ -108,20 +159,49 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
 
   return (
     <section className="room-review" aria-labelledby={title}>
-      <header className="room-review-heading">
-        <div>
-          <h2 id={title}>{inspectOnly ? "Code changes" : "Review changes"}</h2>
-          <p>{inspectOnly ? "Reported revision " : "Submitted revision "}<code>{revision}</code></p>
+      <header className={inspectOnly ? "room-review-heading room-review-compact-heading" : "room-review-heading"}>
+        {inspectOnly ? <h2 className="room-review-a11y-title" id={title}>Code changes</h2> : <div>
+          <h2 id={title}>Review changes</h2>
+          <p>Submitted revision <code>{revision}</code></p>
+        </div>}
+        <div className="room-review-file-tools">
+          <span>{files.length} {files.length === 1 ? "file" : "files"}</span>
+          {hasFilePicker && <button type="button" ref={pickerButton}
+            aria-expanded={pickerOpen} aria-controls={filesPickerId} onKeyDown={event => {
+              if (pickerOpen && event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closePicker();
+              }
+            }}
+            onClick={event => {
+              if (pickerOpen) closePicker();
+              else {
+                event.currentTarget.focus({ preventScroll: true });
+                setPickerOpen(true);
+              }
+            }}>Jump to file</button>}
         </div>
-        <span>{files.length} {files.length === 1 ? "file" : "files"}</span>
       </header>
+      {hasFilePicker && <div id={filesPickerId} hidden={!pickerOpen}>
+        {pickerOpen && (picker
+          ? <picker.ReviewFilePicker paths={files.map(file => file.path)} opener={pickerButton.current} onSelect={jumpToFile} onClose={closePicker} />
+          : <p className="room-review-file-search-state" role="status">
+              {pickerUnavailable ? "File search is unavailable. Open a file below." : "Opening file search…"}
+            </p>)}
+      </div>}
 
-      {parsedFiles.map(({ path, patch, diff }, fileIndex) => {
-        const rows = diff ? buildDiffReviewLines(diff, false) : [];
+      {parsedFiles.map(({ path, patch, diff }) => {
+        const open = openFiles.has(path);
+        const rows = open && diff ? buildDiffReviewLines(diff, false) : [];
         return (
-          <details className="room-review-file" key={path} open={fileIndex === 0 || undefined}>
-            <summary><code>{path}</code></summary>
-            <div className="room-review-lines">
+          <details className="room-review-file" key={path} open={open}
+            onToggle={event => setFileOpen(path, event.currentTarget.open)}>
+            <summary ref={node => {
+              if (node) summaries.current.set(path, node);
+              else summaries.current.delete(path);
+            }}><code>{path}</code></summary>
+            {open && <div className="room-review-lines">
               {rows.length === 0 && (
                 <p>{diff ? "This change has no line diff." : "Line comments are unavailable for this change."}</p>
               )}
@@ -186,7 +266,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
                   </div>
                 );
               })}
-            </div>
+            </div>}
           </details>
         );
       })}
