@@ -76,12 +76,12 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     anchor.current = undefined;
     keyboardPagingControl.current = null;
     if (!element?.clientHeight) return;
-    if (saved) restoreReadingAnchor(element, saved);
-    else if (reachedEnd.current) element.scrollTop = element.scrollHeight;
+    const restored = saved && restoreReadingAnchor(element, saved);
+    if (!saved && reachedEnd.current) element.scrollTop = element.scrollHeight;
     const { activeElement, body } = element.ownerDocument;
     // Retry is removed on success. Leave focus alone if the reader moved it while loading.
     if (!control || (activeElement !== control && (control.isConnected || activeElement !== body))) return;
-    const visibleAnchor = saved ?? captureReadingAnchor(element);
+    const visibleAnchor = restored ? saved : captureReadingAnchor(element);
     if (visibleAnchor) element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(visibleAnchor.id)}"]`)
       ?.focus({ preventScroll: true });
   }, [messages]);
@@ -150,7 +150,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
   }
 
   function replyRow(reply: Message) {
-    return <div key={reply.id} className="room-shared-reply">
+    return <div key={reply.id} className="room-shared-reply" data-message-id={reply.id} tabIndex={-1}>
       <header><strong>{reply.replyToId && byId.get(reply.replyToId)?.sharedAgentId === reply.authorId ? "Reply from " : ""}{name(reply.authorId)}</strong>
         <time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
       <p>{reply.body}</p>

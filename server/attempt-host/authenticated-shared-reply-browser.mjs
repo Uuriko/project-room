@@ -84,6 +84,95 @@ async function sharedReplyFixture(t, width) {
   return { store, keys, commands, origin, errors, signIn, agentReply, postAsOwner };
 }
 
+test("an expanded reply stays at the same reading position through fresh activity and older history", { timeout: 45000 }, async t => {
+  const { origin, postAsOwner, signIn, agentReply, errors } = await sharedReplyFixture(t, 390);
+  for (let index = 0; index < 23; index++) {
+    postAsOwner({ messageId: `reading-history-${index}`, body: `Earlier release note ${index}.` });
+  }
+  const threadId = "reading-anchor-ask";
+  postAsOwner({ messageId: threadId, sharedAgentId: target, body: "Compare the fixture inputs for the importer." });
+  const replies = [];
+  for (let index = 0; index < 10; index++) {
+    const body = `Importer observation ${index}.\nThe fixture isolates an individual CSV input.\nThe report remains in this thread.`;
+    replies.push({ body, id: await agentReply(target, body, undefined, threadId) });
+  }
+  const releaseBody = "Separate release note to review before publishing.";
+  postAsOwner({ messageId: "reading-release-note", body: releaseBody });
+  for (let index = 0; index < 4; index++) {
+    postAsOwner({ messageId: `reading-tail-${index}`, body: `Later release note ${index}.` });
+  }
+
+  const observer = await signIn("guest");
+  const timeline = observer.locator("[data-room-timeline]");
+  const thread = timeline.locator(`[data-message-id="${threadId}"]`);
+  await thread.locator("details > summary").click();
+  const selected = replies[7];
+  const reply = thread.getByText(selected.body);
+  const release = timeline.getByText(releaseBody, { exact: true });
+  const measure = () => reply.evaluate(node => {
+    const row = node.closest(".room-shared-reply");
+    const scroller = node.closest("[data-room-timeline]");
+    return { id: row.dataset.messageId ?? null, y: row.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+      tail: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight };
+  });
+  async function positionReader() {
+    await reply.evaluate(node => {
+      const row = node.closest(".room-shared-reply");
+      const scroller = node.closest("[data-room-timeline]");
+      scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 18;
+    });
+    await observer.waitForFunction(() => {
+      const scroller = globalThis.document.querySelector("[data-room-timeline]");
+      return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight >= 60;
+    });
+    // Let the timeline consume the native scroll event before updating its data.
+    await observer.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+    const position = await measure();
+    assert.ok(Math.abs(position.y - 18) <= 2);
+    assert.ok(position.tail >= 60);
+    return position;
+  }
+  function assertSameReadingPosition(before, after, operation) {
+    const delta = after.y - before.y;
+    assert.ok(Math.abs(delta) <= 2, `${operation} moved the expanded reply by ${delta}px`);
+    assert.equal(before.id, selected.id);
+    assert.equal(after.id, selected.id);
+    t.diagnostic(`${operation} preserved the same reply with ${delta.toFixed(2)}px offset change.`);
+  }
+
+  const beforeActivity = await positionReader();
+  assert.equal(await release.evaluate(node => {
+    const paragraph = node.getBoundingClientRect();
+    const viewport = node.closest("[data-room-timeline]").getBoundingClientRect();
+    return paragraph.top >= viewport.top && paragraph.bottom <= viewport.bottom;
+  }), true);
+  const lateReply = "Fresh observation after the reply the reader is looking at.\nThe fixture still keeps each branch separate.";
+  await agentReply(target, lateReply, undefined, threadId);
+  await thread.getByText(lateReply).waitFor();
+  assertSameReadingPosition(beforeActivity, await measure(), "Fresh activity");
+
+  const olderUrl = url => url.origin === origin && url.pathname === `/api/rooms/${roomId}/conversation` &&
+    url.searchParams.get("channelId") === "general" && url.searchParams.has("cursor");
+  const olderStarted = Promise.withResolvers();
+  const allowOlder = Promise.withResolvers();
+  await observer.route(olderUrl, async route => {
+    olderStarted.resolve();
+    await allowOlder.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await observer.getByRole("button", { name: "Load earlier messages" }).click();
+    await olderStarted.promise;
+    const beforeOlder = await positionReader();
+    allowOlder.resolve();
+    await timeline.getByText("Earlier release note 0.", { exact: true }).waitFor();
+    assertSameReadingPosition(beforeOlder, await measure(), "Older history");
+  } finally {
+    allowOlder.resolve();
+  }
+  assert.deepEqual(errors, []);
+});
+
 for (const width of [390, 1280]) {
   test(`crowded shared asks compact earlier replies at ${width}px`, { timeout: 45000 }, async t => {
     const { errors, postAsOwner, signIn, agentReply } = await sharedReplyFixture(t, width);
