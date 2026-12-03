@@ -26,6 +26,17 @@
         original receipt. Feedback creates a private request, with no change
         to the work decision.
 
+        To accept an exact private native result, the signed-in designated
+        human can send `owner.decision_recorded` with top-level
+        `privateDecisionReason`. Specify `approved`, the exact current
+        completion, evidence version and work revision, a new private note
+        message ID in `sourceMessageId`, and the fixed `reason` value
+        "See the private decision note." The service records the note to
+        the evidence author and the acceptance in one transaction. The
+        decision receipt omits the note ID and body. An exact retry returns
+        the original receipt, and a stale fresh attempt records neither.
+        The independent verification gate still applies.
+
         Native work (current-format rooms): work items are proposed,
         accepted, started and completed as commands on this route — the
         Board (`/work-claims`) is retired in these rooms and its writes

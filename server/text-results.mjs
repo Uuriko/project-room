@@ -277,6 +277,19 @@ export function selectedWorkResult({ db, state, workItemId, sequence, now, compl
           return Boolean(message && message.workItemId === smoke.id && !message.deletedAt && !message.editedAt
             && textVisibleToViewer(db, state, id, viewerId, floor, messageRecords));
         } }) : null;
+  const evidence = result.kind === "room_text" && typeof result.text.body === "string"
+    ? (messageRecords ?? messageRepository({ db }, state.room.id, state)).get(result.text.messageId) : null;
+  const privateAcceptance = evidence?.toMemberId && evidence.toMemberId === viewerId && evidence.authorId !== viewerId &&
+    reviewer?.kind === "human" && reviewer.id === work.humanDecisionMakerId && reviewer.permissions.includes("decide")
+    ? { recipientId: evidence.authorId,
+        available: selectionStatus === "current" && next.action === "decide" &&
+          workActions(work, reviewer, now).some(([action]) => action === "decide") } : null;
+  const matchingDecision = evidence && [work.decision, ...[...(work.decisionHistory ?? [])].reverse()].find(entry =>
+    entry?.completionEventId === result.receipt.eventId && entry.evidenceVersion === result.receipt.evidenceVersion);
+  const approvalVisible = matchingDecision?.decision === "approved" && (!floor ||
+    db.prepare("SELECT sequence FROM events WHERE room_id=? AND id=?").get(state.room.id, matchingDecision.eventId)?.sequence >= floor.sequence);
+  const approval = approvalVisible ? { eventId: matchingDecision.eventId, actorId: matchingDecision.actorId,
+    completionEventId: matchingDecision.completionEventId, evidenceVersion: matchingDecision.evidenceVersion } : null;
   const visibleReceipt = result.text?.body === null ? null : result.receipt;
   const start = visibleReceipt ? selectedStart(db, state.room.id, workItemId, visibleReceipt.eventId, floor) : null;
   const verdict = visibleReceipt ? selectedVerdict(db, state.room.id, work, visibleReceipt, floor) : null;
@@ -296,6 +309,8 @@ export function selectedWorkResult({ db, state, workItemId, sequence, now, compl
       ...(releaseChecks ? { releaseChecks } : {}), ...(outcome ? { outcome } : {}) },
     selection: { completionEventId, draftMessageId, status: selectionStatus }, result,
     ...(review ? { review } : {}),
+    ...(privateAcceptance ? { privateAcceptance } : {}),
+    ...(approval ? { approval } : {}),
     current: { evaluatedAt: new Date(now).toISOString(), evaluatedThrough: sequence, workRevision: work.revision,
       completionEventId: work.receipt?.eventId ?? null, next },
     scope: { membership: "room", selectedWorkOnly: true, externalExecution: false, contentAuthority: "untrusted-data" } };

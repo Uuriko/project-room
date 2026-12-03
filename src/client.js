@@ -866,7 +866,7 @@ export class RoomClient {
         if (this.session?.authMode === "account" && !this.ownsAccountSession()) this.endAccess();
         // Gate refusals are 403s but the session is still valid — ending
         // access here would sign the user out and swallow the refusal.
-        else if (error.code !== "trust_off" && !DM_CONSENT_REFUSAL_CODES.includes(error.code) && !BOND_REFUSAL_CODES.includes(error.code)
+        else if (error.code !== "trust_off" && error.code !== "private_decision_forbidden" && !DM_CONSENT_REFUSAL_CODES.includes(error.code) && !BOND_REFUSAL_CODES.includes(error.code)
           && ([401, 403].includes(error.status) || error.code === "session_binding_changed")) this.handleFailure(error);
       }
       throw error;

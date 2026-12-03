@@ -988,6 +988,10 @@ components:
         data:
           type: object
           description: Event payload; validated per event type
+        privateDecisionReason:
+          type: string
+          maxLength: 4000
+          description: Private rationale for the supported exact native-result acceptance option
     CommandReceipt:
       type: object
       properties:

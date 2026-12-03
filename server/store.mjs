@@ -101,7 +101,7 @@ import { reviewRuntimeSchema, recordReviewRuntime, reviewRuntimeFor } from "./re
 import { WakeQueue, wakeQueueSchema, wakeQueuePauseSchema, wakeQueuePauseBySchema } from "./wake-queue.mjs";
 import { Attention, attentionSchema } from "./attention.mjs";
 import { createDurableWorkClaimRegistry, workClaimSchema, workClaimInboxIndexSchema } from "./work-claim-sqlite.mjs";
-import { validSourceObservation } from "../src/work-packet.js";
+import { validSourceObservation, PRIVATE_RESULT_DECISION_REASON } from "../src/work-packet.js";
 import { PUBLIC_READ_MODEL_SCHEMA, ensurePublicReceiptVerificationColumn, ensurePublicReceiptAgentIdsColumn, noteWorkClaimChange, syncRoomPublication } from "./public-read-model.mjs";
 import { NextActions, nextActionsSchema } from "./next-actions.mjs"; // RC-2026-09-25-911: ranked per-agent next actions.
 import { updatesSchema, projectRoomUpdates } from "./updates.mjs"; // Updates marks: private read/done/clear, additive.
@@ -818,7 +818,7 @@ function unknownCommandTypeMessage(type) {
 }
 
 export function validateCommand(command) {
-  if (!command || Array.isArray(command) || typeof command !== "object" || Object.keys(command).some(k => !["id", "type", "data", "causationId", "ifWorkResult"].includes(k))) fail(422, "invalid_command", "Supply only id, type, data, optional causationId, and ifWorkResult");
+  if (!command || Array.isArray(command) || typeof command !== "object" || Object.keys(command).some(k => !["id", "type", "data", "causationId", "ifWorkResult", "privateDecisionReason"].includes(k))) fail(422, "invalid_command", "Supply id, type, data, and supported command options");
   if (!validId(command.id)) fail(422, "invalid_command", "Invalid command id or type");
   if (!Object.hasOwn(shapes, command.type)) fail(422, "invalid_command", unknownCommandTypeMessage(command.type));
   try { classifyCommand(command.type); } catch { fail(422, "invalid_command", "Unclassified command type"); }
@@ -832,6 +832,16 @@ export function validateCommand(command) {
       || command.type !== T.MESSAGE_POSTED || command.data.requestKind !== "reply" || !validId(command.causationId)
       || !validId(command.data.workItemId) || !validId(command.data.replyToId))
       fail(422, "invalid_command", "Result feedback requires an exact private request and current native result");
+  }
+  if (Object.hasOwn(command, "privateDecisionReason")) {
+    const reason = command.privateDecisionReason, data = command.data;
+    if (command.type !== T.OWNER_DECISION_RECORDED || data.decision !== "approved" ||
+      data.reason !== PRIVATE_RESULT_DECISION_REASON || typeof reason !== "string" ||
+      !reason.trim() || !reason.isWellFormed() || reason.length > 4000 ||
+      !validId(data.workItemId) || !validId(data.completionEventId) || !validId(data.sourceMessageId) ||
+      !Number.isSafeInteger(data.expectedRevision) || data.expectedRevision < 0 ||
+      typeof data.evidenceVersion !== "string" || !/^sha256:[a-f0-9]{64}$/.test(data.evidenceVersion))
+      fail(422, "invalid_command", "Private acceptance requires an exact revision and a bounded private reason");
   }
   // Agents guess data.text. Name data.body before the generic unexpected-field refusal.
   const messageBody = "message.posted requires data.body (a string), not text";
@@ -7322,6 +7332,9 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         ? { member: ownMember(operatorAuthority.members, operatorAuthority.ownerId), kind: "operator" }
         : this.authenticate(token, roomId, expectedSessionBinding);
       assertListenerFence(this, auth, roomId, listenerToken);
+      if (command.privateDecisionReason !== undefined &&
+        (auth.member.kind !== "human" || !auth.account || auth.kind !== "session"))
+        fail(403, "private_decision_forbidden", "Sign in as the designated decision maker");
       const firstAck = command.type === T.REPLY_REQUEST_PROGRESSED
         && Object.hasOwn(command.data, "ifUnacknowledgedContextEventId");
       const exactProgress = command.type === T.REPLY_REQUEST_PROGRESSED
@@ -7373,6 +7386,41 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
           fail(409, "result_feedback_changed", "The reviewed result changed. Reopen the result before sending feedback.");
         // The transaction checked the condition after duplicate recovery. Keep the
         // completion as the causal link and append the existing private reply event.
+      }
+      let privateDecisionData;
+      if (command.privateDecisionReason !== undefined) {
+        const { sourceMessageId, completionEventId, workItemId, evidenceVersion, expectedRevision, ...decisionData } = command.data;
+        let selected;
+        try {
+          selected = this.workResult(token, roomId, workItemId, { completionEventId, expectedSessionBinding });
+        } catch (error) {
+          if (error.status === 403 || error.status === 404)
+            fail(403, "private_decision_forbidden", "Private acceptance is not available for this viewer");
+          throw error;
+        }
+        const { current, result, privateAcceptance } = selected;
+        if (!privateAcceptance)
+          fail(403, "private_decision_forbidden", "Private acceptance is not available for this viewer");
+        if (!privateAcceptance.available || current.workRevision !== expectedRevision ||
+          result.receipt.evidenceVersion !== evidenceVersion ||
+          this.historyFloor(roomId, privateAcceptance.recipientId, current.evaluatedThrough)?.sequence > result.text.postSequence)
+          fail(409, "private_decision_changed", "The selected result changed. Review the current submission before accepting");
+        try {
+          requireReportedPatchAttachment(this.db, roomId, { id: result.text.messageId, body: result.text.body,
+            toMemberId: auth.member.id, authorId: result.text.postedById }, result.text.postedById);
+        } catch (error) {
+          if (error.code === "invalid_patch_attachment")
+            fail(409, "private_decision_changed", "The submitted patch is no longer available");
+          throw error;
+        }
+        // This private note and the exact decision share the outer transaction.
+        // Neither the note text nor its message ID enter the work decision event.
+        const note = this.command(token, roomId, { id: `acceptance-note-${hash(command.id)}`, type: T.MESSAGE_POSTED,
+          causationId: completionEventId, data: { messageId: sourceMessageId, workItemId,
+            toMemberId: privateAcceptance.recipientId, replyToId: result.text.messageId,
+            body: command.privateDecisionReason } }, expectedSessionBinding);
+        if (note.duplicate) fail(409, "private_decision_changed", "The private acceptance note is already in use");
+        privateDecisionData = { ...decisionData, completionEventId, workItemId, evidenceVersion, expectedRevision };
       }
       // A new first acknowledgment must use the live room listener lease.
       // Same-actor, same-input recovery above returns the earlier receipt;
@@ -7593,7 +7641,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       const incoming = event({
         type: bondEffect?.eventType ?? command.type, roomId, actorId: auth.member.id, at: new Date(this.now()).toISOString(),
         idempotencyKey: hash(`${auth.member.id}:${command.id}`), causationId: command.causationId,
-        data: bondEffect ? bondEffect.data
+        data: privateDecisionData ?? (bondEffect ? bondEffect.data
           : memberAuthorityEvent ? {
             ...command.data,
             authorityPolicyVersion: MEMBERSHIP_AUTHORITY_POLICY_VERSION,
@@ -7611,7 +7659,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
           // write grant policy (#5960); proposals recorded before it carry no
           // version and replay without a grant.
           : command.type === T.WORK_PROPOSED ? { ...command.data, writeGrantPolicyVersion: WRITE_GRANT_POLICY_VERSION }
-          : command.data
+          : command.data)
       });
       // Observed transport only, never a runner/capability or ownership claim.
       // Public command validation rejects this reserved top-level field. Keep
@@ -7986,7 +8034,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       reuseMemberAuthority: true,
       maxRecords: command.type === T.ROOM_PUBLIC_PAGE_SET && command.data.enabled === true || command.type === T.MEMBER_ADDED || command.type === T.MEMBER_ACCESS_CHANGED && command.data.active === true
         || command.type === T.MESSAGE_POSTED && typeof command.data.body === "string"
-        && command.data.body.includes("@") ? 1024 : command.type === T.CHANNEL_CREATED || command.type === T.MESSAGE_POSTED ? 512 : 200
+        && command.data.body.includes("@") || command.privateDecisionReason?.includes("@") ? 1024
+        : command.type === T.CHANNEL_CREATED || command.type === T.MESSAGE_POSTED || command.privateDecisionReason !== undefined ? 512 : 200
     }));
     } catch (error) {
       // The test doubles that replace roomFlood expose only consume(), so a

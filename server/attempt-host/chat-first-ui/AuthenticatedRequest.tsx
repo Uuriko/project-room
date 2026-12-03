@@ -4,6 +4,7 @@ import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { TaskCard, type ChatStopControl, type ChatTask } from "../chat-ui/ChatView";
 import type { RequestResult } from "./AuthenticatedRoom";
 import { MarkdownResult } from "./MarkdownResult";
+import { PrivateResultAcceptance } from "./PrivateResultAcceptance";
 import { PrivateResultFeedback, type FeedbackLineSelection } from "./PrivateResultFeedback";
 
 const SubmittedCodeDiff = lazy(() => import("./SubmittedCodeDiff").then(module => ({ default: module.SubmittedCodeDiff })));
@@ -214,12 +215,14 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
   feedback?: { requestId: string; recipientId: string };
 }) {
   const [document, setDocument] = useState<{ body: string; summary: string; reporterId: string; latest: string | null;
-    messageId: string; workRevision: number; authorId: string; evidenceVersion: string }>();
+    messageId: string; workRevision: number; authorId: string; evidenceVersion: string;
+    acceptance?: { recipientId: string; available: boolean }; approved: boolean }>();
   const [status, setStatus] = useState("Opening result…");
   const [selectedLine, setSelectedLine] = useState<FeedbackLineSelection>();
   const article = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const notice = useRef<HTMLParagraphElement>(null);
+  const acceptanceStatus = useRef<HTMLParagraphElement>(null);
   const firstSelection = useRef(true);
   useLayoutEffect(() => {
     const target = heading.current ?? notice.current;
@@ -247,10 +250,14 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
           const { summary, reportedById: reporterId } = value.result.receipt;
           const { workRevision } = value.current;
           const latest = value.selection.status === "historical" ? value.current.completionEventId : null;
+          const acceptance = value.privateAcceptance;
+          const approved = Boolean(value.approval);
           setDocument(previous => previous?.body === body && previous.summary === summary &&
             previous.reporterId === reporterId && previous.latest === latest && previous.workRevision === workRevision &&
-            previous.messageId === messageId && previous.authorId === authorId && previous.evidenceVersion === evidenceVersion
-            ? previous : { body, summary, reporterId, latest, messageId, workRevision, authorId, evidenceVersion });
+            previous.messageId === messageId && previous.authorId === authorId && previous.evidenceVersion === evidenceVersion &&
+            previous.approved === approved && previous.acceptance?.recipientId === acceptance?.recipientId &&
+            previous.acceptance?.available === acceptance?.available
+            ? previous : { body, summary, reporterId, latest, messageId, workRevision, authorId, evidenceVersion, acceptance, approved });
         }
       } catch {
         if (!current()) return;
@@ -267,8 +274,9 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
   return <article ref={article} className="room-request-content room-linked-document">
     {document ? <>
       <h2 ref={heading} tabIndex={-1}>{document.summary}</h2>
-      <p role="status"><span>{document.latest ? "Earlier submission" : "Current submission"}</span>
-        {" · Reported by "}{memberNames(document.reporterId)}</p>
+      <p ref={acceptanceStatus} tabIndex={-1} role="status"><span>{document.latest ? "Earlier submission" : "Current submission"}</span>
+        {" · Reported by "}{memberNames(document.reporterId)}
+        {document.approved && <>{" · "}<span>Accepted</span></>}</p>
       {document.latest && <button className="room-result-link" type="button"
         onClick={() => onSelectResult({ workItemId, completionEventId: document.latest! })}>View latest</button>}
       {document.body.includes("\n\nCode result · host-reported\n") ?
@@ -276,6 +284,10 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
           <SubmittedCodeDiff body={document.body} client={client} messageId={document.messageId} authorId={document.authorId}
             onSelectLine={canSendFeedback && !document.latest ? (comment, trigger) => setSelectedLine({ comment, trigger }) : undefined} />
         </Suspense> : <MarkdownResult body={document.body} />}
+      {document.acceptance && <PrivateResultAcceptance client={client} source={result}
+        recipientName={memberNames(document.acceptance.recipientId)} expectedRevision={document.workRevision}
+        evidenceVersion={document.evidenceVersion} available={document.acceptance.available} accepted={document.approved}
+        focusAccepted={() => acceptanceStatus.current?.focus()} />}
       {canSendFeedback && <PrivateResultFeedback client={client} source={result}
         requestId={feedback.requestId} recipientId={feedback.recipientId} recipientName={memberNames(feedback.recipientId)}
         evidenceMessageId={document.messageId} evidenceVersion={document.evidenceVersion} workRevision={document.workRevision}

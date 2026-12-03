@@ -1,0 +1,25 @@
+.room-acceptance-launch {
+  margin-block: .55rem;
+  font-size: .875rem;
+}
+
+.room-acceptance-launch[data-primary="true"] {
+  background: var(--chrome-active);
+  border-color: var(--chrome-muted);
+  font-weight: 600;
+}
+
+.room-private-acceptance button[aria-disabled="true"] {
+  opacity: .6;
+  cursor: default;
+}
+
+.room-acceptance-status-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

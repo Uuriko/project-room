@@ -14,6 +14,7 @@ const prefix = "ROOM-RETURN ";
 const referenceFields = ["version", "roomId", "workItemId", "packetId", "basisRevision"];
 const invalid = message => { throw new Error(message); };
 export const validResultBody = body => typeof body === "string" && body.length <= 4096 && body.trim().length > 0 && body.isWellFormed();
+export const PRIVATE_RESULT_DECISION_REASON = "See the private decision note.";
 export const resultCodeDivider = "\n\nCode result · host-reported\n";
 export const resultInlinePatchStart = "\nPatch (exact bytes after this line):\n";
 export const resultPatchFileLimit = 100_000;
@@ -183,6 +184,21 @@ export async function verifyWorkResult(value, { roomId, workItemId, completionEv
         && basis?.roomId === roomId && basis.workItemId === workItemId && basis.expectedRevision === current.workRevision
         && inputRequired?.length === 1 && inputRequired[0] === "resolution");
     }
+  }
+  if (value.privateAcceptance !== undefined) {
+    const action = value.privateAcceptance;
+    check(result.kind === "room_text" && typeof result.text.body === "string" &&
+      id(action?.recipientId) && action.recipientId === result.text.postedById &&
+      action.recipientId !== value.viewerId && typeof action.available === "boolean" &&
+      (!action.available || selection.status === "current" && current.next.action === "decide" &&
+        current.next.memberId === value.viewerId));
+  }
+  if (value.approval !== undefined) {
+    const approval = value.approval;
+    check(result.kind === "room_text" && typeof result.text.body === "string" &&
+      id(approval?.eventId) && id(approval.actorId) &&
+      approval.completionEventId === result.receipt.eventId &&
+      approval.evidenceVersion === result.receipt.evidenceVersion);
   }
   if (value.review !== undefined) {
     const { criteria, action } = value.review ?? {};
