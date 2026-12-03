@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RoomClient } from "../../../src/client.js";
 import { createMemberDisplayNames } from "../../../src/member-display-names.js";
+import { resultCodeDivider } from "../../../src/work-packet.js";
 import { TaskCard, type ChatStopControl, type ChatTask } from "../chat-ui/ChatView";
 import type { RequestResult } from "./AuthenticatedRoom";
 import { MarkdownResult } from "./MarkdownResult";
@@ -271,17 +272,23 @@ export function SelectedDocument({ client, result, memberNames, onSelectResult, 
     return () => { active = false; clearTimeout(timer); };
   }, [client, workItemId, completionEventId]);
   const canSendFeedback = feedback && feedback.recipientId === document?.authorId;
+  const body = document?.body ?? "";
+  const codeBoundary = body.indexOf(resultCodeDivider);
+  const codeDescription = codeBoundary >= 0 ? body.slice(0, codeBoundary).trim() : "";
+  const firstLine = codeDescription.split("\n", 1)[0];
+  const codeTitle = /^[\p{L}\p{N}][^\r\n`<>\[\]*]{0,119}$/u.test(firstLine.trim()) ? firstLine.trim() : null;
+  const description = codeTitle ? codeDescription.slice(firstLine.length).trimStart() : codeDescription;
   return <article ref={article} className="room-request-content room-linked-document">
     {document ? <>
-      <h2 ref={heading} tabIndex={-1}>{document.summary}</h2>
+      <h2 ref={heading} tabIndex={-1}>{codeTitle ?? document.summary}</h2>
       <p ref={acceptanceStatus} tabIndex={-1} role="status"><span>{document.latest ? "Earlier submission" : "Current submission"}</span>
         {" · Reported by "}{memberNames(document.reporterId)}
         {document.approved && <>{" · "}<span>Accepted</span></>}</p>
       {document.latest && <button className="room-result-link" type="button"
         onClick={() => onSelectResult({ workItemId, completionEventId: document.latest! })}>View latest</button>}
-      {document.body.includes("\n\nCode result · host-reported\n") ?
+      {codeBoundary >= 0 ?
         <Suspense fallback={<p role="status">Opening code changes…</p>}>
-          <SubmittedCodeDiff body={document.body} client={client} messageId={document.messageId} authorId={document.authorId}
+          <SubmittedCodeDiff body={document.body} description={description} client={client} messageId={document.messageId} authorId={document.authorId}
             onSelectLine={canSendFeedback && !document.latest ? (comment, trigger) => setSelectedLine({ comment, trigger }) : undefined} />
         </Suspense> : <MarkdownResult body={document.body} />}
       {document.acceptance && <PrivateResultAcceptance client={client} source={result}

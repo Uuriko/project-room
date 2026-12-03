@@ -16,6 +16,7 @@ export type ComposerProps = {
   sendDisabled?: boolean;
   submitLabel?: string;
   submitText?: string;
+  editorDecoration?: ReactNode;
   textareaProps?: Pick<ComponentProps<"textarea">, "onKeyDown" | "aria-describedby" | "readOnly" | "name" |
     "onSelect" | "onBlur" | "onCompositionStart" | "onPaste" | "aria-controls" | "aria-activedescendant" | "aria-autocomplete">;
   sending?: boolean;
@@ -43,6 +44,7 @@ export function Composer({
   sendDisabled = false,
   submitLabel = "Send message",
   submitText,
+  editorDecoration,
   textareaProps,
   sending = false,
   rows = 1,
@@ -50,6 +52,19 @@ export function Composer({
   const inputId = useId();
   const unavailable = disabled || sending;
   const submissionUnavailable = sendDisabled || unavailable || !value.trim();
+  const input = (
+    <textarea
+      {...textareaProps}
+      id={inputId}
+      className="buzz-composer-input"
+      rows={rows}
+      value={value}
+      placeholder={placeholder}
+      disabled={disabled}
+      readOnly={sending || textareaProps?.readOnly}
+      onChange={(event) => onValueChange(event.target.value, event)}
+    />
+  );
 
   return (
     <form
@@ -70,17 +85,7 @@ export function Composer({
       <label className="buzz-composer-label" htmlFor={inputId}>
         {label}
       </label>
-      <textarea
-        {...textareaProps}
-        id={inputId}
-        className="buzz-composer-input"
-        rows={rows}
-        value={value}
-        placeholder={placeholder}
-        disabled={disabled}
-        readOnly={sending || textareaProps?.readOnly}
-        onChange={(event) => onValueChange(event.target.value, event)}
-      />
+      {editorDecoration ? <div className="buzz-composer-editor">{editorDecoration}{input}</div> : input}
       {context ? <div className="buzz-composer-context">{context}</div> : null}
       <div className="buzz-composer-actions">
         <div className="buzz-composer-tools">{tools}</div>

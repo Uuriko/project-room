@@ -176,7 +176,13 @@ test("the chosen namesake runs both revisions and exact assignment replay cannot
   assert.deepEqual(calls, [{ seatId: namesakeSeat, variant: 1 }]);
 
   await review.click();
-  await page.getByRole("button", { name: /^Comment on added line \d+ in / }).first().click();
+  await page.getByRole("combobox", { name: "Changed file", exact: true }).selectOption("quantity.mjs");
+  await page.getByText("Find changed line", { exact: true }).press("Enter");
+  const changedLines = page.getByRole("combobox", { name: "Changed line", exact: true });
+  const firstAddition = await changedLines.locator('option[value^="additions:"]').first().getAttribute("value");
+  assert.ok(firstAddition, "the selected file has an added line for the correction");
+  await changedLines.selectOption(firstAddition);
+  await page.getByRole("button", { name: "Comment on line", exact: true }).press("Enter");
   await page.getByRole("textbox", { name: "Correction", exact: true }).fill("Handle missing quantities and test that case.");
   await page.getByRole("button", { name: "Add comment", exact: true }).click();
   await page.getByRole("button", { name: "Request changes", exact: true }).click();

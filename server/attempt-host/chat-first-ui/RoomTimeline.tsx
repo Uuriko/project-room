@@ -158,6 +158,28 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     </div>;
   }
 
+  function threadReplies(root: Message) {
+    const replies = branches.get(root.id) ?? [];
+    const rows = [];
+    for (let i = 0; i < replies.length;) {
+      const first = i++;
+      if (replies[first].authorId === root.sharedAgentId) {
+        while (i < replies.length && replies[i].authorId === root.sharedAgentId) i++;
+      }
+      const count = i - first;
+      if (count > 2) {
+        rows.push(<details key={`earlier-${replies[first].id}`} className="room-earlier-replies">
+          <summary>{count - 1} earlier replies</summary>
+          {replies.slice(first, i - 1).map(replyRow)}
+        </details>);
+        rows.push(replyRow(replies[i - 1]));
+      } else {
+        rows.push(...replies.slice(first, i).map(replyRow));
+      }
+    }
+    return rows;
+  }
+
   const loadingEarlier = !!window?.nextCursor && window.pages < pageCount;
 
   return <div ref={timeline} className="room-live-timeline" data-room-timeline onScroll={event => {
@@ -193,7 +215,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
                 onReply({ ...message, targetAgentId: agent, originalAgentId: agent });
               }}>Reply</button>}
           </div>
-          {branches.get(message.id)?.map(replyRow)}
+          {threadReplies(message)}
         </div>}
       </li>)}
     </ol> : !failed && <p className="room-live-empty">Loading conversation…</p>}

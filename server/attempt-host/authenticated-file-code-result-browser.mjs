@@ -156,7 +156,8 @@ for (const width of [320, 1280]) {
     await owner.goto(requestURL);
     const linked = owner.getByRole("button", { name: "View linked result", exact: true });
     const latest = owner.getByRole("button", { name: "View latest", exact: true });
-    const heading = owner.getByRole("heading", { name: "Submitted code changes", exact: true });
+    const firstHeading = owner.getByRole("heading", { name: original.result.body, exact: true });
+    const replacementHeading = owner.getByRole("heading", { name: replacement.result.body, exact: true });
     const code = owner.getByRole("region", { name: "Code changes", exact: true });
     const cases = code.getByText(casesFile, { exact: true });
     const jump = code.getByRole("button", { name: "Jump to file", exact: true });
@@ -207,8 +208,11 @@ for (const width of [320, 1280]) {
     }
     const receivedFirst = owner.waitForResponse(response => response.url() === filesURL + first.fileId);
     await linked.press("Enter");
+    await firstHeading.and(focused).waitFor();
     await checkFileResponse(await receivedFirst, first);
     await code.getByText(originalLine, { exact: false }).waitFor();
+    assert.equal(await owner.getByText(original.result.body, { exact: true }).count(), 1);
+    assert.equal(await owner.getByRole("heading", { name: "Submitted code changes", exact: true }).count(), 0);
     await checkTail(first);
     assert.equal(new URL(owner.url()).hash, exactHash(first));
     assert.equal(await code.locator("details.room-review-file > summary").count(), files.length);
@@ -241,7 +245,11 @@ for (const width of [320, 1280]) {
       [parserFile, targetFile]);
     // Move between distant files without relying on Playwright scrolling the control into view.
     await visiblePoint(target, "first selected file");
+    const fileBeforeOpening = await target.boundingBox();
     await openScrolledPicker();
+    const fileAfterOpening = await target.boundingBox();
+    assert.ok(fileBeforeOpening && fileAfterOpening && Math.abs(fileAfterOpening.y - fileBeforeOpening.y) <= 1,
+      "opening the picker leaves the selected file in place");
     await search.fill("group-03/config.txt");
     await code.getByRole("option", { name: secondTargetFile, exact: true }).waitFor();
     await search.press("Enter");
@@ -262,6 +270,7 @@ for (const width of [320, 1280]) {
 
     await openScrolledPicker();
     await owner.keyboard.press("Tab");
+    await search.waitFor({ state: "hidden" });
     assert.equal(await search.and(focused).count(), 0);
     assert.equal(await focused.evaluate(node => node.tabIndex >= 0 && !node.matches(":disabled, [aria-disabled=true]")), true);
     await visiblePoint(focused, "next focus after leaving file search");
@@ -284,7 +293,7 @@ for (const width of [320, 1280]) {
     await checkRevisionDisclosure(first);
     assert.equal(await code.getByText(originalLine, { exact: false }).isVisible(), true);
     assert.equal(await code.getByText(replacementLine, { exact: false }).count(), 0);
-    await heading.scrollIntoViewIfNeeded();
+    await firstHeading.scrollIntoViewIfNeeded();
     await owner.screenshot({ path: `test-results/authenticated-file-code-result-${width}.png` });
 
     const receivedSecond = owner.waitForResponse(response => response.url() === filesURL + second.fileId);
@@ -304,12 +313,13 @@ for (const width of [320, 1280]) {
       } finally {
         release.resolve();
       }
-      await heading.and(focused).waitFor();
+      await replacementHeading.and(focused).waitFor();
     } else {
       await latest.press("Enter");
     }
     await checkFileResponse(await receivedSecond, second);
     await code.getByText(replacementLine, { exact: false }).waitFor();
+    await replacementHeading.waitFor();
     await checkRevisionDisclosure(second);
     await checkTail(second);
     assert.equal(await sample(10, second).count(), 0);

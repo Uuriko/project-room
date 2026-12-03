@@ -59,6 +59,7 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
     return { text } as MentionDraft;
   });
   const root = useRef<HTMLDivElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
   const caret = useRef<number | undefined>(undefined);
   const beforeInput = useRef<{ start: number; end: number } | undefined>(undefined);
   const pending = useRef(false);
@@ -67,6 +68,7 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const menuId = useId();
+  const recipientDescriptionId = useId();
   const selected = draft.mention && agents.find(agent => agent.seatId === draft.mention?.seatId && agent.available !== false);
   const unavailable = Boolean(draft.mention && !selected);
   const body = withoutMention(draft).trim();
@@ -79,6 +81,17 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
   const rowIndex = Math.min(highlighted, choices.length - 1);
   const optionId = (index: number) => `${menuId}-${index}`;
   const menuOpen = Boolean(query && choices.length && !disabled && !sending);
+  const boundMention = selected ? draft.mention : undefined;
+
+  function alignMention() {
+    const input = root.current?.querySelector("textarea");
+    const target = mirror.current;
+    if (!input || !target) return;
+    target.style.inlineSize = `${input.clientWidth}px`;
+    target.style.blockSize = `${input.clientHeight}px`;
+    target.scrollTop = input.scrollTop;
+    target.scrollLeft = input.scrollLeft;
+  }
 
   useLayoutEffect(() => {
     const input = root.current?.querySelector("textarea");
@@ -87,8 +100,17 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
       beforeInput.current = { start: input.selectionStart, end: input.selectionEnd };
     };
     input.addEventListener("beforeinput", rememberRange);
-    return () => input.removeEventListener("beforeinput", rememberRange);
+    input.addEventListener("scroll", alignMention);
+    const observer = new ResizeObserver(alignMention);
+    observer.observe(input, { box: "content-box" });
+    return () => {
+      observer.disconnect();
+      input.removeEventListener("scroll", alignMention);
+      input.removeEventListener("beforeinput", rememberRange);
+    };
   }, []);
+
+  useLayoutEffect(alignMention, [draft.text, boundMention]);
 
   function updateDraft(next: MentionDraft) {
     setDraft(next);
@@ -103,6 +125,15 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
     if (input) {
       input.focus({ preventScroll: true });
       input.setSelectionRange(caret.current, caret.current);
+      const finalFragment = [...(mirror.current?.querySelector("mark")?.getClientRects() ?? [])].at(-1);
+      if (finalFragment) {
+        const frame = input.getBoundingClientRect();
+        const scale = frame.height / input.offsetHeight;
+        if (scale > 0 && finalFragment.bottom > frame.bottom) {
+          input.scrollTop += Math.ceil((finalFragment.bottom - frame.bottom) / scale);
+          alignMention();
+        }
+      }
     }
     caret.current = undefined;
   });
@@ -216,6 +247,12 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
       label={`Message room ${roomTitle}`} placeholder="Message the room · @ to ask an agent" tools={composerTool}
       sending={sending} sendDisabled={disabled || unavailable || menuOpen || !body} error={error}
       submitLabel={selected ? `Ask ${agentLabel(selected)} in room` : "Post to room"}
+      editorDecoration={<div ref={mirror} className="buzz-composer-input room-public-mention-mirror" aria-hidden="true">
+        {boundMention && <>{draft.text.slice(0, boundMention.start)}
+          <mark data-bound-mention>{boundMention.label}</mark>
+          {draft.text.slice(boundMention.start + boundMention.label.length)}
+        </>}
+      </div>}
       trailingTool={draft.mention && <span className="room-public-mention-target">
         {!selected && <span>Agent unavailable</span>}
         <button type="button" aria-label="Remove agent mention" title={selected ? `Remove ${agentLabel(selected)}` : undefined}
@@ -226,6 +263,7 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
         "aria-autocomplete": "list",
         "aria-controls": menuOpen ? menuId : undefined,
         "aria-activedescendant": menuOpen ? optionId(rowIndex) : undefined,
+        "aria-describedby": selected ? recipientDescriptionId : undefined,
         onPaste: () => setQuery(null),
         onCompositionStart: () => setQuery(null),
         onBlur: () => setQuery(null),
@@ -237,6 +275,9 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
           else searchAt(input.value, input.selectionStart, query.start);
         },
       }} />
+    {selected && <span className="buzz-composer-label" id={recipientDescriptionId}>
+      Asking {agentLabel(selected)} in #general.
+    </span>}
     {menuOpen && <div id={menuId} className="room-agent-popup room-agent-choices room-public-mention-menu"
       role="listbox" aria-label="Choose an agent to ask">
       {choices.map(({ agent }, index) => <button type="button" role="option" aria-selected={index === rowIndex}

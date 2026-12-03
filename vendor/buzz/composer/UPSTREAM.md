@@ -15,6 +15,8 @@ The stylesheet expands the four Tailwind applications using the role values in u
 
 Room passes standard textarea accessibility, selection, composition, and paste handlers to its public inline mention adapter. The value callback also receives the original change event, allowing the adapter to distinguish native input and paste from a selected recipient.
 
+An optional editor decoration slot renders behind the unchanged textarea. Room uses it to distinguish the exact selected range visually, while the textarea continues to own input, selection and IME.
+
 Room can supply a specific button label with `submitLabel`, prevent submission while preserving editability with `sendDisabled`, and set native textarea behavior through `textareaProps`. During a send, the input becomes read-only and keeps focus. Room manages drafts, recipients, and submission. The component requires React and ordinary CSS, with no additional package.
 
 The Room workspace supplies `submitText` for a visible Send button and uses the existing tools slot for compact audience and checkout context.

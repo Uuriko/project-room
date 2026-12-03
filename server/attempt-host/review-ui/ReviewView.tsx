@@ -65,6 +65,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
   const [pickerUnavailable, setPickerUnavailable] = useState(false);
   const [openFiles, setOpenFiles] = useState(() => new Set(files.slice(0, 1).map(file => file.path)));
   const summaries = useRef(new Map<string, HTMLElement>());
+  const navigationRef = useRef<HTMLDivElement>(null);
   const pickerButton = useRef<HTMLButtonElement>(null);
   const jumpTarget = useRef<string | null>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
@@ -102,9 +103,19 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
     return () => { active = false; };
   }, [pickerOpen, picker]);
 
+  useEffect(() => {
+    const navigation = navigationRef.current;
+    if (!pickerOpen || !navigation) return;
+    function dismissOutside(event: PointerEvent) {
+      if (navigation && !event.composedPath().includes(navigation)) setPickerOpen(false);
+    }
+    navigation.ownerDocument.addEventListener("pointerdown", dismissOutside);
+    return () => navigation.ownerDocument.removeEventListener("pointerdown", dismissOutside);
+  }, [pickerOpen]);
+
   function closePicker() {
     setPickerOpen(false);
-    pickerButton.current?.focus();
+    pickerButton.current?.focus({ preventScroll: true });
   }
 
   function jumpToFile(path: string) {
@@ -221,7 +232,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
             }}>Jump to file</button>}
         </div>
       </header>
-      {hasFilePicker && <div id={filesPickerId} hidden={!pickerOpen}>
+      {hasFilePicker && <div id={filesPickerId} className="room-review-file-popup" hidden={!pickerOpen}>
         {pickerOpen && (picker
           ? <picker.ReviewFilePicker paths={files.map(file => file.path)} opener={pickerButton.current} onSelect={jumpToFile} onClose={closePicker} />
           : <p className="room-review-file-search-state" role="status">
@@ -233,7 +244,9 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
   return (
     <section className={codeFiles ? "room-review room-review-has-workbench" : "room-review"} aria-labelledby={title}>
       {codeFiles ? <h2 className="room-review-a11y-title" id={title}>Code changes</h2>
-        : hasFilePicker ? <div className="room-review-navigation">{navigation}</div> : navigation}
+        : hasFilePicker ? <div className="room-review-navigation" ref={navigationRef} onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerOpen(false);
+        }}>{navigation}</div> : navigation}
       {codeFiles && workbench ? <>
         <Suspense fallback={<p role="status">Opening diff…</p>}>
           <workbench.Component files={codeFiles} scope={workbench.scope} editable={editable && !anchor} onSelectLine={openComment} />

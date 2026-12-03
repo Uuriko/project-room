@@ -41,31 +41,42 @@ for (const width of [1280, 390, 320]) {
     page.on("pageerror", error => errors.push(error.message));
     await page.goto(fixture.origin);
 
-    const navigation = page.getByRole("navigation", { name: "Room navigation", exact: true });
-    const chat = control(navigation, "Chat"), tasks = control(navigation, "Tasks");
+    const header = page.getByRole("banner");
+    const navigation = header.getByRole("navigation", { name: "Room navigation", exact: true });
+    const chat = control(header, "Chat"), tasks = control(navigation, "Tasks");
+    const main = page.getByRole("main");
     const composer = page.getByRole("textbox", { name: "Message to Codex", exact: true });
     const send = control(page, "Send to Codex");
     await composer.waitFor();
     assert.ok(await send.isDisabled(), "the borrowed composer keeps empty-send disabled");
-    const frame = await composer.locator("..").boundingBox();
+    const form = composer.locator("xpath=ancestor::form");
+    const frame = await form.boundingBox();
+    const stage = await main.boundingBox();
     const editor = await composer.boundingBox();
     const button = await send.boundingBox();
-    assert.ok(frame && editor && button, "the composer and its send control share the visible frame");
-    assert.ok(button.y >= editor.y + editor.height && frame.y + frame.height > height * .8,
-      "the trailing action stays beneath the editor in a bottom-aligned composer");
+    assert.ok(frame && stage && editor && button);
+    assert.equal(await control(form, "Send to Codex").count(), 1, "Send stays inside the composer form");
+    assert.ok(button.y >= editor.y + editor.height, "Send stays beneath the editor");
+    assert.ok(Math.abs((frame.y + frame.height / 2) - (stage.y + stage.height / 2)) < 2,
+      "the empty conversation centers the composer");
     await composer.fill(draft);
     assert.ok(await send.isEnabled());
     await composer.evaluate((editor, selection) => editor.setSelectionRange(...selection), range);
     assert.equal(await navigation.count(), 1);
-    assert.equal(await chat.count(), 1);
+    assert.equal(await chat.count(), 0);
     assert.equal(await tasks.count(), 1);
-    assert.equal(await chat.getAttribute("aria-current"), "page");
+    await header.getByText("Parser", { exact: true }).waitFor();
     const mountedNavigation = await navigation.elementHandle();
 
     await tasks.click();
     await route(page, { page: "tasks" });
     await page.getByRole("heading", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await tasks.getAttribute("aria-current"), "page");
+    assert.equal(await chat.count(), 1);
+    for (const item of [chat, tasks]) {
+      const rect = await item.boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width, "room navigation stays in the viewport");
+    }
     await control(page.getByRole("main"), "Import guide").click();
     await route(page, { record: "task:import-guide" });
     await page.getByRole("heading", { name: "Import guide", exact: true }).waitFor();
@@ -100,19 +111,16 @@ for (const width of [1280, 390, 320]) {
     await route(page, {});
     await composer.waitFor();
     assert.equal(await composer.inputValue(), draft);
-    assert.equal(await chat.getAttribute("aria-current"), "page");
+    assert.equal(await chat.count(), 0);
+    await header.getByText("Parser", { exact: true }).waitFor();
     assert.deepEqual(await composer.evaluate(editor =>
       [globalThis.document.activeElement === editor, editor.selectionStart, editor.selectionEnd, editor.selectionDirection]),
     [true, ...range]);
 
     assert.equal(await navigation.evaluate((node, original) => node === original, mountedNavigation), true,
       "navigation stayed mounted across Tasks and Result");
-    assert.equal(await page.getByRole("main").count(), 1);
+    assert.equal(await main.count(), 1);
     assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.window.innerWidth), true);
-    for (const item of [chat, tasks]) {
-      const rect = await item.boundingBox();
-      assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width, "room navigation stays in the viewport");
-    }
     assert.deepEqual(documents, [fixture.origin + "/"], "one document serves the round trip");
     assert.deepEqual(errors, []);
   });

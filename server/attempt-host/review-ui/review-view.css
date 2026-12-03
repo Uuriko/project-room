@@ -63,8 +63,19 @@
 }
 .room-review-file summary { scroll-margin-block-start: .5rem; }
 
-.room-review-file-search-state { padding: 0 .8rem .55rem; }
-.room-review-file-picker { padding: 0 .8rem .55rem; }
+.room-review-navigation { position: relative; }
+.room-review-file-popup {
+  box-sizing: border-box;
+  position: absolute;
+  inset-block-start: calc(100% + .3rem);
+  inset-inline-end: .4rem;
+  width: min(24rem, calc(100% - .8rem));
+  border: 1px solid var(--review-border);
+  border-radius: .5rem;
+  background: var(--review-surface);
+  box-shadow: 0 .4rem 1.2rem #0004;
+}
+.room-review-file-search-state, .room-review-file-picker { padding: .55rem; }
 .room-review-file-picker input {
   box-sizing: border-box;
   width: 100%;
@@ -81,7 +92,7 @@
   outline-offset: 1px;
 }
 .room-review-file-picker [cmdk-list] {
-  max-height: 12rem;
+  max-height: min(12rem, 35dvh);
   margin-block-start: .3rem;
   overflow: auto;
 }

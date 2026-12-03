@@ -9,6 +9,40 @@
 .room-public-mention-menu [aria-selected="true"] {
   background: var(--chrome-active);
 }
+.room-public-composer .buzz-composer-editor {
+  position: relative;
+  min-width: 0;
+}
+.room-public-composer .buzz-composer-editor textarea {
+  position: relative;
+}
+.room-public-composer .room-public-mention-mirror {
+  position: absolute;
+  inset: 0 auto auto 0;
+  min-height: 0;
+  max-height: none;
+  padding-inline: .25rem;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  unicode-bidi: plaintext;
+  color: transparent;
+  resize: none;
+  pointer-events: none;
+}
+.room-public-mention-mirror mark {
+  color: inherit;
+  background: light-dark(#cce2ff, #25496b);
+  border-radius: .2rem;
+  box-shadow: inset 0 -1px light-dark(#3365a2, #a4c4eb);
+}
+@media (forced-colors: active) {
+  .room-public-mention-mirror mark {
+    forced-color-adjust: none;
+    background: transparent;
+    text-decoration: underline Highlight;
+  }
+}
 .room-public-mention-target {
   display: inline-flex;
   align-items: center;

@@ -1,3 +1,9 @@
+# Authenticated workspace preview
+
+Run `npm run preview:attempt-host:workspace` to open the signed-in workspace in a visible local Chromium window. The preview uses a disposable Room with two seeded agent conversations and a separate human note. It connects to no real agent or account. Use the window that opens to retain the disposable browser session. Closing the tab or pressing Ctrl+C removes its local database.
+
+After editing the frontend, run `npm run build:attempt-host:preview` before starting the preview. Use `npm run preview:attempt-host:workspace -- --smoke` to verify the same fixture headlessly. If needed, set `ROOM_TEST_CHROMIUM_PATH` to an installed Chromium executable.
+
 # Linux attempt process control
 
 `linux-cgroup.sh` is a supervisor-only command for a Linux execution host. It controls one cgroup v2 leaf for one attempt. The supervisor and its Room grant clock run outside the leaf.

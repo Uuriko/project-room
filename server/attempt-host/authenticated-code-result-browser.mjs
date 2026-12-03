@@ -17,6 +17,7 @@ const exec = promisify(execFile);
 const roomId = "commons";
 const file = "parser.mjs";
 const originalLine = 'return Number(value ?? "0");';
+const originalDescription = "The importer should preserve the distinction between empty and missing input.";
 const replacementLine = 'return value == null ? null : Number(value);';
 const laterLineText = "  return value + 9;";
 
@@ -50,9 +51,10 @@ async function createPatchEvidence(directory) {
     const patch = await git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
       baseRevision, revision, "--", file);
     assert.ok(patch.includes(`+  ${line}\n`));
-    const body = hostReplyBody({ body: subject, codeResult: { repositoryUrl: "https://example.invalid/room/git-fixture",
+    const description = expandPatch ? subject : `${subject}\n\n${originalDescription}`;
+    const body = hostReplyBody({ body: description, codeResult: { repositoryUrl: "https://example.invalid/room/git-fixture",
       baseRevision, revision, patch, files: [file], checks: [] } });
-    return { body, patch, revision, line, laterLine: source.split("\n").indexOf(laterLineText) + 1 };
+    return { body, patch, revision, line, subject, laterLine: source.split("\n").indexOf(laterLineText) + 1 };
   }
   return { original: await submission(originalLine, "Handle missing input in parser"),
     replacement: await submission(replacementLine, "Distinguish missing input from zero", true) };
@@ -139,7 +141,12 @@ for (const width of [320, 1280]) {
     const feedback = owner.getByRole("form", { name: "Private result feedback", exact: true });
     const feedbackField = feedback.getByRole("textbox", { name: "Feedback on this submission", exact: true });
     await linked.press("Enter");
+    const originalHeading = owner.getByRole("heading", { name: original.subject, exact: true });
+    await originalHeading.and(owner.locator(":focus")).waitFor();
     await code.getByText(original.line, { exact: false }).waitFor();
+    assert.equal(await owner.getByText(original.subject, { exact: true }).count(), 1);
+    await owner.getByText(originalDescription, { exact: true }).waitFor();
+    assert.equal(await owner.getByRole("heading", { name: "Parser changes", exact: true }).count(), 0);
     await code.getByText(file, { exact: true }).waitFor();
     await checkRevision(original.revision);
     assert.equal(new URL(owner.url()).hash, exactHash(workItemId, first));
@@ -183,10 +190,11 @@ for (const width of [320, 1280]) {
     assert.equal(await code.getByText(original.line, { exact: false }).isVisible(), true);
     assert.equal(await code.getByText(replacement.line, { exact: false }).count(), 0);
     assert.equal(await comment.count() > 0 && await comment.isEnabled(), false);
-    await owner.getByRole("heading", { name: "Parser changes", exact: true }).scrollIntoViewIfNeeded();
+    await originalHeading.scrollIntoViewIfNeeded();
     await owner.screenshot({ path: `test-results/authenticated-code-result-${width}.png` });
 
     await latest.press("Enter");
+    await owner.getByRole("heading", { name: replacement.subject, exact: true }).and(owner.locator(":focus")).waitFor();
     await code.getByText(replacement.line, { exact: false }).waitFor();
     await checkRevision(replacement.revision);
     assert.equal(new URL(owner.url()).hash, exactHash(workItemId, second));
@@ -255,6 +263,8 @@ for (const width of [320, 1280]) {
     assert.equal((await invalidRead.json()).result.text.body, malformed);
     await owner.goto(candidate + exactHash(malformedWorkId, invalid));
     await owner.getByText("This submission could not be displayed as a diff.", { exact: true }).waitFor();
+    await originalHeading.waitFor();
+    assert.equal(await owner.getByText(original.subject, { exact: true }).count(), 1);
     assert.equal(await code.count(), 0);
     await owner.getByText(`Patch SHA-256: ${"f".repeat(64)}`, { exact: false }).waitFor();
     assert.equal(await owner.getByRole("button", { name: /Comment on .* line/ }).count(), 0);

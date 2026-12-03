@@ -27,60 +27,163 @@ const target = "parser-agent";
 const bystander = "notes-agent";
 const selection = { start: 4, end: 14, direction: "backward" };
 
+async function sharedReplyFixture(t, width) {
+  const directory = await mkdtemp(join(tmpdir(), "room-shared-reply-browser-"));
+  const store = new RoomStore(join(directory, "room.sqlite"));
+  const server = createRoomServer({ store, requestPreviewEnabled: true, streamInterval: 60 });
+  t.after(async () => {
+    server.closeStreams();
+    server.closeAllConnections();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const members = [[target, "agent", "Parser agent"], [bystander, "agent", width === 320 ? "Parser agent" : "Notes agent"],
+    ["guest", "human", "Room observer"]];
+  store.initialize([...initialRoom(roomId), ...members.map(([memberId, kind, displayName]) => event({
+    roomId, actorId: "owner", type: "member.added", data: { memberId, kind, displayName, permissions: [] },
+  }))], { representation: "normalized-current-v1" });
+  const keys = Object.fromEntries(["owner", ...members.map(([id]) => id)].map(id => [id, store.issueAccessKey(roomId, id)]));
+  for (const id of [target, bystander]) setTier(store.db, roomId, id, "t2_standard", { updatedBy: "owner", nowMs: store.now() });
+  const account = store.accountForMember(roomId, "owner") ?? store.bindHumanAccount(roomId, "owner", "fixture-owner");
+  const slot = store.createAccountSessionSlot();
+  const session = store.loginAccountSession(slot.token, store.issueAccountAccessKey(account.id), slot.session.sessionRevision);
+  function postAsOwner(data) {
+    return store.command(slot.token, roomId, { id: randomUUID(), type: "message.posted",
+      data: { channelId: "general", ...data } }, session.sessionBinding);
+  }
+  const seeded = postAsOwner({ messageId: askId, body: askBody, sharedAgentId: target });
+  assert.equal(seeded.event.data.sharedAgentPolicyVersion, 1);
+  await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const preview = `${origin}/request-preview/?room=${roomId}`;
+  const commands = `${origin}/api/rooms/${roomId}/commands`;
+  const errors = [];
+  const browser = await chromium.launch({ executablePath: process.env.ROOM_TEST_CHROMIUM_PATH });
+  t.after(() => browser.close());
+  async function signIn(member) {
+    const page = await browser.newPage({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(10000);
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(`${origin}/?room=${roomId}`);
+    await signInFixtureInPlace(page, store, keys[member], roomId);
+    await page.goto(preview);
+    return page;
+  }
+  async function agentReply(memberId, body, toMemberId, parentId = askId) {
+    const messageId = randomUUID();
+    const response = await fetch(commands, { method: "POST",
+      headers: { Authorization: `Bearer ${keys[memberId]}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: randomUUID(), type: "message.posted",
+        data: { messageId, channelId: "general", body, replyToId: parentId, ...(toMemberId && { toMemberId }) } }) });
+    const recorded = await response.json();
+    assert.ok(response.ok, JSON.stringify(recorded));
+    assert.equal(recorded.event.actorId, memberId);
+    return messageId;
+  }
+  return { store, keys, commands, origin, errors, signIn, agentReply, postAsOwner };
+}
+
+for (const width of [390, 1280]) {
+  test(`crowded shared asks compact earlier replies at ${width}px`, { timeout: 45000 }, async t => {
+    const { errors, postAsOwner, signIn, agentReply } = await sharedReplyFixture(t, width);
+    const secondAskId = "shared-reply-pager-root";
+    const questionId = "separate-release-question";
+    const questionBody = "Who can verify the release notes?";
+    const firstReplies = Array.from({ length: 5 }, (_, index) => `Parser fixture update ${index + 1}.`);
+    const secondReplies = Array.from({ length: 5 }, (_, index) => `Pagination fixture update ${index + 1}.`);
+    for (const body of firstReplies) await agentReply(target, body);
+    postAsOwner({ messageId: secondAskId, body: "Check pagination after an empty page.", sharedAgentId: bystander });
+    for (const body of secondReplies) await agentReply(bystander, body, undefined, secondAskId);
+    postAsOwner({ messageId: questionId, body: questionBody });
+
+    const observer = await signIn("guest");
+    const first = observer.locator(`[data-message-id="${askId}"]`);
+    const second = observer.locator(`[data-message-id="${secondAskId}"]`);
+    const question = observer.locator(`[data-message-id="${questionId}"]`).getByText(questionBody, { exact: true });
+    const firstSummary = first.locator("details > summary");
+    const secondSummary = second.locator("details > summary");
+    for (const [thread, replies, summary] of [[first, firstReplies, firstSummary], [second, secondReplies, secondSummary]]) {
+      await thread.getByText(replies.at(-1), { exact: true }).waitFor();
+      assert.equal(await summary.innerText(), "4 earlier replies");
+      assert.equal(await summary.evaluate(node => node.parentElement.open), false);
+      for (const body of replies.slice(0, -1)) {
+        const earlier = thread.getByText(body, { exact: true });
+        assert.equal(await earlier.count(), 1);
+        assert.equal(await earlier.isVisible(), false);
+      }
+    }
+    const inTimelineViewport = message => message.evaluate(node => {
+      const bounds = node.getBoundingClientRect();
+      const timeline = node.closest("[data-room-timeline]").getBoundingClientRect();
+      return bounds.top >= timeline.top && bounds.bottom <= timeline.bottom;
+    });
+    assert.equal(await inTimelineViewport(question), true);
+    await observer.screenshot({ path: `test-results/authenticated-shared-replies-compact-${width}.png` });
+
+    const roomEditor = observer.getByRole("textbox", { name: /Message (?:the )?room/i });
+    await roomEditor.fill(roomDraft);
+    await roomEditor.evaluate((node, range) => node.setSelectionRange(range.start, range.end, range.direction), selection);
+    const firstReply = first.getByRole("button", { name: "Reply", exact: true });
+    await firstReply.focus();
+    await observer.keyboard.press("Tab");
+    await firstSummary.and(observer.locator(":focus")).waitFor();
+    await observer.keyboard.press("Enter");
+    for (const body of firstReplies) await first.getByText(body, { exact: true }).waitFor();
+    assert.deepEqual(await first.locator(".room-shared-reply p").allTextContents(), firstReplies);
+    assert.equal(await firstSummary.evaluate(node => node.parentElement.open), true);
+    assert.equal(await secondSummary.evaluate(node => node.parentElement.open), false);
+    await observer.screenshot({ path: `test-results/authenticated-shared-replies-expanded-${width}.png` });
+    const earlierImmediatelyInViewport = await inTimelineViewport(first.getByText(firstReplies[0], { exact: true }));
+    const questionWhileOpen = await inTimelineViewport(question);
+    await observer.keyboard.press("Enter");
+    await first.getByText(firstReplies[0], { exact: true }).waitFor({ state: "hidden" });
+    const questionOnReturn = await inTimelineViewport(question);
+    t.diagnostic(JSON.stringify({ width, earlierImmediatelyInViewport, questionWhileOpen, questionOnReturn }));
+    await observer.keyboard.press("Enter");
+
+    const lateReply = "Parser fixture update 6.";
+    await agentReply(target, lateReply);
+    await first.getByText(lateReply, { exact: true }).waitFor();
+    assert.equal(await firstSummary.innerText(), "5 earlier replies");
+    assert.equal(await firstSummary.evaluate(node => node.parentElement.open), true);
+    assert.deepEqual(await first.locator(".room-shared-reply p").allTextContents(), [...firstReplies, lateReply]);
+    await firstSummary.and(observer.locator(":focus")).waitFor();
+    await observer.keyboard.press("Enter");
+    await first.getByText(firstReplies.at(-1), { exact: true }).waitFor({ state: "hidden" });
+    await first.getByText(lateReply, { exact: true }).waitFor();
+
+    await secondSummary.press("Enter");
+    assert.equal(await secondSummary.evaluate(node => node.parentElement.open), true);
+    assert.equal(await firstSummary.evaluate(node => node.parentElement.open), false);
+    assert.deepEqual(await second.locator(".room-shared-reply p").allTextContents(), secondReplies);
+    await secondSummary.press("Enter");
+    assert.equal(await secondSummary.evaluate(node => node.parentElement.open), false);
+    assert.equal(await roomEditor.inputValue(), roomDraft);
+    assert.deepEqual(await roomEditor.evaluate(node => ({
+      start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection,
+    })), selection);
+
+    const nextRun = ["Parser fixture update 7.", "Parser fixture update 8.", "Parser fixture update 9."];
+    const shortRun = ["Parser fixture update 10.", "Parser fixture update 11."];
+    postAsOwner({ messageId: randomUUID(), body: humanReply, replyToId: askId });
+    for (const body of nextRun) await agentReply(target, body);
+    await agentReply(bystander, bystanderReply);
+    for (const body of shortRun) await agentReply(target, body);
+    await first.getByText(shortRun.at(-1), { exact: true }).waitFor();
+    assert.deepEqual(await firstSummary.allTextContents(), ["5 earlier replies", "2 earlier replies"]);
+    assert.deepEqual(await first.locator(".room-shared-reply p").allTextContents(),
+      [...firstReplies, lateReply, humanReply, ...nextRun, bystanderReply, ...shortRun]);
+    assert.deepEqual(await first.locator(".room-shared-reply p:visible").allTextContents(),
+      [lateReply, humanReply, nextRun.at(-1), bystanderReply, ...shortRun]);
+    assert.deepEqual(errors, []);
+  });
+}
+
 for (const width of [320, 1280]) {
   test(`a human replies to a shared ask and keeps the room draft at ${width}px`, { timeout: 45000 }, async t => {
     const targetLabel = width === 320 ? `Parser agent (${target})` : "Parser agent";
-    const directory = await mkdtemp(join(tmpdir(), "room-shared-reply-browser-"));
-    const store = new RoomStore(join(directory, "room.sqlite"));
-    const server = createRoomServer({ store, requestPreviewEnabled: true, streamInterval: 60 });
-    let browser;
-    t.after(async () => {
-      await browser?.close();
-      server.closeStreams();
-      server.closeAllConnections();
-      if (server.listening) await new Promise(resolve => server.close(resolve));
-      store.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    const members = [[target, "agent", "Parser agent"], [bystander, "agent", width === 320 ? "Parser agent" : "Notes agent"],
-      ["guest", "human", "Room observer"]];
-    store.initialize([...initialRoom(roomId), ...members.map(([memberId, kind, displayName]) => event({
-      roomId, actorId: "owner", type: "member.added", data: { memberId, kind, displayName, permissions: [] },
-    }))], { representation: "normalized-current-v1" });
-    const keys = Object.fromEntries(["owner", ...members.map(([id]) => id)].map(id => [id, store.issueAccessKey(roomId, id)]));
-    for (const id of [target, bystander]) setTier(store.db, roomId, id, "t2_standard", { updatedBy: "owner", nowMs: store.now() });
-    const account = store.accountForMember(roomId, "owner") ?? store.bindHumanAccount(roomId, "owner", "fixture-owner");
-    const slot = store.createAccountSessionSlot();
-    const session = store.loginAccountSession(slot.token, store.issueAccountAccessKey(account.id), slot.session.sessionRevision);
-    const seeded = store.command(slot.token, roomId, { id: randomUUID(), type: "message.posted",
-      data: { messageId: askId, body: askBody, channelId: "general", sharedAgentId: target } }, session.sessionBinding);
-    assert.equal(seeded.event.data.sharedAgentPolicyVersion, 1);
-    await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
-    const origin = `http://127.0.0.1:${server.address().port}`;
-    const preview = `${origin}/request-preview/?room=${roomId}`;
-    const commands = `${origin}/api/rooms/${roomId}/commands`;
-    const errors = [];
-    browser = await chromium.launch({ executablePath: process.env.ROOM_TEST_CHROMIUM_PATH });
-    async function signIn(member) {
-      const page = await browser.newPage({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
-      page.setDefaultTimeout(10000);
-      page.on("pageerror", error => errors.push(error.message));
-      await page.goto(`${origin}/?room=${roomId}`);
-      await signInFixtureInPlace(page, store, keys[member], roomId);
-      await page.goto(preview);
-      return page;
-    }
-    async function agentReply(memberId, body, toMemberId, parentId = askId) {
-      const messageId = randomUUID();
-      const response = await fetch(commands, { method: "POST",
-        headers: { Authorization: `Bearer ${keys[memberId]}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ id: randomUUID(), type: "message.posted",
-          data: { messageId, channelId: "general", body, replyToId: parentId, ...(toMemberId && { toMemberId }) } }) });
-      const recorded = await response.json();
-      assert.ok(response.ok, JSON.stringify(recorded));
-      assert.equal(recorded.event.actorId, memberId);
-      return messageId;
-    }
+    const { store, keys, commands, origin, errors, signIn, agentReply } = await sharedReplyFixture(t, width);
     const owner = await signIn("owner");
     const observer = await signIn("guest");
     const timeline = page => page.getByRole("list", { name: "Room messages", exact: true });
@@ -181,8 +284,10 @@ for (const width of [320, 1280]) {
     const hiddenId = await agentReply(target, privateReply, "owner");
     const responseId = await agentReply(target, selectedReply);
     for (const page of [owner, observer]) {
-      await root(page).getByText(bystanderReply, { exact: true }).waitFor();
       await root(page).getByText(selectedReply, { exact: true }).waitFor();
+      await root(page).getByText(bystanderReply, { exact: true }).waitFor();
+      await root(page).getByText(humanReply, { exact: true }).waitFor();
+      assert.equal(await root(page).locator("details > summary").count(), 0);
       await root(page).getByText(`Reply from ${targetLabel}`, { exact: true }).waitFor();
       assert.equal(await root(page).getByText(/^Reply from /).count(), 1);
       assert.equal(await timeline(page).getByText(privateReply, { exact: true }).count(), 0);
@@ -204,7 +309,7 @@ for (const width of [320, 1280]) {
 
     const ownerDraft = "This is a different room draft that I have not posted.";
     const ownerEditor = owner.getByRole("textbox", { name: /Message (?:the )?room/i });
-    assert.equal(await root(owner).getByRole("button").count(), 1);
+    assert.equal(await root(owner).getByRole("button", { name: "Reply", exact: true }).count(), 1);
     await ownerEditor.fill(ownerDraft);
     await root(owner).getByRole("button", { name: "Reply", exact: true }).press("Enter");
     const recipientControl = owner.getByRole("combobox", { name: "Reply recipient in #general" });

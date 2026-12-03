@@ -112,6 +112,13 @@ button { cursor: pointer; }
   color: var(--chrome-muted);
 }
 .room-shared-reply { margin-block-start: .4rem; color: #f2f0e9; }
+.room-earlier-replies summary {
+  cursor: pointer;
+  width: fit-content;
+  padding-block: .55rem;
+  color: var(--chrome-muted);
+}
+.room-earlier-replies summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .room-shared-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .room-shared-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .5rem; }
 .room-shared-actions > .room-shared-summary { margin-inline-end: auto; }

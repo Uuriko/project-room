@@ -7,7 +7,7 @@ import { ReviewView, type ReviewComment, type ReviewFile } from "../review-ui/Re
 import { MarkdownResult } from "./MarkdownResult";
 
 const gitId = "([a-f0-9]{40}|[a-f0-9]{64})";
-type ReportedPatch = { revision: string; base: string; files: ReviewFile[]; description: string; details: string };
+type ReportedPatch = { revision: string; base: string; files: ReviewFile[]; details: string };
 
 async function readPatchFile(client: RoomClient, pin: NonNullable<ReturnType<typeof parseReportedPatchAttachment>>,
   messageId: string, authorId: string) {
@@ -49,11 +49,11 @@ async function readReportedPatch(body: string, client: RoomClient, messageId: st
     paths.some(path => typeof path !== "string" || !path.trim() || /[\u0000-\u001f\u007f]/u.test(path))) return null;
   return { revision: heads[0][1], base: bases[0][1],
     files: paths.map((path, index) => ({ path, patch: patch.slice(starts[index], starts[index + 1]) })),
-    description: body.slice(0, boundary), details: metadata.split("\n").filter(line => !/^(?:Revision|Base|Patch (?:attachment|SHA-256)):/.test(line)).join("\n") };
+    details: metadata.split("\n").filter(line => !/^(?:Revision|Base|Patch (?:attachment|SHA-256)):/.test(line)).join("\n") };
 }
 
-export function SubmittedCodeDiff({ body, client, messageId, authorId, onSelectLine }: {
-  body: string; client: RoomClient; messageId: string; authorId: string;
+export function SubmittedCodeDiff({ body, description, client, messageId, authorId, onSelectLine }: {
+  body: string; description: string; client: RoomClient; messageId: string; authorId: string;
   onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void;
 }) {
   const [verified, setVerified] = useState<{ body: string; report: ReportedPatch | null }>();
@@ -65,13 +65,16 @@ export function SubmittedCodeDiff({ body, client, messageId, authorId, onSelectL
     return () => { active = false; };
   }, [body, client, messageId, authorId]);
   if (verified?.body !== body) return <p role="status">Checking patch…</p>;
-  if (!verified.report) return <>
-    <p role="status">This submission could not be displayed as a diff.</p>
-    <MarkdownResult body={body} />
-  </>;
-  const { base, revision, files, description, details } = verified.report;
+  if (!verified.report) {
+    const boundary = body.indexOf(divider);
+    return <>
+      <p role="status">This submission could not be displayed as a diff.</p>
+      <MarkdownResult body={boundary < 0 ? body : `${description}${body.slice(boundary)}`} />
+    </>;
+  }
+  const { base, revision, files, details } = verified.report;
   return <>
-    <div className="room-code-description"><MarkdownResult body={description} /></div>
+    {description && <div className="room-code-description"><MarkdownResult body={description} /></div>}
     <ReviewView revision={revision} files={files} inspectOnly onSelectLine={onSelectLine} />
     <details className="room-code-provenance">
       <summary>Reported submission details</summary>
