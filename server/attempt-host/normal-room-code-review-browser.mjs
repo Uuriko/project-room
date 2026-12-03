@@ -49,7 +49,7 @@ async function normalizedFixture() {
 async function gitResults(directory) {
   const repo = join(directory, "repo");
   await mkdir(repo);
-  const files = Array.from({ length: 4 }, (_, i) => `lib${i}/parser.mjs`);
+  const files = Array.from({ length: 9 }, (_, i) => `lib${String(i).padStart(2, "0")}/parser.mjs`);
   for (const file of files) await mkdir(join(repo, file, ".."), { recursive: true });
   async function git(...args) {
     return (await exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false",
@@ -194,28 +194,72 @@ for (const width of [320, 1280]) {
       await owner.screenshot({ path: join(process.env.ROOM_CODE_REVIEW_CAPTURE_DIR, `normal-room-code-review-${width}.png`) });
     }
     assert.equal(codeRequests.includes("/room-code-review/ReviewFilePicker.js"), false);
-    const documentTop = await owner.evaluate(() => window.scrollY);
+    const pane = owner.locator("#result-dialog");
+    const shelf = path => code.locator("details").filter({ has: owner.getByText(path, { exact: true }) });
+    const nearby = shelf("lib01/parser.mjs");
+    const originalScroll = await pane.evaluate(node => node.scrollTop);
+    await nearby.locator("summary").click();
+    await nearby.locator('[data-change="delete"]').first().waitFor();
+    assert.equal(await pane.evaluate(node => node.scrollTop), originalScroll, "opening an already visible change does not scroll");
+    const documentTop = await owner.evaluate(() => globalThis.window.scrollY);
     const composerTop = await composer.evaluate(node => node.getBoundingClientRect().top);
     await code.getByRole("button", { name: "Jump to file" }).click();
     const query = code.getByRole("combobox", { name: "Search changed files" });
-    await query.fill("lib3/parser.mjs");
+    await query.fill("lib03/parser.mjs");
     await query.press("Enter");
-    const target = code.locator("details").filter({ has: owner.getByText("lib3/parser.mjs", { exact: true }) });
+    const target = code.locator("details").filter({ has: owner.getByText("lib03/parser.mjs", { exact: true }) });
     await changedLine(target, firstLine).waitFor();
     assert.equal(await target.locator("summary").evaluate(node => globalThis.document.activeElement === node), true);
-    assert.equal(await owner.evaluate(() => window.scrollY), documentTop);
+    assert.equal(await owner.evaluate(() => globalThis.window.scrollY), documentTop);
     assert.equal(await composer.evaluate(node => node.getBoundingClientRect().top), composerTop);
+    const previousFile = shelf("lib07/parser.mjs");
+    const previous = previousFile.locator("summary");
+    const adjacent = shelf("lib08/parser.mjs");
+    const adjacentHeader = adjacent.locator("summary");
+    await previous.click();
+    await previousFile.locator('[data-change="delete"]').first().waitFor();
+    await adjacentHeader.evaluate(node => {
+      const reader = node.closest("#result-dialog");
+      const box = node.getBoundingClientRect();
+      const bottom = reader.getBoundingClientRect().top + reader.clientTop + reader.clientHeight;
+      reader.scrollTop += box.bottom - (bottom - 2);
+    });
+    await previous.evaluate(node => node.focus({ preventScroll: true }));
+    const beforeReveal = await pane.evaluate(node => node.scrollTop);
+    if (width >= 1100) {
+      await owner.keyboard.press("Tab");
+      assert.equal(await adjacentHeader.evaluate(node => globalThis.document.activeElement === node), true);
+      await owner.keyboard.press("Enter");
+    } else {
+      await adjacentHeader.click();
+    }
+    const firstChangedRow = adjacent.locator('[data-change="delete"]').first();
+    await firstChangedRow.waitFor();
+    await owner.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+    const position = await firstChangedRow.evaluate(node => {
+      const reader = node.closest("#result-dialog");
+      return { bottom: node.getBoundingClientRect().bottom, readerBottom: reader.getBoundingClientRect().top + reader.clientTop + reader.clientHeight,
+        scrollTop: reader.scrollTop, maxScroll: reader.scrollHeight - reader.clientHeight };
+    });
+    assert.ok(position.bottom <= position.readerBottom + 1,
+      `expanding an adjacent file reveals its first changed row: ${JSON.stringify({ beforeReveal, ...position })}`);
+    assert.ok(position.scrollTop > beforeReveal);
+    assert.equal(await owner.evaluate(() => globalThis.window.scrollY), documentTop);
+    assert.equal(await composer.evaluate(node => node.getBoundingClientRect().top), composerTop);
+    assert.equal(await adjacentHeader.evaluate(node => globalThis.document.activeElement === node), true);
+    await owner.keyboard.press("Shift+Tab");
+    assert.equal(await previous.evaluate(node => globalThis.document.activeElement === node && node.parentElement.open), true);
     const back = owner.locator("#close-result");
     assert.ok(await back.evaluate(node => {
       const box = node.getBoundingClientRect();
-      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      return node.contains(globalThis.document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     }), "the return control remains directly reachable after jumping");
     if (width >= 1100) {
       const handle = owner.locator("#result-resize");
       assert.ok(await handle.evaluate(node => {
         const box = node.getBoundingClientRect();
         return [0.1, 0.9].every(fraction =>
-          document.elementFromPoint(box.x + box.width / 2, box.top + box.height * fraction) === node);
+          globalThis.document.elementFromPoint(box.x + box.width / 2, box.top + box.height * fraction) === node);
       }), "the resize handle remains reachable along the dock edge");
     }
     assert.ok(codeRequests.includes("/room-code-review/ReviewFilePicker.js"));
