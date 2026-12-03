@@ -15,7 +15,7 @@ async function route(page, params) {
   await page.waitForURL(url => url.searchParams.toString() === expected);
 }
 
-for (const width of [1280, 390]) {
+for (const width of [1280, 390, 320]) {
   test(`one Room shell navigates Chat, Tasks and exact history at ${width}px`, { timeout: 60_000 }, async t => {
     const playwrightModule = process.env.ROOM_TEST_PLAYWRIGHT_MODULE;
     const { chromium } = await import(playwrightModule ? pathToFileURL(playwrightModule).href : "playwright");
@@ -30,8 +30,10 @@ for (const width of [1280, 390]) {
     });
     const executablePath = process.env.ROOM_TEST_CHROMIUM_PATH;
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
-    const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
-      ...(width === 390 ? { isMobile: true, hasTouch: true } : {}), reducedMotion: "reduce" });
+    const phone = width < 640;
+    const height = width === 320 ? 690 : phone ? 844 : 900;
+    const context = await browser.newContext({ viewport: { width, height },
+      ...(phone ? { isMobile: true, hasTouch: true } : {}), reducedMotion: "reduce" });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     const documents = [], errors = [];
@@ -42,7 +44,17 @@ for (const width of [1280, 390]) {
     const navigation = page.getByRole("navigation", { name: "Room navigation", exact: true });
     const chat = control(navigation, "Chat"), tasks = control(navigation, "Tasks");
     const composer = page.getByRole("textbox", { name: "Message to Codex", exact: true });
+    const send = control(page, "Send to Codex");
+    await composer.waitFor();
+    assert.ok(await send.isDisabled(), "the borrowed composer keeps empty-send disabled");
+    const frame = await composer.locator("..").boundingBox();
+    const editor = await composer.boundingBox();
+    const button = await send.boundingBox();
+    assert.ok(frame && editor && button, "the composer and its send control share the visible frame");
+    assert.ok(button.y >= editor.y + editor.height && frame.y + frame.height > height * .8,
+      "the trailing action stays beneath the editor in a bottom-aligned composer");
     await composer.fill(draft);
+    assert.ok(await send.isEnabled());
     await composer.evaluate((editor, selection) => editor.setSelectionRange(...selection), range);
     assert.equal(await navigation.count(), 1);
     assert.equal(await chat.count(), 1);

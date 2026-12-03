@@ -35,26 +35,20 @@ button { cursor: pointer; }
 .room-navigation button { width: 100%; text-align: left; }
 .room-navigation button:hover, .room-navigation button[aria-current=page] { background: var(--chrome-active); }
 .room-navigation button[aria-current=page] { font-weight: 650; }
-.room-workspace { min-width: 0; }
-.room-top {
+.room-workspace { min-width: 0; display: flex; flex-direction: column; }
+.room-navigation .room-find-trigger {
   display: flex;
-  position: sticky;
-  z-index: 2;
-  top: 0;
+  gap: .5rem;
   align-items: center;
   justify-content: space-between;
-  min-height: 3.4rem;
-  padding: .35rem 1.25rem;
-  background: #191a1c;
-  border-bottom: 1px solid var(--chrome-line);
+  color: var(--chrome-muted);
 }
-.room-location { font-weight: 650; }
-.room-find-trigger { display: flex; gap: .55rem; align-items: center; min-height: 2rem; border-color: var(--chrome-line); }
-.room-find-trigger:hover { background: var(--chrome-active); }
 .room-find-trigger kbd { border: 1px solid var(--chrome-line); padding: 0 .25rem; border-radius: .2rem; color: var(--chrome-muted); font-size: .74em; }
 .result-heading button, .task-stage article button { padding: .4rem .8rem; border: 1px solid currentColor; border-radius: .4rem; background: transparent; color: inherit; }
 .chat-stage, .task-stage, .result-stage { width: min(100% - 2rem, 66rem); margin: 1.25rem auto; }
 .chat-stage, .task-stage { max-width: 46rem; }
+.chat-stage, .chat-stage .room-chat { flex: 1; display: flex; flex-direction: column; }
+.chat-stage [data-composer-surface] { margin-block-start: auto; }
 .result-stage { color-scheme: light; color: #252522; background: #f4f1e8; padding: clamp(.75rem, 3vw, 2rem); border-radius: .6rem; }
 .result-heading { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; }
 .checks pre { overflow: auto; }
@@ -65,14 +59,13 @@ button { cursor: pointer; }
 .room-tasks li button { width: 100%; min-height: 3rem; padding: .6rem .5rem; border: 0; color: inherit; background: transparent; text-align: left; }
 .room-tasks li button:hover { background: var(--chrome-active); }
 @media (max-width: 640px) {
-  .room-fixture { display: block; }
+  .room-fixture { display: flex; flex-direction: column; }
+  .room-workspace { flex: 1; }
   .room-sidebar { border-inline-end: 0; border-bottom: 1px solid var(--chrome-line); }
   .room-sidebar .buzz-sidebar-navigation { display: flex; justify-content: space-between; gap: .35rem; align-items: center; padding-block: .4rem; }
   .room-sidebar .buzz-sidebar-navigation > div { flex: none; padding-block: 0; }
   .room-project { padding: .15rem 0; }
   .room-navigation { display: flex; }
   .room-navigation button { min-height: 2.75rem; }
-  .room-top { min-height: 3rem; padding-inline: 1rem; }
-  .room-find-trigger { min-height: 2.5rem; }
   .room-find-trigger kbd { display: none; }
 }

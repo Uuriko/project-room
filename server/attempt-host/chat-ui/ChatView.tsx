@@ -4,6 +4,7 @@ import {
   type PresentationEntry,
 } from "../../../vendor/buzz/activity-presentation/activity-presentation.ts";
 import { AgentPicker, type ChatAgent } from "./AgentPicker.tsx";
+import { Composer as BuzzComposer } from "../../../vendor/buzz/composer/Composer.tsx";
 import "./chat.css";
 
 export type { ChatAgent } from "./AgentPicker.tsx";
@@ -21,6 +22,7 @@ export type ChatTask = {
 type ChatViewProps = {
   task: ChatTask | null;
   agent?: string;
+  host?: string;
   agents?: readonly ChatAgent[];
   draftScope?: string;
   canSend?: boolean;
@@ -53,14 +55,14 @@ function saveTabValue(key: string, draft: string) {
   }
 }
 
-function Composer({ agent, draftKey, canSend, unavailable, onSend }: {
+function Composer({ agent, host, draftKey, canSend, unavailable, onSend }: {
   agent: string;
+  host?: string;
   draftKey: string;
   canSend: boolean;
   unavailable: string;
   onSend: ChatViewProps["onSend"];
 }) {
-  const composerId = useId();
   const [draft, setDraft] = useState(() => readTabValue(draftKey));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -81,33 +83,21 @@ function Composer({ agent, draftKey, canSend, unavailable, onSend }: {
     }
   }
 
-  return (
-    <form className="room-chat-composer" onSubmit={submit}>
-      <label htmlFor={composerId}>Message to {agent}</label>
-      <textarea
-        id={composerId}
-        name="message"
-        rows={4}
-        value={draft}
-        readOnly={sending}
-        aria-describedby={canSend ? undefined : `${composerId}-availability`}
-        onChange={event => {
-          const next = event.currentTarget.value;
-          setDraft(next);
-          saveTabValue(draftKey, next);
-        }}
-      />
-      {error && <p className="room-chat-error" role="alert">{error}</p>}
-      {!canSend && (
-        <p className="room-chat-hint" id={`${composerId}-availability`}>
-          {unavailable}
-        </p>
-      )}
-      <button className="room-chat-primary" type="submit" disabled={!canSend || sending || !draft.trim()}>
-        {sending ? "Sending…" : `Send to ${agent}`}
-      </button>
-    </form>
-  );
+  return <BuzzComposer
+    value={draft}
+    label={`Message to ${agent}`}
+    submitLabel={`Send to ${agent}`}
+    trailingTool={<span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
+    sending={sending}
+    sendDisabled={!canSend}
+    status={!canSend ? unavailable : undefined}
+    error={error || undefined}
+    onValueChange={next => {
+      setDraft(next);
+      saveTabValue(draftKey, next);
+    }}
+    onSubmit={submit}
+  />;
 }
 
 function TaskCard({ task, onOpen }: { task: ChatTask; onOpen: ChatViewProps["onOpen"] }) {
@@ -140,6 +130,7 @@ export function ChatView(props: ChatViewProps) {
 function ChatConversation({
   task,
   agent = "Codex",
+  host,
   agents,
   draftScope,
   canSend = task === null,
@@ -156,7 +147,7 @@ function ChatConversation({
     ? agents?.find(choice => choice.seatId === task.seatId)
     : recipient?.name === task.agent ? recipient : undefined);
   const selectedAgent = task?.agent ?? recipient?.name ?? agent;
-  const selectedHost = task ? taskAgent?.host : recipient?.host;
+  const selectedHost = (task ? taskAgent?.host : recipient?.host) ?? host;
   const draftIdentity = task ? task.seatId ?? taskAgent?.seatId : recipient?.seatId;
   const draftKey = JSON.stringify(["room-chat-draft", draftScope, draftIdentity ?? selectedAgent]);
   const sendSeat = task ? taskAgent?.seatId : recipient?.seatId;
@@ -165,10 +156,7 @@ function ChatConversation({
 
   return (
     <section className="room-chat" aria-labelledby={titleId}>
-      <header className="room-chat-heading">
-        <h1 id={titleId}>Conversation</h1>
-        <p>With {selectedAgent}{selectedHost && ` · ${selectedHost}`}</p>
-      </header>
+      <h1 id={titleId} className="room-chat-heading">Conversation</h1>
       {!task && recipient && agents && agents.length > 1 && (
         <AgentPicker agents={agents} selected={recipient} onSelect={seatId => {
           setSelectedSeat(seatId);
@@ -184,6 +172,7 @@ function ChatConversation({
       <Composer
         key={draftKey}
         agent={selectedAgent}
+        host={selectedHost}
         draftKey={draftKey}
         canSend={canSend && !noRecipient}
         unavailable={noRecipient

@@ -53,3 +53,5 @@ through a repository issue without republishing confidential material.
 - **cmdk:** The isolated Grouped Find fixture imports unmodified npm `cmdk@1.1.1` (Copyright (c) 2022 Paco Coursey, MIT). The reviewed source pin, package integrity, and complete dependency lock are in [vendor/cmdk](vendor/cmdk/UPSTREAM.md).
 
 - **Buzz sidebar:** The replacement Room shell imports the Apache-2.0 sidebar frame, styles and layout primitives from the pinned [Buzz sidebar cohort](vendor/buzz/sidebar-frame/UPSTREAM.md), including its upstream notices.
+
+- **Buzz composer:** The draft and send surface adopts the pinned Apache-2.0 [Buzz composer](vendor/buzz/composer/UPSTREAM.md). Room preserves its own draft storage and sends through its existing operation.

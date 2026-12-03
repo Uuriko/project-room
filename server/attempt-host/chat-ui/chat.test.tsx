@@ -65,7 +65,7 @@ it("keeps unsent drafts editable while an assignment is under review", () => {
   const markup = render({ ...example, state: "ready" });
   expect(markup).toContain("Draft during review");
   expect(markup).toContain("Your draft stays in this tab.");
-  expect(markup).toContain('type="submit" disabled=""');
+  expect(markup).toMatch(/<button(?=[^>]*type="submit")(?=[^>]*disabled="")[^>]*>/);
   expect(markup).not.toContain('readOnly=""');
 });
 

@@ -10,8 +10,6 @@
   min-width: 0;
 }
 
-.room-chat-heading,
-.room-chat-composer,
 .room-chat-task {
   display: grid;
   gap: .55rem;
@@ -22,32 +20,20 @@
   overflow-wrap: anywhere;
 }
 
-.room-chat-heading h1 {
-  font-size: 1.6rem;
-  line-height: 1.2;
+.room-chat-heading {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.room-chat-heading p,
+.room-chat-target { color: var(--text-secondary); font-size: var(--text-body-sm-size, .875rem); overflow-wrap: anywhere; }
+
 .room-chat-hint,
 .room-chat-tool {
   color: var(--chat-text-muted);
-}
-
-.room-chat-composer label {
-  font-weight: 650;
-}
-
-.room-chat-composer textarea {
-  width: 100%;
-  max-width: 100%;
-  min-height: 6rem;
-  padding: .7rem .8rem;
-  resize: vertical;
-  color: var(--chat-ink);
-  background: var(--chat-surface);
-  border: 1px solid var(--chat-line);
-  border-radius: .6rem;
-  font: inherit;
 }
 
 .room-chat-message,

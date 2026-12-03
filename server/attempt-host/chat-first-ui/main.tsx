@@ -229,6 +229,8 @@ function Room() {
         <strong>Parser</strong>
       </div>}>
       <nav className="room-navigation" aria-label="Room navigation">
+        <button className="room-find-trigger" type="button" onPointerDown={snapshotDraft} onClick={showFind}
+          aria-keyshortcuts="Meta+K Control+K">Find <kbd aria-hidden="true">⌘K</kbd></button>
         <button type="button" aria-current={!route ? "page" : undefined} onPointerDown={snapshotDraft}
           onClick={() => { snapshotDraft(); open(null); }}>Chat</button>
         <button type="button" aria-current={tasksOpen || (recordId.startsWith("task:")) ? "page" : undefined}
@@ -237,12 +239,6 @@ function Room() {
       </SidebarFrame>
     </div>
     <div className="room-workspace">
-    <header className="room-top">
-      <span className="room-location">{reviewPath ? "Result" : recordId ? (recordId.startsWith("task:") ? "Task" : "Message")
-        : tasksOpen ? "Tasks" : "Chat"}</span>
-      <button className="room-find-trigger" type="button" onPointerDown={snapshotDraft} onClick={showFind}
-        aria-keyshortcuts="Meta+K Control+K">Find <kbd aria-hidden="true">⌘K</kbd></button>
-    </header>
     <main ref={target} tabIndex={-1} className={reviewPath ? "result-stage" : route ? "task-stage" : "chat-stage"}>
       {error && <p role="alert">{error}</p>}
       {reviewPath ? selected ? <>
@@ -268,6 +264,7 @@ function Room() {
         {currentRecord.resultId && <button type="button" onClick={() => open({ param: "result", id: currentRecord.resultId! })}>Review result</button>}
       </article> : <p role="status">{unavailable === recordId ? "Record unavailable" : "Loading record…"}</p>
       : view ? <ChatView task={view.task} onSend={send} draftScope="parser-fixture"
+        host={view.execution === "native" ? "Local test runner" : "Demo"}
         onOpen={() => { if (view.result) open({ param: "revision", id: view.result.revision }); }} />
       : <p role="status">Opening the room…</p>}
     </main>
