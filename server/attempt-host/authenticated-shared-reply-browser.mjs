@@ -280,9 +280,38 @@ for (const width of [390, 1280]) {
       assert.deepEqual(await roomEditor.evaluate(node => ({
         start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection,
       })), selection);
+
+      await observer.setViewportSize({ width, height: 700 });
+      for (let index = 0; index < 10; index++) {
+        postAsOwner({ messageId: `pane-reading-note-${index}`, body: `Later release note ${index}.` });
+      }
+      await observer.getByText("Later release note 9.", { exact: true }).waitFor();
+      const anchorReply = first.getByText(lateReply, { exact: true });
+      const readingOffset = () => anchorReply.evaluate(node => {
+        const row = node.closest("[data-message-id]");
+        const scroller = node.closest("[data-room-timeline]");
+        return row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      });
+      await anchorReply.evaluate(node => {
+        const row = node.closest("[data-message-id]");
+        const scroller = node.closest("[data-room-timeline]");
+        scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 18;
+      });
+      await observer.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(resolve))));
+      const originalOffset = await readingOffset();
+      assert.ok(Math.abs(originalOffset - 18) <= 2);
+      await secondSummary.press("Enter");
+      await close.and(observer.locator(":focus")).waitFor();
+      const openedOffset = await readingOffset();
+      assert.ok(Math.abs(openedOffset - originalOffset) <= 2);
+      await close.press("Escape");
+      await secondSummary.and(observer.locator(":focus")).waitFor();
+      const closedOffset = await readingOffset();
+      assert.ok(Math.abs(closedOffset - originalOffset) <= 2);
       assert.deepEqual(errors, []);
       t.diagnostic(JSON.stringify({ width, earlierImmediatelyInViewport: true, questionWhileOpen: true,
-        questionOnReturn: true, controlActivations: 2, appSwitches: 0, scopedAxeViolations: 0 }));
+        questionOnReturn: true, controlActivations: 2, appSwitches: 0, scopedAxeViolations: 0,
+        readingOffsetOpenDelta: openedOffset - originalOffset, readingOffsetCloseDelta: closedOffset - originalOffset }));
       return;
     }
     for (const body of firstReplies) await first.getByText(body, { exact: true }).waitFor();
