@@ -124,6 +124,16 @@ test("the chosen namesake runs both revisions and exact assignment replay cannot
   await chooseRecipient(page, namesakeLabel, "Change agent: " + demoLabel);
   await page.getByText("Room · fixture/parser @ main", { exact: true }).waitFor();
   await page.getByRole("textbox", { name: "Message to " + namesakeLabel, exact: true }).fill(requestText);
+  await page.route("**/api/chat-first/send", route => route.fulfill({ status: 403,
+    json: { error: "The requested seat is unavailable." },
+  }), { times: 1 });
+  await recipientTrigger(page, "Change agent: " + namesakeLabel).click();
+  await page.getByRole("dialog", { name: "Choose an agent", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Send to " + namesakeLabel, exact: true }).evaluate(button =>
+    button.form.requestSubmit());
+  await page.getByText("Couldn’t send. Your draft is still here.", { exact: true }).waitFor();
+  assert.equal(await recipientTrigger(page, "Change agent: " + namesakeLabel).getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByRole("textbox", { name: "Message to " + namesakeLabel, exact: true }).inputValue(), requestText);
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   await page.route("**/api/chat-first/send", async route => {

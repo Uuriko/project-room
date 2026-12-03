@@ -53,7 +53,11 @@ export function AgentPicker({ agents, selectedSeat, disabled, onSelect, onRestor
   }
 
   useEffect(() => {
-    if (!open || disabled) return;
+    if (!open) return;
+    if (disabled) {
+      setOpen(false);
+      return;
+    }
     search.current?.focus();
     const viewport = window.visualViewport;
     const dismissOutside = (event: PointerEvent) => {
@@ -61,11 +65,13 @@ export function AgentPicker({ agents, selectedSeat, disabled, onSelect, onRestor
     };
     document.addEventListener("pointerdown", dismissOutside);
     window.addEventListener("resize", positionPopup);
+    window.addEventListener("scroll", positionPopup, { passive: true });
     viewport?.addEventListener("resize", positionPopup);
     viewport?.addEventListener("scroll", positionPopup);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside);
       window.removeEventListener("resize", positionPopup);
+      window.removeEventListener("scroll", positionPopup);
       viewport?.removeEventListener("resize", positionPopup);
       viewport?.removeEventListener("scroll", positionPopup);
     };
