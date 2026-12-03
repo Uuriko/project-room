@@ -214,7 +214,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
           <p>Submitted revision <code>{revision}</code></p>
         </div>}
         <div className="room-review-file-tools">
-          <span>{files.length} {files.length === 1 ? "file" : "files"}</span>
+          <span>{files.length} changed {files.length === 1 ? "file" : "files"}</span>
           {hasFilePicker && <button type="button" ref={pickerButton}
             aria-expanded={pickerOpen} aria-controls={filesPickerId} onKeyDown={event => {
               if (pickerOpen && event.key === "Escape") {
