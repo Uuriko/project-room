@@ -217,12 +217,23 @@ for (const touch of [false, true]) {
       else await owner.locator('#message-input').press('Enter');
       await owner.locator('li.message', { hasText: body }).first().waitFor();
     }
-    await owner.waitForTimeout(300); // let the post-send snapshot settle before reading the chip
-    assert.equal(await chip(), 'No new updates', 'messages you sent are not updates for you');
+    const horizon = String(store.headSequence('commons'));
     await clickChrome(owner, '#topbar-catchup');
     await owner.locator('#catchup-dialog').waitFor({ state: 'visible' });
-    await owner.waitForFunction(() => /changes? since your marker/.test(document.querySelector('#summary-grid').textContent));
-    assert.match(await owner.locator('#summary-grid').textContent(), /^0 changes since your marker/, 'the chip and Catch up agree');
+    // The dialog can briefly show a cached summary before its opening refresh.
+    // Read both labels in the same render, once it represents both posted messages.
+    const view = await owner.waitForFunction(expectedHorizon => {
+      const panel = document.querySelector('#return-brief-panel');
+      const marker = document.querySelector('#rb-ack-button').dataset.horizon;
+      if (panel.getAttribute('aria-busy') !== 'false' || marker !== expectedHorizon) return false;
+      return {
+        chip: document.querySelector('#catchup-count').textContent,
+        summary: document.querySelector('#summary-grid').textContent,
+      };
+    }, horizon);
+    const { chip: chipText, summary } = await view.jsonValue();
+    assert.equal(chipText, 'No new updates', 'messages you sent are not updates for you');
+    assert.match(summary, /^0 changes since your marker/, 'the chip and Catch up agree');
     assert.deepEqual(errors, []);
   });
 }
