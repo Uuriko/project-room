@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { initialRoom } from "../server/bootstrap.mjs";
 import { readConversation } from "../server/conversation-sync.mjs";
+import { readSharedAskAcknowledgments } from "../server/mention-receipts.mjs";
 import { RoomStore } from "../server/store.mjs";
 import { event, EVENT_TYPES as T } from "../src/events.js";
 import { linkWithProof } from "./helpers/link-with-proof.mjs";
@@ -46,11 +47,34 @@ function setup(t, representation) {
   const reply = (token, messageId, extra = {}) => send({ id: `${messageId}-command`, type: T.MESSAGE_POSTED,
     data: { channelId: "general", messageId, replyToId: askId, body: "Parser checked", ...extra } }, token, null);
   const conversation = token => readConversation(store, token, roomId, { messageId: askId, limit: 1, resolveAddressing: true });
-  return { store, send, command, ownerKey, observerKey, askId, targetKey, otherKey, wakes, mentionRows, reply, conversation };
+  const acknowledged = (ids = [askId]) => readSharedAskAcknowledgments(store, slot.token, roomId, ids, login.sessionBinding).acknowledgments;
+  return { store, send, command, ownerKey, observerKey, askId, targetKey, otherKey, wakes, mentionRows, reply, conversation, acknowledged };
 }
 
 for (const representation of [null, "normalized-current-v1"]) {
   const label = representation ? "normalized" : "legacy";
+
+  test(`${label} sender sees explicit shared-ask acknowledgment independently of replies and the journal head`, t => {
+    const f = setup(t, representation);
+    const opened = f.send();
+    assert.deepEqual(f.acknowledged(), []);
+    assert.throws(() => f.acknowledged([f.askId, f.askId]), { status: 422 });
+    assert.throws(() => f.acknowledged(Array.from({ length: 33 }, (_, index) => `message-${index}`)), { status: 422 });
+    assert.throws(() => readSharedAskAcknowledgments(f.store, f.ownerKey, roomId, [f.askId]), { status: 403 });
+    assert.throws(() => f.store.acknowledgeMention(f.otherKey, roomId, opened.event.id), { status: 403 });
+    f.reply(f.targetKey, "private-comment", { toMemberId: "owner" });
+    f.reply(f.targetKey, "public-comment");
+    assert.deepEqual(f.acknowledged(), [], "neither reply is an explicit acknowledgment");
+    const head = f.store.headSequence(roomId);
+    f.store.acknowledgeMention(f.targetKey, roomId, opened.event.id);
+    const [receipt] = f.acknowledged([f.askId, "unknown-message"]);
+    assert.deepEqual(receipt, { messageId: f.askId, memberId: targetId, acknowledgedAt: new Date(Date.parse(receipt.acknowledgedAt)).toISOString() });
+    f.store.acknowledgeMention(f.targetKey, roomId, opened.event.id);
+    assert.deepEqual(f.acknowledged(), [receipt]);
+    assert.equal(f.store.headSequence(roomId), head);
+    f.send({ id: "delete-shared-ask", type: T.MESSAGE_DELETED, data: { messageId: f.askId, expectedMessageRevision: 0 } });
+    assert.deepEqual(f.acknowledged(), []);
+  });
 
   test(`${label} restores a faulted shared activity row for only the selected agent`, t => {
     const f = setup(t, representation);

@@ -101,6 +101,8 @@ button { cursor: pointer; }
 }
 .room-shared-reply { margin-block-start: .4rem; color: #f2f0e9; }
 .room-shared-actions { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.room-shared-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .5rem; }
+.room-shared-actions > button { flex-shrink: 0; white-space: nowrap; }
 .room-shared-actions button, .room-reply-context button {
   min-height: 2.75rem;
   padding-inline: .5rem;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { chromium } from "playwright";
+import { AgentWakeClient } from "../../client/agent-wake.mjs";
 import { RoomAgentClient } from "../../client/room-agent.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
 import { event } from "../../src/events.js";
@@ -48,10 +49,10 @@ for (const width of [320, 1280]) {
         const identity = store.identities.create(displayName);
         linkWithProof(store, keys.owner, roomId, identity, { memberId, displayName, permissions: [] });
         store.agentHeartbeats.heartbeat({ agentId: identity.identityId, hostId: `${memberId}-fixture-host`, mode: "pull-only", cadenceSeconds: 60 });
-        identities.set(memberId, identity.identityId);
+        identities.set(memberId, identity);
       }
     }
-    const wakes = memberId => store.agentHeartbeats.pendingWakes(identities.get(memberId));
+    const wakes = memberId => store.agentHeartbeats.pendingWakes(identities.get(memberId).identityId);
     for (const [id] of members) keys[id] = store.issueAccessKey(roomId, id);
     for (const id of [target, namesake]) setTier(store.db, roomId, id, "t2_standard", { updatedBy: "owner", nowMs: store.now() });
     await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
@@ -72,6 +73,12 @@ for (const width of [320, 1280]) {
       await signInFixtureInPlace(page, store, keys[member], roomId);
       await page.goto(preview);
       return page;
+    }
+
+    async function accountHeaders(page) {
+      const slot = await (await page.request.get(`${origin}/api/account-session`)).json();
+      assert.equal(slot.authenticated, true);
+      return { "X-Project-Room-Auth": "account", "X-Session-Binding": slot.sessionBinding };
     }
 
     async function reply(memberId, body, replyToId, toMemberId) {
@@ -165,11 +172,13 @@ for (const width of [320, 1280]) {
 
     const askRow = page => timeline(page).getByRole("listitem").filter({ has: page.getByText(ask, { exact: true }) });
     const asked = page => askRow(page).getByText(`Asked ${targetLabel}`, { exact: true });
+    const acknowledged = page => askRow(page).getByText("Acknowledged", { exact: true });
     const replyByTarget = page => askRow(page).getByText(`Reply from ${targetLabel}`, { exact: true });
     for (const page of [owner, observer]) {
       await timeline(page).getByText(ask, { exact: true }).waitFor();
       assert.equal(await askRow(page).count(), 1);
       await asked(page).waitFor();
+      assert.equal(await acknowledged(page).count(), 0, "the queued wake is not an acknowledgment");
       assert.equal(await replyByTarget(page).count(), 0, "the server receipt says whom Room asked without claiming a reply");
     }
     await owner.screenshot({ path: `test-results/authenticated-shared-ask-${width}.png` });
@@ -192,6 +201,70 @@ for (const width of [320, 1280]) {
     assert.equal(await ownerTimeline.getByText(privateReply, { exact: true }).count(), 0);
     assert.equal(await observerTimeline.getByText(privateReply, { exact: true }).count(), 0);
 
+    if (width === 320) {
+      const acknowledgmentUrl = `${origin}/api/rooms/${roomId}/mentions?${new URLSearchParams({
+        view: "shared-acknowledgments", messageIds: askId,
+      })}`;
+      const readAcknowledgment = async page => {
+        const response = await page.request.get(acknowledgmentUrl, { headers: await accountHeaders(page) });
+        assert.equal(response.status(), 200);
+        return response.json();
+      };
+      const wake = new AgentWakeClient({ connection: { origin, roomId, memberId: target, token: identities.get(target).secret } });
+      const received = await wake.wait({ hostId: `${target}-fixture-host`, cadenceSeconds: 60, waitMs: 0 });
+      const hints = received.pendingWakes.filter(signal => signal.messageId === askId);
+      assert.equal(hints.length, 1);
+      const [hint] = hints;
+      const consumed = await wake.ack({ signalIds: [hint.signalId] });
+      assert.deepEqual(consumed.acknowledged, [hint.signalId]);
+      assert.deepEqual((await readAcknowledgment(owner)).acknowledgments, []);
+      assert.equal(await acknowledged(owner).count(), 0, "consuming the wake has no effect on the ask receipt");
+      const ack = seatId => fetch(`${origin}/api/rooms/${roomId}/mentions/${opening.id}/ack`, {
+        method: "POST", headers: { Authorization: `Bearer ${keys[seatId]}` },
+      });
+      assert.equal((await ack(namesake)).status, 403);
+      assert.equal(await acknowledged(owner).count(), 0, "reading the inbox, a namesake reply, and a private aside leave the shared ask unacknowledged");
+      const receipt = await ack(target);
+      assert.equal(receipt.status, 200);
+      const { messageEventId, memberId, state } = await receipt.json();
+      assert.deepEqual({ messageEventId, memberId, state }, { messageEventId: opening.id, memberId: target, state: "acknowledged" });
+      const namesakeView = await fetch(`${origin}/api/rooms/${roomId}/events?view=browser&eventId=${opening.id}`, {
+        headers: { Authorization: `Bearer ${keys[namesake]}` },
+      });
+      assert.equal(namesakeView.status, 200);
+      const [{ event: publicAsk }] = (await namesakeView.json()).events;
+      assert.equal(publicAsk.id, opening.id);
+      assert.equal(publicAsk.data.sharedAgentId, target);
+      assert.equal(publicAsk.mentions?.some(mention => mention.memberId === target && mention.state != null) ?? false, false);
+      const senderRead = await readAcknowledgment(owner);
+      assert.equal(senderRead.viewerId, "owner");
+      assert.equal(senderRead.acknowledgments.length, 1);
+      const [{ messageId, memberId: receiverId, acknowledgedAt }] = senderRead.acknowledgments;
+      assert.deepEqual({ messageId, receiverId }, { messageId: askId, receiverId: target });
+      assert.ok(Number.isFinite(Date.parse(acknowledgedAt)));
+      const observerRead = await readAcknowledgment(observer);
+      assert.equal(observerRead.viewerId, "guest");
+      assert.deepEqual(observerRead.acknowledgments, []);
+      await acknowledged(owner).waitFor();
+      await asked(owner).waitFor();
+      assert.equal(await replyByTarget(owner).count(), 0, "explicit acknowledgment does not prove a reply");
+      await owner.reload();
+      await acknowledged(owner).waitFor();
+      await asked(owner).waitFor();
+      await observer.reload();
+      await asked(observer).waitFor();
+      assert.equal(await acknowledged(observer).count(), 0, "a room observer sees the public ask without the sender's acknowledgment");
+      assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+      const replyTextLines = await askRow(owner).getByRole("button", { name: "Reply", exact: true }).evaluate(button => {
+        const label = document.createRange();
+        label.selectNodeContents(button);
+        return label.getClientRects().length;
+      });
+      assert.equal(replyTextLines, 1, "the acknowledgment leaves the Reply label on one line at phone width");
+      await owner.screenshot({ path: "test-results/authenticated-shared-ask-acknowledged-320.png" });
+      await observer.screenshot({ path: "test-results/authenticated-shared-ask-observer-320.png" });
+    }
+
     const answerId = await reply(target, answer, askId);
     for (const page of [owner, observer]) {
       await askRow(page).getByText(answer, { exact: true }).waitFor();
@@ -201,10 +274,8 @@ for (const width of [320, 1280]) {
     }
     await observer.screenshot({ path: `test-results/authenticated-shared-reply-${width}.png` });
     assert.deepEqual(await mentions(selected), []);
-    const slot = await (await observer.request.get(`${origin}/api/account-session`)).json();
-    assert.equal(slot.authenticated, true);
-    const accountHeaders = { "X-Project-Room-Auth": "account", "X-Session-Binding": slot.sessionBinding };
-    const exactRead = messageId => observer.request.get(`${conversation}?${new URLSearchParams({ messageId })}`, { headers: accountHeaders });
+    const observerHeaders = await accountHeaders(observer);
+    const exactRead = messageId => observer.request.get(`${conversation}?${new URLSearchParams({ messageId })}`, { headers: observerHeaders });
     assert.equal((await exactRead(privateId)).status(), 404);
     const read = await exactRead(answerId);
     assert.equal(read.status(), 200);

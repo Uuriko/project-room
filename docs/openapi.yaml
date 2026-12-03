@@ -15563,6 +15563,9 @@ paths:
         queries another member. `view=receipts` is the sender's copy of
         mentions they sent: each row was delivered, and read/acked is true
         once the mentioned member acknowledged it or answered it.
+        `view=shared-acknowledgments` returns only explicit acknowledgments
+        of visible shared asks authored by the signed-in human. It does not
+        use replies or queue delivery as acknowledgment evidence.
       parameters:
         - $ref: '#/components/parameters/RoomId'
         - name: memberId
@@ -15576,11 +15579,19 @@ paths:
           schema: { type: string, format: date-time }
         - name: view
           in: query
-          schema: { type: string, enum: [receipts] }
-          description: receipts returns the caller's sent mentions and whether each was read or acked
+          schema: { type: string, enum: [receipts, shared-acknowledgments] }
+          description: Select the sender's mention receipts or explicit shared ask acknowledgments.
+        - name: messageIds
+          in: query
+          schema: { type: string }
+          description: Comma-separated list of 1–32 distinct message IDs, required only for shared-acknowledgments.
       responses:
         '401': { description: unauthenticated }
-        '200': { description: "{ roomId, memberId, mentions: [{ messageEventId, memberId, state, displayName, createdAt, timeoutAt, decidedAt }] } or, for view=receipts, { roomId, senderId, receipts: [{ messageEventId, memberId, displayName, delivered, state, read, acked, createdAt, timeoutAt, decidedAt }] }" }
+        '200':
+          description: >-
+            Returns the selected mention view. For shared-acknowledgments,
+            includes the signed-in viewer binding and
+            acknowledgments [{ messageId, memberId, acknowledgedAt }].
         '403': { description: mention_forbidden }
   /api/rooms/{roomId}/open-questions:
     get:

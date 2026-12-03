@@ -291,7 +291,7 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
     </header>
     <div className="room-live-layout" ref={workspace}>
       <section className="room-live-conversation" hidden={Boolean(requestId || result)} aria-label="Room conversation">
-        <RoomTimeline client={client} sequence={view.sequence} name={view.name} onReply={openReply}
+        <RoomTimeline client={client} sequence={view.sequence} name={view.name} visible={!requestId && !result} onReply={openReply}
           replyUnavailable={!view.canSend || posting || Boolean(pending || replySource)} />
         <div className="room-live-composer room-authenticated-request">
           <div className="room-composer-audience" role="group" aria-label="Message audience" hidden={Boolean(replySource || pending?.data.replyToId)}>

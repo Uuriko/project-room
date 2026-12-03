@@ -55,7 +55,7 @@ import { memoizeBoardList } from "./available-work.mjs"; // PERF-10X L4: per-req
 import { listRoomUpdates, listIdentityUpdates, listAccountUpdates, markUpdate, readEventTail } from "./updates.mjs"; // Updates projection (U batch).
 import { handleWorkClaims } from "./work-claim-routes.mjs"; // Work-claim leases/delivery/review (task RC-2026-09-18-041).
 import { handleAgentConnect, joinPageForAgentCode, joinPathAgentCode, agentInvitePreview, withAgentInviteLink } from "./routes/agent-connect.mjs";
-import { listMentionReceipts } from "./mention-receipts.mjs";
+import { listMentionReceipts, readSharedAskAcknowledgments } from "./mention-receipts.mjs";
 import { handleMatchmaking } from "./matchmaking-routes.mjs"; // Arrival surface: declare, offer, match, and human decisions as work.
 import { handleFeedback } from "./feedback-routes.mjs"; // Agent /feedback endpoint (structured bug/feature reports).
 import { handleBountyEscrow } from "./bounty-escrow-routes.mjs"; // Escrowed bounties + credit ledger (agent work exchange, slice 1).
@@ -5547,6 +5547,11 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         // caller; an owner may query another member (feeds #662's card).
         // view=receipts is the sender's copy: delivered, then read/acked.
         const params = url.searchParams;
+        if (params.get("view") === "shared-acknowledgments") {
+          if ([...params.keys()].some(key => !["view", "messageIds", "auth"].includes(key) || params.getAll(key).length !== 1))
+            reject(422, "invalid_mention_query", "Choose only the shared ask message IDs");
+          return json(res, 200, readSharedAskAcknowledgments(store, selected.token, roomId, params.get("messageIds")?.split(","), fence));
+        }
         if ([...params.keys()].some(key => !["state", "after", "memberId", "auth", "view"].includes(key) || params.getAll(key).length !== 1)) {
           reject(422, "invalid_mention_query", "state, after, memberId and view are the accepted query parameters");
         }
@@ -5556,7 +5561,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           }
           return json(res, 200, listMentionReceipts(store, selected.token, roomId, fence));
         }
-        if (params.has("view")) reject(422, "invalid_mention_query", "view must be receipts");
+        if (params.has("view")) reject(422, "invalid_mention_query", "Choose receipts or shared-acknowledgments");
         return json(res, 200, store.listMentions(selected.token, roomId, {
           state: params.get("state"), after: params.get("after"), memberId: params.get("memberId"),
         }, fence));

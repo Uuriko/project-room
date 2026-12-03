@@ -893,6 +893,20 @@ export class RoomClient {
     // `reset` requires a fresh latest-page read. Neither is event-log replay.
     return result;
   }
+  async sharedAskAcknowledgments(messageIds) {
+    const session = this.session, generation = this.generation;
+    if (!session || !this.ownsAccountSession()) throw new Error("Sign in to read acknowledgments");
+    const query = new URLSearchParams({ view: "shared-acknowledgments", messageIds: messageIds.join(",") });
+    const result = await this.request(this.path(`/mentions?${query}`), { fresh: true });
+    if (session !== this.session || generation !== this.generation || !this.ownsResponse(result, session))
+      throw new Error("Room identity changed");
+    const rows = result.acknowledgments;
+    if (!Array.isArray(rows) || rows.length > messageIds.length || new Set(rows.map(row => row?.messageId)).size !== rows.length
+      || rows.some(row => !row || !messageIds.includes(row.messageId) || !validId(row.memberId)
+        || typeof row.acknowledgedAt !== "string" || !Number.isFinite(Date.parse(row.acknowledgedAt))))
+      throw new Error("Acknowledgments could not be confirmed");
+    return rows;
+  }
   async conversations({ limit = 50, cursor = null } = {}) {
     const session = this.session, generation = this.generation;
     if (!session || !this.ownsAccountSession()) throw new Error(uiText("error.connection_changed"));
