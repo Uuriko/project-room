@@ -109,7 +109,8 @@ for (const width of [320, 1280]) {
     await composer.getByText(askBody, { exact: true }).waitFor();
     await composer.getByText("Replying to Room owner", { exact: true }).waitFor();
     assert.equal(await roomEditor.count(), 0);
-    assert.equal(await postReply.innerText(), "Send");
+    await postReply.locator("svg").waitFor();
+    assert.equal(await postReply.innerText(), "");
     await editor.press("Escape");
     await verifyRoomReturn();
     await reply.press("Enter");
@@ -220,7 +221,8 @@ for (const width of [320, 1280]) {
     `Asking ${targetLabel} in #general`);
     await followUpEditor.fill(followUp);
     assert.equal(await recipientControl.locator("option:checked").textContent(), `${targetLabel} · #general`);
-    assert.equal(await sendFollowUp.innerText(), "Send");
+    await sendFollowUp.locator("svg").waitFor();
+    assert.equal(await sendFollowUp.innerText(), "");
     assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     const isFollowUp = request => request.url() === commands && request.method() === "POST" &&
       request.postDataJSON()?.data?.body === followUp;

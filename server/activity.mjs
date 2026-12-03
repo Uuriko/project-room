@@ -179,6 +179,7 @@ function applyActivityFanOut(store, roomId, state, senderId, command, incoming, 
   const actorName = members[senderId]?.displayName ?? senderId;
   if (command.type === T.MESSAGE_POSTED) {
     const data = command.data ?? {};
+    if (incoming.data?.mentionPolicy === "literal") return;
     const messageId = data.messageId || incoming.id;
     const body = typeof data.body === "string" ? data.body : "";
     const sharedAgentId = incoming.data?.sharedAgentPolicyVersion === 1 ? data.sharedAgentId : null;

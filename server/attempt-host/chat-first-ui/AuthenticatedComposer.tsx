@@ -6,6 +6,7 @@ import { DM_CONSENT_REFUSAL_CODES } from "../../../src/dm-consents.js";
 import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { confirmsReplyCommand, replyDraftData } from "../../../src/reply-requests.js";
 import { confirmsWorkAction } from "../../../src/workflow.js";
+import { PublicRoomComposer, clearPublicRoomDraft } from "./PublicRoomComposer";
 import { ChatView, clearChatDraft, type ChatAgent } from "../chat-ui/ChatView";
 import { RoomTimeline, type ReplySource } from "./RoomTimeline";
 import type { RequestResult } from "./AuthenticatedRoom";
@@ -14,12 +15,11 @@ import { validId } from "../../../src/events.js";
 
 type MessageData = { messageId: string; body: string; channelId: "general" };
 type MessageCommand = { id: string; type: "message.posted"; data: MessageData &
-  ({ requestKind?: never; toMemberId?: never; sharedAgentId?: string; replyToId?: string }
+  ({ requestKind?: never; toMemberId?: never; sharedAgentId?: string; mentionPolicy?: "literal"; replyToId?: string }
    | { toMemberId: string; replyToId: null; requestKind: "reply"; sharedAgentId?: never }) };
-type Audience = "room" | "shared" | "agent";
+type Audience = "room" | "agent";
 const destinations = [
   { value: "room", option: "Room message", label: "In #general" },
-  { value: "shared", option: "Ask in room", label: "In #general" },
   { value: "agent", option: "Private ask", label: "Private" },
 ] as const;
 type View = {
@@ -39,7 +39,7 @@ function readPending(key: string): MessageCommand | undefined {
     if (command?.type !== "message.posted" || !uuid.test(command.id) || !data ||
       !uuid.test(data.messageId) || typeof data.body !== "string" || !data.body.trim() ||
       data.channelId !== "general" || Object.keys(command).length !== 3) return;
-    if (Object.keys(data).length === 3 || (Object.keys(data).length === 4 && (validId(data.sharedAgentId) || validId(data.replyToId)))
+    if (Object.keys(data).length === 3 || (Object.keys(data).length === 4 && (validId(data.sharedAgentId) || validId(data.replyToId) || data.mentionPolicy === "literal"))
       || (Object.keys(data).length === 5 && validId(data.sharedAgentId) && validId(data.replyToId))
       || (data.requestKind === "reply" && typeof data.toMemberId === "string" &&
       data.replyToId === null && Object.keys(data).length === 6)) return command;
@@ -165,7 +165,7 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
         if (current.current) {
           const saved = readPending(pendingKey(current.current.scope));
           setPending(saved);
-          setAudience(saved?.data.requestKind === "reply" ? "agent" : saved?.data.sharedAgentId && !saved.data.replyToId ? "shared" : "room");
+          setAudience(saved?.data.requestKind === "reply" ? "agent" : "room");
         }
       } catch { if (active) setStatus("Room unavailable."); }
     })();
@@ -263,8 +263,15 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       savePending(key);
       if (command.data.toMemberId) clearChatDraft(context.scope, command.data.toMemberId);
       else if (replyId) clearChatDraft(roomReplyScope(context.scope, replyId, command.data.sharedAgentId), command.data.sharedAgentId ?? "general");
-      else if (command.data.sharedAgentId) clearChatDraft(sharedDraftScope(context.scope), command.data.sharedAgentId);
-      else clearChatDraft(roomDraftScope(context.scope), "general");
+      else if (retry) {
+        clearPublicRoomDraft(context.scope, command.data);
+        const seat = command.data.sharedAgentId;
+        const legacyScope = seat ? sharedDraftScope(context.scope) : roomDraftScope(context.scope);
+        const legacyKey = JSON.stringify(["room-chat-draft", legacyScope, seat ?? "general"]);
+        try {
+          if (sessionStorage.getItem(legacyKey)?.trim() === command.data.body) clearChatDraft(legacyScope, seat ?? "general");
+        } catch { /* Tab storage is optional. */ }
+      }
       if (replyId) returnFromReply(replyId);
       else if (retry && !isRequest) focusAudience.current = true;
       setPending(undefined);
@@ -295,14 +302,10 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
     return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
   }
 
-  function sendRoomMessage(body: string) {
-    const data = { messageId: crypto.randomUUID(), body, channelId: "general" };
-    return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
-  }
-
-  function sendSharedAsk(body: string, seatId?: string) {
-    if (!seatId || !current.current?.agents.some(agent => agent.seatId === seatId && agent.available)) throw Error("Recipient unavailable");
-    const data = { messageId: crypto.randomUUID(), body, channelId: "general", sharedAgentId: seatId };
+  function sendPublicMessage(body: string, seatId?: string) {
+    if (seatId && !current.current?.agents.some(agent => agent.seatId === seatId && agent.available)) throw Error("Recipient unavailable");
+    const data = { messageId: crypto.randomUUID(), body, channelId: "general",
+      ...(seatId ? { sharedAgentId: seatId } : { mentionPolicy: "literal" }) };
     return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
   }
 
@@ -368,16 +371,9 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
           </section> : <>
             <div hidden={Boolean(replySource) || audience !== "room"} data-room-message-composer
               data-active-audience={!replySource && audience === "room" ? "" : undefined}>
-              <ChatView task={null} roomTitle={view.title} draftScope={roomDraftScope(view.scope)}
-                composerTool={destination} placeholder={`Message ${view.title}…`} compact
-                canSend={view.canSend} onSend={sendRoomMessage} onOpen={() => {}} />
-            </div>
-            <div hidden={Boolean(replySource) || audience !== "shared"}
-              data-active-audience={!replySource && audience === "shared" ? "" : undefined}>
-              {view.agents.length ? <ChatView task={null} agents={view.agents} sharedAsk
-                composerTool={destination} draftScope={sharedDraftScope(view.scope)} placeholder="Ask in this room…" compact
-                canSend={view.canSend} onSend={sendSharedAsk} onOpen={() => {}} />
-                : <>{destination}<p role="status" tabIndex={-1}>No agents available in this room.</p></>}
+              <PublicRoomComposer roomTitle={view.title} agents={view.agents} draftScope={view.scope}
+                legacyRoomDraftScope={roomDraftScope(view.scope)} legacySharedDraftScope={sharedDraftScope(view.scope)}
+                composerTool={destination} disabled={!view.canSend} onSend={sendPublicMessage} />
             </div>
             <div hidden={Boolean(replySource) || audience !== "agent"}
               data-active-audience={!replySource && audience === "agent" ? "" : undefined}>

@@ -27,7 +27,7 @@ const CANONICAL_MENTION=/<@([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})>/g;
 const MAX_CANONICAL_LABELS=24;
 
 function labelCanonicalMentions(event, viewerId, displayName) {
- if(event.type!=='message.posted'||typeof event.data?.body!=='string')return event;
+ if(event.type!=='message.posted'||event.data?.mentionPolicy==='literal'||typeof event.data?.body!=='string')return event;
  const chips=event.mentions??[];
  const seen=new Set(chips.map(({memberId})=>memberId));
  seen.add(viewerId); // A label must never imply delivery to the viewer.

@@ -219,7 +219,8 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   const send = page.getByRole("button", { name: "Send privately to Review agent (review-linux)", exact: true });
   const sendBounds = await send.boundingBox();
   assert.ok(sendBounds && sendBounds.x >= 0 && sendBounds.x + sendBounds.width <= 320);
-  assert.equal(await send.textContent(), "Send privately");
+  await send.locator("svg").waitFor();
+  assert.equal(await send.innerText(), "");
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 320);
   await page.screenshot({ path: "test-results/authenticated-compose-320.png" });
   const posts = [];

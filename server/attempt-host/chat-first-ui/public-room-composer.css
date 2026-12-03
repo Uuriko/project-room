@@ -1,0 +1,30 @@
+.room-public-composer {
+  --chat-surface: light-dark(#fff, #232323);
+  --chat-line: var(--chrome-line);
+  --chat-ink: light-dark(#0f0f0f, #fff);
+  position: relative;
+  min-width: 0;
+}
+.room-public-mention-menu { inset-inline-start: 0; inset-inline-end: auto; }
+.room-public-mention-menu [aria-selected="true"] {
+  background: var(--chrome-active);
+}
+.room-public-mention-target {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--text-standard, var(--chat-ink));
+  font-size: .875rem;
+}
+.room-live-composer .room-public-composer .room-public-mention-target + .buzz-composer-send { margin-inline-start: 0; }
+.room-public-mention-target button {
+  flex: none;
+  min-width: 2rem;
+  min-height: 2rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}

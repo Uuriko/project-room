@@ -47,11 +47,12 @@ for (const width of [320, 1280]) {
       assert.ok(response.ok());
       assert.equal(response.request().headers()["x-project-room-auth"], "account");
       const command = response.request().postDataJSON();
-      const { event, duplicate: replayed } = await response.json();
+      const { event, duplicate: replayed, wakeDelivery } = await response.json();
       assert.equal(event.actorId, "owner");
       assert.equal(event.data.messageId, command.data.messageId);
       assert.equal(replayed, duplicate);
       assert.equal(command.type, "message.posted");
+      if (command.data.mentionPolicy === "literal") assert.deepEqual(wakeDelivery ?? [], []);
       return command.data;
     }
     const outbound = () => store.replyRequests.list(keys.owner, roomId, { direction: "outgoing" }).requests;
@@ -65,7 +66,7 @@ for (const width of [320, 1280]) {
       await audience.getByRole("button", { name, exact: true }).click();
       await audience.waitFor({ state: "hidden" });
     };
-    const roomEditor = owner.getByRole("textbox", { name: /Message (?:the )?room/i });
+    const roomEditor = owner.getByRole("textbox", { name: /^Message room / });
     const privateEditor = owner.getByRole("textbox", { name: "Message to Test producer", exact: true });
     const ownerChat = owner.getByRole("list", { name: "Room messages", exact: true });
 
@@ -74,14 +75,19 @@ for (const width of [320, 1280]) {
     assert.equal(await destination.innerText(), "In #general");
     assert.equal(await audience.count(), 0);
     assert.equal(await owner.getByRole("button", { name: "Private ask", exact: true }).count(), 0);
-    await roomEditor.fill(roomDraft);
+    await owner.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+    await owner.evaluate(text => globalThis.navigator.clipboard.writeText(text), roomDraft);
+    await roomEditor.press(process.platform === "darwin" ? "Meta+v" : "Control+v");
+    assert.equal(await roomEditor.inputValue(), roomDraft);
+    assert.equal(await owner.getByRole("listbox", { name: "Choose an agent to ask", exact: true }).count(), 0);
+    assert.equal(await owner.getByRole("button", { name: "Remove agent mention", exact: true }).count(), 0);
     const postToRoom = owner.getByRole("button", { name: "Post to room", exact: true });
-    assert.equal(await postToRoom.innerText(), "Post to room");
+    await postToRoom.locator("svg").waitFor();
     const roomButton = await postToRoom.boundingBox();
     await owner.screenshot({ path: `test-results/authenticated-audience-room-${width}.png` });
     await destination.press("Enter");
     await audience.waitFor();
-    assert.equal(await audience.getByRole("button").count(), 3);
+    assert.deepEqual(await audience.getByRole("button").allTextContents(), ["Room message", "Private ask"]);
     const roomOption = audience.getByRole("button", { name: "Room message", exact: true });
     assert.equal(await roomOption.getAttribute("aria-pressed"), "true");
     await roomOption.and(owner.locator(":focus")).waitFor();
@@ -102,10 +108,12 @@ for (const width of [320, 1280]) {
     assert.equal(await privateEditor.inputValue(), "");
     await privateEditor.fill(privateDraft);
     const sendToAgent = owner.getByRole("button", { name: "Send privately to Test producer", exact: true });
-    assert.equal(await sendToAgent.innerText(), "Send privately");
+    await sendToAgent.locator("svg").waitFor();
+    assert.equal(await sendToAgent.innerText(), "");
     const agentButton = await sendToAgent.boundingBox();
     assert.ok(roomButton && agentButton);
-    assert.ok(Math.abs(roomButton.x + roomButton.width - agentButton.x - agentButton.width) <= 1);
+    const roomRight = roomButton.x + roomButton.width, privateRight = agentButton.x + agentButton.width;
+    assert.ok(Math.abs(roomRight - privateRight) <= 1, `public and private Send right edges differ: ${roomRight} vs ${privateRight}`);
     await owner.screenshot({ path: `test-results/authenticated-audience-private-${width}.png` });
     await chooseDestination("Room message");
     await roomEditor.and(owner.locator(":focus")).waitFor();
@@ -120,6 +128,7 @@ for (const width of [320, 1280]) {
         publicPosts.push(route.request().postData());
         const response = await route.fetch();
         assert.ok(response.ok());
+        assert.deepEqual((await response.json()).wakeDelivery ?? [], []);
         if (publicPosts.length === 1) return route.abort("failed");
         await route.fulfill({ response });
       });
@@ -146,6 +155,8 @@ for (const width of [320, 1280]) {
       await owner.unroute(commands);
     }
     assert.equal(publicMessage.channelId, "general");
+    assert.equal(publicMessage.mentionPolicy, "literal");
+    assert.equal(publicMessage.sharedAgentId ?? null, null);
     assert.equal(publicMessage.toMemberId ?? null, null);
     assert.equal(publicMessage.requestKind ?? null, null);
     await ownerChat.getByText(roomDraft, { exact: true }).waitFor();

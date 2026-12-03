@@ -100,32 +100,49 @@ for (const width of [320, 1280]) {
     const audience = owner.getByRole("group", { name: "Message destination", exact: true });
     const timeline = page => page.getByRole("list", { name: "Room messages", exact: true });
     const ownerTimeline = timeline(owner), observerTimeline = timeline(observer);
-    const sharedMode = audience.getByRole("button", { name: "Ask in room", exact: true });
-    await destination.click();
-    await sharedMode.click();
-    await audience.waitFor({ state: "hidden" });
     assert.equal(await destination.innerText(), "In #general");
-    await owner.getByRole("button", { name: "Choose an agent", exact: true }).click();
-    await owner.getByRole("button", { name: targetLabel, exact: true }).click();
-    if (width === 320) {
-      const recipient = owner.getByRole("button", { name: `Change agent: ${targetLabel}`, exact: true });
-      const sharedLabel = await recipient.evaluate(button => {
-        const label = button.firstElementChild;
-        const range = globalThis.document.createRange();
-        range.selectNodeContents(label);
-        const lines = Array.from(range.getClientRects());
-        const bounds = button.getBoundingClientRect();
-        return { lines: lines.length, clipped: lines.some(line => line.left < bounds.left - 1 || line.right > bounds.right + 1
-          || line.top < bounds.top - 1 || line.bottom > bounds.bottom + 1), text: label.textContent };
-      });
-      assert.equal(sharedLabel.text, targetLabel);
-      assert.equal(sharedLabel.clipped, false);
-      assert.ok(sharedLabel.lines > 0 && sharedLabel.lines <= 3, `shared recipient fits in 3 lines: ${sharedLabel.lines}`);
-      await owner.screenshot({ path: "test-results/authenticated-destination-shared-agent-320.png" });
+    const editor = owner.getByRole("textbox", { name: /^Message room / });
+    const choices = owner.getByRole("listbox", { name: "Choose an agent to ask", exact: true });
+    const option = choices.getByRole("option", { name: targetLabel, exact: true });
+    const remove = owner.getByRole("button", { name: "Remove agent mention", exact: true });
+    await editor.pressSequentially("@review");
+    await choices.waitFor();
+    assert.equal(await choices.getByRole("option").count(), 2);
+    assert.equal(await owner.getByRole("button", { name: "Post to room", exact: true }).isDisabled(), true);
+    await editor.press("Escape");
+    await choices.waitFor({ state: "hidden" });
+    assert.equal(await editor.inputValue(), "@review");
+    await editor.and(owner.locator(":focus")).waitFor();
+    assert.equal(await remove.count(), 0);
+
+    async function chooseAgent() {
+      await editor.fill("");
+      await editor.pressSequentially("@review");
+      await option.click();
+      await choices.waitFor({ state: "hidden" });
+      await remove.waitFor();
+      await editor.and(owner.locator(":focus")).waitFor();
+      assert.equal((await editor.inputValue()).trim(), `@${targetLabel}`);
     }
-    await owner.getByRole("textbox", { name: `Message to ${targetLabel}`, exact: true }).fill(ask);
+    await chooseAgent();
+    await owner.keyboard.insertText(ask);
+    await remove.click();
+    await remove.waitFor({ state: "hidden" });
+    assert.equal((await editor.inputValue()).trim(), ask);
+    await owner.getByRole("button", { name: "Post to room", exact: true }).waitFor();
+    await chooseAgent();
+    await owner.keyboard.insertText(ask);
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     const send = owner.getByRole("button", { name: `Ask ${targetLabel} in room`, exact: true });
-    assert.equal(await send.innerText(), "Ask in room");
+    const sendBounds = await send.boundingBox();
+    const icon = await send.locator("svg").boundingBox();
+    assert.ok(sendBounds && icon && sendBounds.x >= 0 && sendBounds.x + sendBounds.width <= width + 1);
+    assert.ok(icon.x >= sendBounds.x && icon.x + icon.width <= sendBounds.x + sendBounds.width + 1);
+    assert.equal(await remove.getAttribute("title"), `Remove ${targetLabel}`);
+    assert.ok((await editor.inputValue()).startsWith(`@${targetLabel}`));
+    assert.equal(await editor.evaluate(input => input.scrollWidth <= input.clientWidth + 1
+      && input.scrollHeight <= input.clientHeight + 1), true, "the full mention and draft fit in the composer");
+    await owner.screenshot({ path: `test-results/authenticated-inline-shared-agent-${width}.png` });
     const isAsk = request => request.url() === commands && request.method() === "POST" &&
       request.postDataJSON()?.data?.body === ask;
     const observed = [];

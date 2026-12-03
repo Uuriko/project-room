@@ -743,7 +743,7 @@ const shapes = {
   [T.MEMBER_STATUS_UPDATED]: "memberId message",
   [T.NOTIFICATION_PREFERENCES_SET]: "preferences",
   [T.MEMBER_MUTE_SET]: "memberId muted",
-  [T.MESSAGE_POSTED]: `messageId body channelId workItemId replyToId toMemberId sharedAgentId packetId basisRevision allowOlderBasis alsoSendToChannel kind poll ${REPLY_FIELDS.join(" ")}`,
+  [T.MESSAGE_POSTED]: `messageId body channelId workItemId replyToId toMemberId sharedAgentId mentionPolicy packetId basisRevision allowOlderBasis alsoSendToChannel kind poll ${REPLY_FIELDS.join(" ")}`,
   [T.MESSAGE_EDITED]: "messageId body expectedMessageRevision",
   [T.MESSAGE_DELETED]: "messageId expectedMessageRevision reason",
   [T.REPLY_REQUEST_CANCELLED]: "requestMessageId expectedRequestRevision reason",
@@ -885,6 +885,11 @@ export function validateCommand(command) {
   if (Buffer.byteLength(JSON.stringify(command)) > commandLimit) fail(413, "too_large", "Command is too large");
   if (command.type === T.MESSAGE_POSTED) {
     try { replyPostMode(command.data); } catch (error) { fail(422, "invalid_command", error.message); }
+    if (Object.hasOwn(command.data, "mentionPolicy") && (command.data.mentionPolicy !== "literal"
+      || Object.keys(command.data).length !== 4 || !validId(command.data.messageId) || !validId(command.data.channelId)
+      || typeof command.data.body !== "string")) {
+      fail(422, "invalid_command", "Literal mentions are available on a public room message only");
+    }
     if (Object.hasOwn(command.data, "sharedAgentId") && (!validId(command.data.sharedAgentId)
       || Object.keys(command.data).some(key => !["messageId", "body", "channelId", "sharedAgentId", "replyToId"].includes(key))
       || !validId(command.data.messageId) || !validId(command.data.channelId)
@@ -1030,6 +1035,7 @@ const workSessionsNext = (roomId, sessions) => {
 // plan-squads: @squad/<name> also wakes agent members of the squad when db is passed.
 function agentWakeTargets(state, senderMemberId, data, db = null, roomId = "") {
   const members = state?.members ?? {};
+  if (data?.mentionPolicy === "literal") return new Map();
   if (data?.sharedAgentId) return new Map([[data.sharedAgentId, "mention"]]);
   const targets = new Map();
   const body = typeof data?.body === "string" ? data.body : "";
@@ -7340,6 +7346,9 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         (auth.member.kind !== "human" || !auth.account || auth.kind !== "session"))
         fail(403, "private_decision_forbidden", "Sign in as the designated decision maker");
       const sharedAgentId = command.type === T.MESSAGE_POSTED ? command.data.sharedAgentId : null;
+      const literalPost = command.type === T.MESSAGE_POSTED && command.data.mentionPolicy === "literal";
+      if (literalPost && (auth.kind !== "session" || auth.credentialScope !== "account-session" || auth.member.kind !== "human"))
+        fail(403, "literal_post_account_required", "Sign in to post to the room without addressing mentions");
       if (sharedAgentId && (auth.kind !== "session" || auth.credentialScope !== "account-session" || auth.member.kind !== "human"))
         fail(403, "shared_ask_account_required", "Sign in as a human to ask an agent in the room");
       const firstAck = command.type === T.REPLY_REQUEST_PROGRESSED
@@ -7873,7 +7882,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         // client's projection being fresh. Reply-based continuations stay
         // client-routed. Eligible posts and their derived run commit atomically;
         // storage failure rolls both back for an exact-command retry.
-        if (command.type === T.MESSAGE_POSTED && !command.data.toMemberId && !command.data.replyToId && !command.data.sharedAgentId)
+        if (command.type === T.MESSAGE_POSTED && !literalPost && !command.data.toMemberId && !command.data.replyToId && !command.data.sharedAgentId)
           invokeFromPlainPost(this, roomId, state, auth.member, command.data, command.data.messageId);
         if (incoming.type === T.MESSAGE_EDITED) {
           invalidateEditedAssistantInput(this.db, roomId, incoming.data.messageId, this.now());
@@ -7908,6 +7917,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       if (command.type === T.MESSAGE_POSTED) {
         recordReceiptSignal(this.db, { roomId, at: incoming.at, actorId: auth.member.id, body: command.data.body,
           eventId: incoming.id, journalSeq: sequence, toMemberId: command.data.toMemberId });
+      }
+      if (command.type === T.MESSAGE_POSTED && !literalPost) {
         const clarified = !requestMode && command.data.replyToId && Object.values(state.replyRequests ?? {}).find(request =>
           request.status === "open" && request.contextEventId === incoming.id && request.requesterId === auth.member.id
           && (!command.data.toMemberId || command.data.toMemberId === request.recipientId));
@@ -7968,7 +7979,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       // COMMS-02: trackMentions also returns the poster's mention warnings
       // (@handles whose target is ambiguous or unknown); they ride the response below.
       let mentionWarnings = null;
-      if (command.type === T.MESSAGE_POSTED) mentionWarnings = this.trackMentions(roomId, state, auth.member.id, command.data, incoming.id);
+      if (command.type === T.MESSAGE_POSTED && !literalPost) mentionWarnings = this.trackMentions(roomId, state, auth.member.id, command.data, incoming.id);
       // Attention: write-time activity fan-out (mention/reply/thread_reply).
       // Runs in the same transaction as the triggering event.
       // Never throws: a fan-out failure must not fail the command.
@@ -8063,7 +8074,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       // those repeats reuse the first verified read until the first write.
       reuseMemberAuthority: true,
       maxRecords: command.type === T.ROOM_PUBLIC_PAGE_SET && command.data.enabled === true || command.type === T.MEMBER_ADDED || command.type === T.MEMBER_ACCESS_CHANGED && command.data.active === true
-        || command.type === T.MESSAGE_POSTED && !command.data.sharedAgentId && typeof command.data.body === "string"
+        || command.type === T.MESSAGE_POSTED && !command.data.sharedAgentId && command.data.mentionPolicy !== "literal" && typeof command.data.body === "string"
         && command.data.body.includes("@") || command.privateDecisionReason?.includes("@") ? 1024
         : command.type === T.CHANNEL_CREATED || command.type === T.MESSAGE_POSTED || command.privateDecisionReason !== undefined ? 512 : 200
     }));

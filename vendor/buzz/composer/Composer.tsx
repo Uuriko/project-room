@@ -3,7 +3,7 @@ import "./composer.css";
 
 export type ComposerProps = {
   value: string;
-  onValueChange: (value: string) => void;
+  onValueChange: (value: string, event: Parameters<NonNullable<ComponentProps<"textarea">["onChange"]>>[0]) => void;
   onSubmit?: FormEventHandler<HTMLFormElement>;
   label?: string;
   placeholder?: string;
@@ -16,7 +16,8 @@ export type ComposerProps = {
   sendDisabled?: boolean;
   submitLabel?: string;
   submitText?: string;
-  textareaProps?: Pick<ComponentProps<"textarea">, "onKeyDown" | "aria-describedby" | "readOnly" | "name">;
+  textareaProps?: Pick<ComponentProps<"textarea">, "onKeyDown" | "aria-describedby" | "readOnly" | "name" |
+    "onSelect" | "onBlur" | "onCompositionStart" | "onPaste" | "aria-controls" | "aria-activedescendant" | "aria-autocomplete">;
   sending?: boolean;
   rows?: number;
 };
@@ -78,7 +79,7 @@ export function Composer({
         placeholder={placeholder}
         disabled={disabled}
         readOnly={sending || textareaProps?.readOnly}
-        onChange={(event) => onValueChange(event.target.value)}
+        onChange={(event) => onValueChange(event.target.value, event)}
       />
       {context ? <div className="buzz-composer-context">{context}</div> : null}
       <div className="buzz-composer-actions">

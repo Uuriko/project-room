@@ -987,7 +987,7 @@ components:
           description: Event type, e.g. message.posted, message.edited, message.deleted, message.pinned, message.unpinned, channel.created, channel.renamed, channel.archived, notifications.preferences_set, capabilities.advertised
         data:
           type: object
-          description: Event payload. For a signed-in human's shared agent ask, message.posted accepts messageId, body, channelId and one sharedAgentId. To continue their own public ask with the same agent, the requester also supplies the original ask's message ID in replyToId. The ask stays visible in the channel and only the selected agent is addressed. The service stamps the admitted event with sharedAgentPolicyVersion.
+          description: Event payload. For a signed-in human's shared agent ask, message.posted accepts messageId, body, channelId and one sharedAgentId. To continue their own public ask with the same agent, the requester also supplies the original ask's message ID in replyToId. The ask stays visible in the channel and only the selected agent is addressed. The service stamps the admitted event with sharedAgentPolicyVersion. For a plain public post, a signed-in human can send exactly messageId, body, channelId and mentionPolicy set to literal. The body stays visible and text resembling a mention creates no delivery or notification.
         privateDecisionReason:
           type: string
           maxLength: 4000

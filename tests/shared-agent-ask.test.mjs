@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { initialRoom } from "../server/bootstrap.mjs";
 import { readConversation, readMessageContext } from "../server/conversation-sync.mjs";
+import { callHostedStdioTool } from "../server/mcp-full-profile.mjs";
 import { readSharedAskAcknowledgments } from "../server/mention-receipts.mjs";
+import { deriveNotifications } from "../server/notifications.mjs";
+import { RoomAssistant } from "../server/room-assistant.mjs";
+import { createSquad } from "../server/squads.mjs";
 import { RoomStore } from "../server/store.mjs";
 import { event, EVENT_TYPES as T } from "../src/events.js";
 import { linkWithProof } from "./helpers/link-with-proof.mjs";
@@ -209,5 +213,76 @@ for (const representation of [null, "normalized-current-v1"]) {
     assert.throws(() => f.send({ id: "next-follow-up", type: T.MESSAGE_POSTED,
       data: { ...command.data, messageId: "next-follow-up" } }), { code: "shared_follow_up_unavailable" });
     assert.equal(f.send(command).duplicate, true);
+  });
+
+  test(`${label} literal public posts keep pasted mentions visible and without attention`, async t => {
+    const f = setup(t, representation);
+    createSquad(f.store, f.ownerKey, roomId, { name: "crew", memberIds: [otherId] });
+    const target = f.store.roomAuthority(roomId, { memberId: targetId }).members[targetId];
+    f.send({ id: "enable-coordinator", type: T.MEMBER_ACCESS_CHANGED, data: {
+      memberId: targetId, expectedMemberRevision: target.revision, active: true, permissions: ["accept_work"],
+    } }, f.ownerKey, null);
+    const assistant = new RoomAssistant(f.store);
+    assistant.apply(roomId, { action: "configure", requestId: "configure-literal-test", expectedRevision: 0,
+      name: "Room", coordinatorMemberId: targetId }, () => f.store.authenticate(f.ownerKey, roomId));
+    const pushed = [];
+    f.store.humanPush.notifyPosted = input => pushed.push(input.messageId);
+    const body = `@Room copied this text: <@${targetId}> @Observer @squad/crew`;
+    const command = { id: "literal-command", type: T.MESSAGE_POSTED, data: {
+      messageId: "literal-post", body, channelId: "general", mentionPolicy: "literal",
+    } };
+    assert.throws(() => f.send(command, f.ownerKey, null), { code: "literal_post_account_required" });
+    assert.throws(() => f.send(command, f.targetKey, null), { code: "literal_post_account_required" });
+    for (const extra of [{ mentionPolicy: "unknown" }, { sharedAgentId: targetId }, { toMemberId: targetId }, { replyToId: "other" }]) {
+      assert.throws(() => f.send({ ...command, data: { ...command.data, ...extra } }), { code: "invalid_command" });
+    }
+    const posted = f.send(command);
+    assert.deepEqual(posted.event.data, command.data);
+    assert.equal(posted.wakeDelivery, undefined);
+    assert.equal(posted.mentionWarnings, undefined);
+    assert.deepEqual(f.mentionRows(posted.event.id), []);
+    assert.deepEqual(f.wakes(targetId), []);
+    assert.deepEqual(f.wakes(otherId), []);
+    assert.deepEqual(pushed, []);
+    const activityRows = f.store.db.prepare("SELECT user_id AS memberId FROM activity_events WHERE room_id=? AND message_id=?");
+    const runs = f.store.db.prepare("SELECT json_extract(value,'$.sourceMessageId') AS messageId FROM room_assistant_runs WHERE room_id=?");
+    assert.deepEqual(activityRows.all(roomId, command.data.messageId), []);
+    assert.deepEqual(runs.all(roomId), []);
+    for (const [token, memberId] of [[f.targetKey, targetId], [f.observerKey, observerId], [f.otherKey, otherId]]) {
+      const context = readConversation(f.store, token, roomId, { messageId: command.data.messageId, resolveAddressing: true });
+      assert.equal(context.addressing.explicitlyMentioned, false);
+      const [message] = context.messages;
+      assert.equal(message.body, body);
+      assert.equal(message.mentionPolicy, "literal");
+      const member = f.store.roomAuthority(roomId, { memberId }).members[memberId];
+      assert.deepEqual(deriveNotifications({ events: [posted], state: { messages: [message] }, member }), []);
+    }
+    const digest = (await callHostedStdioTool(f.store, f.targetKey, "room_read_messages",
+      { roomId, after: posted.sequence - 1, limit: 1, view: "digest" })).value;
+    assert.deepEqual(digest.addressed, []);
+    assert.deepEqual(digest.others[0].items, [[posted.sequence, body, command.data.messageId]]);
+
+    const editedBody = `@Room updated: <@${otherId}> @(${targetId}) @Observer @squad/crew`;
+    const edited = f.send({ id: "edit-literal-post", type: T.MESSAGE_EDITED, data: {
+      messageId: command.data.messageId, body: editedBody, expectedMessageRevision: 0,
+    } });
+    const current = readConversation(f.store, f.otherKey, roomId, { messageId: command.data.messageId, resolveAddressing: true });
+    assert.equal(current.messages[0].body, editedBody);
+    assert.equal(current.messages[0].mentionPolicy, "literal");
+    assert.equal(current.addressing.explicitlyMentioned, false);
+    assert.deepEqual(f.mentionRows(edited.event.id), []);
+    assert.deepEqual(f.wakes(targetId), []);
+    assert.deepEqual(f.wakes(otherId), []);
+    assert.deepEqual(pushed, []);
+    assert.deepEqual(activityRows.all(roomId, command.data.messageId), []);
+    assert.deepEqual(runs.all(roomId), []);
+
+    const ordinary = f.send({ id: "unmarked-command", type: T.MESSAGE_POSTED,
+      data: { messageId: "unmarked-post", body: body.replace("@squad/crew", "@Bystander"), channelId: "general" } });
+    assert.deepEqual(f.mentionRows(ordinary.event.id).map(row => row.memberId), [otherId, observerId, targetId].sort());
+    assert.deepEqual(f.wakes(targetId).map(wake => wake.messageId), ["unmarked-post"]);
+    assert.deepEqual(f.wakes(otherId).map(wake => wake.messageId), ["unmarked-post"]);
+    assert.deepEqual(pushed, ["unmarked-post"]);
+    assert.deepEqual(runs.all(roomId).map(run => run.messageId), ["unmarked-post"]);
   });
 }

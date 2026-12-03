@@ -2,14 +2,16 @@
 // Never fetch parents/names here. Unknown reply targeting stays full context.
 export function headline(message) {
   const names = new Map((message.mentions ?? []).map(m => [m.memberId, m.displayName]));
-  const text = String(message.body ?? "")
-    .replace(/<@([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})>/g, (_, id) => `@${names.get(id) ?? "member"}`)
-    .replace(/\s+/gu, " ").trim();
+  const body = String(message.body ?? "");
+  const display = message.mentionPolicy === "literal" ? body
+    : body.replace(/<@([A-Za-z0-9][A-Za-z0-9_.:-]{0,127})>/g, (_, id) => `@${names.get(id) ?? "member"}`);
+  const text = display.replace(/\s+/gu, " ").trim();
   const points = Array.from(text);
   if (points.length <= 80) return text;
   return points.slice(0, 79).join("") + "…";
 }
 export function addressedReason(message, viewerId) {
+  if (message.mentionPolicy === "literal") return null;
   if (message.requestKind === "reply") return "request";
   // The viewer's own posts are context they already know. Show them as
   // headlines (expandable by exact sequence and messageId), never in full.

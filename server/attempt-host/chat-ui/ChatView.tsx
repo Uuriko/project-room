@@ -128,6 +128,7 @@ function Composer({ agent, host, distinguishHost, sendContext, composerTool, rec
     <summary>{sendContext.audience} · {sendContext.baseRef}</summary>
     <span>{checkout}</span>
   </details> : context;
+  const iconOnly = compact && (replyInRoom || privateAsk);
   return <BuzzComposer
     value={draft}
     label={replyInRoom && !sharedAsk ? "Message reply in room" : roomTitle ? `Message room ${roomTitle}` : `Message to ${label}`}
@@ -136,7 +137,7 @@ function Composer({ agent, host, distinguishHost, sendContext, composerTool, rec
     placeholder={placeholder}
     context={compact ? undefined : context}
     tools={composerTool ?? (compact && scope)}
-    submitText={replyInRoom ? "Send" : roomTitle ? "Post to room" : sharedAsk ? "Ask in room"
+    submitText={iconOnly ? undefined : replyInRoom ? "Send" : roomTitle ? "Post to room" : sharedAsk ? "Ask in room"
       : privateAsk ? "Send privately" : compact ? "Send" : undefined}
     trailingTool={roomTitle ? undefined : recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}

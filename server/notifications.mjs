@@ -78,6 +78,7 @@ export function deriveNotifications({ events, state, member, mutedThreadIds = nu
       continue;
     }
     if (event.type === T.MESSAGE_POSTED) {
+      if (event.data.mentionPolicy === "literal") continue;
       const messageId = event.data.messageId || event.id;
       const current = messages.get(messageId);
       if (current?.deletedAt) continue; // A tombstone hides the item with the body.

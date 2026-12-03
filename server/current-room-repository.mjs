@@ -790,7 +790,7 @@ function commandContextFromHead(store,roomId,command,head,b,{readMessage,readWor
   // Mention labels include display/identity aliases and longest-match ties.
   // Only that semantic path needs the full roster; never infer its actor from
   // caller-supplied command fields. Live and durable replay pass trusted actors.
-  const fullRoster=command.type==='message.posted'&&!command.data.sharedAgentId&&typeof command.data.body==='string'&&command.data.body.includes('@');
+  const fullRoster=command.type==='message.posted'&&!command.data.sharedAgentId&&command.data.mentionPolicy!=='literal'&&typeof command.data.body==='string'&&command.data.body.includes('@');
   const state=emptyRoomState();
   state.members=fullRoster?currentAuthorityFromHead(db,roomId,head,b).members:currentMemberAuthorityFromHead(db,roomId,head,b,actorId).members;
   const keys=db.prepare("SELECT domain,record_key FROM current_room_record_proofs WHERE room_id=? AND domain IN ('metadata','shape') AND present=1 ORDER BY domain,record_key LIMIT 33").all(roomId);
