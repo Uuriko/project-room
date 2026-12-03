@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { AccountClient } from "../../../src/account-client.js";
 import { draftCommand, draftRefused, RoomClient } from "../../../src/client.js";
 import { draftRecoveryScope } from "../../../src/conversation.js";
@@ -17,6 +17,11 @@ type MessageCommand = { id: string; type: "message.posted"; data: MessageData &
   ({ requestKind?: never; toMemberId?: never; sharedAgentId?: string; replyToId?: string }
    | { toMemberId: string; replyToId: null; requestKind: "reply"; sharedAgentId?: never }) };
 type Audience = "room" | "shared" | "agent";
+const destinations = [
+  { value: "room", option: "Room message", label: "In #general" },
+  { value: "shared", option: "Ask in room", label: "In #general" },
+  { value: "agent", option: "Private ask", label: "Private" },
+] as const;
 type View = {
   title: string; agents: ChatAgent[]; scope: string; canSend: boolean; sequence: number;
   name: ReturnType<typeof createMemberDisplayNames>;
@@ -45,6 +50,50 @@ function savePending(key: string, command?: MessageCommand) {
     if (command) sessionStorage.setItem(key, JSON.stringify(command));
     else sessionStorage.removeItem(key);
   } catch { /* Keep the original command in memory when storage is unavailable. */ }
+}
+
+function DestinationControl({ audience, disabled, onChoose }: {
+  audience: Audience; disabled?: boolean; onChoose: (next: Audience) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const selected = useRef<HTMLButtonElement>(null);
+  const active = destinations.find(option => option.value === audience)!;
+  const expanded = open && !disabled;
+
+  useLayoutEffect(() => {
+    if (expanded) selected.current?.focus({ preventScroll: true });
+  }, [expanded]);
+
+  return <div className="room-composer-destination"
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}
+    onKeyDown={event => {
+      if (!expanded || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus({ preventScroll: true });
+    }}>
+    <button ref={trigger} type="button" className="room-destination-trigger"
+      aria-label="Message destination" aria-describedby={`${id}-current`}
+      aria-expanded={expanded} aria-controls={expanded ? id : undefined} disabled={disabled}
+      onClick={() => setOpen(value => !value)}>
+      <span id={`${id}-current`}>{active.label}</span>
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+      </svg>
+    </button>
+    {expanded && <div id={id} className="room-destination-options" role="group" aria-label="Message destination">
+      {destinations.map(({ value, option }) => <button key={value} type="button"
+        ref={value === audience ? selected : undefined} aria-pressed={value === audience}
+        onClick={() => { setOpen(false); onChoose(value); }}>
+        {option}
+      </button>)}
+    </div>}
+  </div>;
 }
 
 export function AuthenticatedComposer({ roomId, requestId, result, onSelectRequest, onSelectResult }: {
@@ -133,7 +182,12 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
   }
 
   function chooseAudience(next: Audience) {
-    if (busy.current || pending || audience === next) return;
+    if (busy.current || pending) return;
+    if (audience === next) {
+      workspace.current?.querySelector<HTMLElement>("[data-active-audience] textarea, [data-active-audience] [tabindex='-1']")
+        ?.focus({ preventScroll: true });
+      return;
+    }
     focusAudience.current = true;
     setAudience(next);
   }
@@ -262,6 +316,7 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       ? result ? "Sign in to open this result." : requestId ? "Sign in to open this request." : status : status}</p>
     <a href={standardResult || standardRoom}>Open Room</a>
   </main>;
+  const destination = <DestinationControl audience={audience} disabled={posting || Boolean(pending)} onChoose={chooseAudience} />;
 
   return <main className="room-live-workspace">
     <header className="room-live-header" data-private={Boolean(requestId || result)}>
@@ -294,15 +349,8 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
         <RoomTimeline client={client} sequence={view.sequence} name={view.name} visible={!requestId && !result} onReply={openReply}
           replyUnavailable={!view.canSend || posting || Boolean(pending || replySource)} />
         <div className="room-live-composer room-authenticated-request">
-          <div className="room-composer-audience" role="group" aria-label="Message audience" hidden={Boolean(replySource || pending?.data.replyToId)}>
-            <button type="button" aria-pressed={audience === "room"} disabled={posting || Boolean(pending)}
-              onClick={() => chooseAudience("room")}>Room</button>
-            <button type="button" aria-pressed={audience === "shared"} disabled={posting || Boolean(pending)}
-              onClick={() => chooseAudience("shared")}>Ask in room</button>
-            <button type="button" aria-pressed={audience === "agent"} disabled={posting || Boolean(pending)}
-              onClick={() => chooseAudience("agent")}>Private ask</button>
-          </div>
           {pending ? <section className="room-chat-task" aria-label={pending.data.toMemberId ? "Unconfirmed request" : "Unconfirmed room message"}>
+            {!pending.data.replyToId && destination}
             <p role="status">{pending.data.toMemberId ? `Send to ${view.name(pending.data.toMemberId)} is unconfirmed.`
               : pending.data.sharedAgentId ? `Your room ask for ${view.name(pending.data.sharedAgentId)} may have been posted.`
               : pending.data.replyToId ? "Your room reply may have been posted."
@@ -316,22 +364,22 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
             <div hidden={Boolean(replySource) || audience !== "room"} data-room-message-composer
               data-active-audience={!replySource && audience === "room" ? "" : undefined}>
               <ChatView task={null} roomTitle={view.title} draftScope={roomDraftScope(view.scope)}
-                sendContext={{ audience: "In #general" }} placeholder={`Message ${view.title}…`} compact
+                composerTool={destination} placeholder={`Message ${view.title}…`} compact
                 canSend={view.canSend} onSend={sendRoomMessage} onOpen={() => {}} />
             </div>
             <div hidden={Boolean(replySource) || audience !== "shared"}
               data-active-audience={!replySource && audience === "shared" ? "" : undefined}>
               {view.agents.length ? <ChatView task={null} agents={view.agents} sharedAsk
-                draftScope={sharedDraftScope(view.scope)} placeholder="Ask in this room…" compact
+                composerTool={destination} draftScope={sharedDraftScope(view.scope)} placeholder="Ask in this room…" compact
                 canSend={view.canSend} onSend={sendSharedAsk} onOpen={() => {}} />
-                : <p role="status" tabIndex={-1}>No agents available in this room.</p>}
+                : <>{destination}<p role="status" tabIndex={-1}>No agents available in this room.</p></>}
             </div>
             <div hidden={Boolean(replySource) || audience !== "agent"}
               data-active-audience={!replySource && audience === "agent" ? "" : undefined}>
-              {view.agents.length ? <ChatView task={null} agents={view.agents}
-                draftScope={view.scope} sendContext={{ audience: "Private" }} placeholder="Ask an agent…" compact
+              {view.agents.length ? <ChatView task={null} agents={view.agents} privateAsk
+                composerTool={destination} draftScope={view.scope} placeholder="Ask privately…" compact
                 canSend={view.canSend} onSend={sendRequest} onOpen={() => {}} />
-                : <p role="status" tabIndex={-1}>No agents available in this room.</p>}
+                : <>{destination}<p role="status" tabIndex={-1}>No agents available in this room.</p></>}
             </div>
             {replySource && <section className="room-reply-composer" data-active-audience data-room-message-composer
               aria-label="Reply in #general" onKeyDown={event => {

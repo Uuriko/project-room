@@ -37,11 +37,13 @@ type ChatViewProps = {
   agents?: readonly ChatAgent[];
   defaultSeatId?: string;
   sendContext?: ChatSendContext;
+  composerTool?: ReactNode;
   draftScope?: string;
   placeholder?: string;
   roomTitle?: string;
   replyInRoom?: boolean;
   sharedAsk?: boolean;
+  privateAsk?: boolean;
   compact?: boolean;
   canSend?: boolean;
   onSend: (message: string, seatId?: string) => void | Promise<void>;
@@ -77,11 +79,12 @@ function saveTabValue(key: string, draft: string) {
 const chatDraftKey = (scope: string, seatId: string) => JSON.stringify(["room-chat-draft", scope, seatId]);
 export function clearChatDraft(scope: string, seatId: string) { saveTabValue(chatDraftKey(scope, seatId), ""); }
 
-function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, roomTitle, replyInRoom, sharedAsk, compact, onDraftChange, onSend }: {
+function Composer({ agent, host, distinguishHost, sendContext, composerTool, recipientControl, initialDraft, canSend, unavailable, placeholder, roomTitle, replyInRoom, sharedAsk, privateAsk, compact, onDraftChange, onSend }: {
   agent: string;
   host?: string;
   distinguishHost: boolean;
   sendContext?: ChatSendContext;
+  composerTool?: ReactNode;
   recipientControl?: ReactNode;
   initialDraft: string;
   canSend: boolean;
@@ -90,6 +93,7 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   roomTitle?: string;
   replyInRoom?: boolean;
   sharedAsk?: boolean;
+  privateAsk?: boolean;
   compact?: boolean;
   onDraftChange: (draft: string) => void;
   onSend: ChatViewProps["onSend"];
@@ -127,11 +131,13 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   return <BuzzComposer
     value={draft}
     label={replyInRoom ? "Message reply in room" : roomTitle ? `Message room ${roomTitle}` : `Message to ${label}`}
-    submitLabel={replyInRoom ? "Post reply" : roomTitle ? "Post to room" : sharedAsk ? `Ask ${label} in room` : `Send to ${label}`}
+    submitLabel={replyInRoom ? "Post reply" : roomTitle ? "Post to room" : sharedAsk ? `Ask ${label} in room`
+      : privateAsk ? `Send privately to ${label}` : `Send to ${label}`}
     placeholder={placeholder}
     context={compact ? undefined : context}
-    tools={compact && scope}
-    submitText={replyInRoom ? "Post reply" : roomTitle ? "Post to room" : sharedAsk ? "Ask in room" : compact ? "Send" : undefined}
+    tools={composerTool ?? (compact && scope)}
+    submitText={replyInRoom ? "Post reply" : roomTitle ? "Post to room" : sharedAsk ? "Ask in room"
+      : privateAsk ? "Send privately" : compact ? "Send" : undefined}
     trailingTool={roomTitle ? undefined : recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}
     sendDisabled={!canSend}
@@ -244,12 +250,14 @@ function ChatConversation({
   agents,
   defaultSeatId,
   sendContext,
+  composerTool,
   draftScope,
   canSend = task === null,
   placeholder,
   roomTitle,
   replyInRoom,
   sharedAsk,
+  privateAsk,
   compact,
   onSend,
   onOpen,
@@ -344,6 +352,7 @@ function ChatConversation({
         host={selectedHost}
         distinguishHost={(agents?.length ?? 0) > 1}
         sendContext={sendContext}
+        composerTool={composerTool}
         recipientControl={!task && agents && agents.length > 0 && (agents.length > 1 || recipientUnavailable) ?
           <AgentPicker agents={agents} selectedSeat={requestedSeat} disabled={pickerLocked}
             onRestoreDraft={restoreDraft} onSelect={selectRecipient} /> : undefined}
@@ -353,6 +362,7 @@ function ChatConversation({
         roomTitle={roomTitle}
         replyInRoom={replyInRoom}
         sharedAsk={sharedAsk}
+        privateAsk={privateAsk}
         compact={compact}
         canSend={canSend && !recipientUnavailable}
         unavailable={!task && recipientUnavailable

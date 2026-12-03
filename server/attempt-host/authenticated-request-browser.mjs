@@ -188,7 +188,11 @@ test("the authenticated composer preserves a lost send and retries the exact nam
     window.reportPreviewCspViolation(event.violatedDirective);
   }));
   await page.goto(`${origin}/request-preview/?room=${roomId}`);
-  await page.getByRole("button", { name: "Private ask", exact: true }).click();
+  const destination = page.getByRole("button", { name: "Message destination", exact: true });
+  const audiences = page.getByRole("group", { name: "Message destination", exact: true });
+  await destination.click();
+  await audiences.getByRole("button", { name: "Private ask", exact: true }).click();
+  await audiences.waitFor({ state: "hidden" });
   const editor = page.getByRole("textbox", { name: "Message to an agent" });
   const draft = "Check the exact parser revision and cite what changed.";
   await editor.fill(draft);
@@ -198,12 +202,24 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   assert.equal(await target.inputValue(), draft);
   assert.equal(await target.evaluate(node => document.activeElement === node), true);
   assert.equal(await target.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true);
-  const privacy = page.getByText("Private", { exact: true });
-  await privacy.waitFor();
-  const send = page.getByRole("button", { name: "Send to Review agent (review-linux)", exact: true });
+  assert.equal(await destination.innerText(), "Private");
+  const recipient = page.getByRole("button", { name: "Change agent: Review agent (review-linux)", exact: true });
+  const privateLabel = await recipient.evaluate(button => {
+    const label = button.firstElementChild;
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const lines = Array.from(range.getClientRects());
+    const bounds = button.getBoundingClientRect();
+    return { lines: lines.length, clipped: lines.some(line => line.left < bounds.left - 1 || line.right > bounds.right + 1
+      || line.top < bounds.top - 1 || line.bottom > bounds.bottom + 1), text: label.textContent };
+  });
+  assert.equal(privateLabel.text, "Review agent (review-linux)");
+  assert.equal(privateLabel.clipped, false);
+  assert.ok(privateLabel.lines > 0 && privateLabel.lines <= 3, `private recipient fits in 3 lines: ${privateLabel.lines}`);
+  const send = page.getByRole("button", { name: "Send privately to Review agent (review-linux)", exact: true });
   const sendBounds = await send.boundingBox();
   assert.ok(sendBounds && sendBounds.x >= 0 && sendBounds.x + sendBounds.width <= 320);
-  assert.equal(await send.textContent(), "Send");
+  assert.equal(await send.textContent(), "Send privately");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   await page.screenshot({ path: "test-results/authenticated-compose-320.png" });
   const posts = [];
@@ -220,6 +236,7 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   await target.press("Enter");
   const retry = page.getByRole("button", { name: "Retry original request" });
   await retry.waitFor();
+  assert.equal(await destination.isEnabled(), false);
   assert.equal(await page.getByRole("textbox").count(), 0, "uncertain send stays pinned to its original draft and recipient");
   assert.equal(posts[0]?.data.toMemberId, namesakes[0]);
   assert.equal(posts[0]?.data.replyToId, null);

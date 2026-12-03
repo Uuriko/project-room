@@ -57,37 +57,57 @@ for (const width of [320, 1280]) {
     const outbound = () => store.replyRequests.list(keys.owner, roomId, { direction: "outgoing" }).requests;
 
     const owner = await signIn("owner");
-    const audience = owner.getByRole("group", { name: "Message audience", exact: true });
-    const room = audience.getByRole("button", { name: "Room", exact: true });
+    const destination = owner.getByRole("button", { name: "Message destination", exact: true });
+    const audience = owner.getByRole("group", { name: "Message destination", exact: true });
     const agent = audience.getByRole("button", { name: "Private ask", exact: true });
+    const chooseDestination = async name => {
+      await destination.click();
+      await audience.getByRole("button", { name, exact: true }).click();
+      await audience.waitFor({ state: "hidden" });
+    };
     const roomEditor = owner.getByRole("textbox", { name: /Message (?:the )?room/i });
     const privateEditor = owner.getByRole("textbox", { name: "Message to Test producer", exact: true });
     const ownerChat = owner.getByRole("list", { name: "Room messages", exact: true });
 
     // A signed-in room opens in the public audience even when the room has agents.
     await roomEditor.waitFor();
-    assert.equal(await room.getAttribute("aria-pressed"), "true");
-    assert.equal(await agent.getAttribute("aria-pressed"), "false");
+    assert.equal(await destination.innerText(), "In #general");
+    assert.equal(await audience.count(), 0);
+    assert.equal(await owner.getByRole("button", { name: "Private ask", exact: true }).count(), 0);
     await roomEditor.fill(roomDraft);
     const postToRoom = owner.getByRole("button", { name: "Post to room", exact: true });
     assert.equal(await postToRoom.innerText(), "Post to room");
-    await owner.getByText("In #general", { exact: true }).waitFor();
     const roomButton = await postToRoom.boundingBox();
     await owner.screenshot({ path: `test-results/authenticated-audience-room-${width}.png` });
-    await agent.click();
-    assert.equal(await room.getAttribute("aria-pressed"), "false");
-    assert.equal(await agent.getAttribute("aria-pressed"), "true");
+    await destination.press("Enter");
+    await audience.waitFor();
+    assert.equal(await audience.getByRole("button").count(), 3);
+    const roomOption = audience.getByRole("button", { name: "Room message", exact: true });
+    assert.equal(await roomOption.getAttribute("aria-pressed"), "true");
+    await roomOption.and(owner.locator(":focus")).waitFor();
+    const menuBounds = await audience.boundingBox();
+    assert.ok(menuBounds && menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= width + 1);
+    await owner.screenshot({ path: `test-results/authenticated-destination-options-${width}.png` });
+    await agent.focus();
+    await owner.keyboard.press("Escape");
+    await audience.waitFor({ state: "hidden" });
+    await destination.and(owner.locator(":focus")).waitFor();
+    assert.equal(await roomEditor.inputValue(), roomDraft);
+    assert.equal(await destination.innerText(), "In #general");
+    await chooseDestination("Private ask");
+    assert.equal(await destination.innerText(), "Private");
+    await owner.getByRole("textbox", { name: "Message to an agent", exact: true }).and(owner.locator(":focus")).waitFor();
     await owner.getByRole("button", { name: "Choose an agent", exact: true }).click();
     await owner.getByRole("button", { name: "Test producer", exact: true }).click();
     assert.equal(await privateEditor.inputValue(), "");
     await privateEditor.fill(privateDraft);
-    const sendToAgent = owner.getByRole("button", { name: "Send to Test producer", exact: true });
-    assert.equal(await sendToAgent.innerText(), "Send");
+    const sendToAgent = owner.getByRole("button", { name: "Send privately to Test producer", exact: true });
+    assert.equal(await sendToAgent.innerText(), "Send privately");
     const agentButton = await sendToAgent.boundingBox();
     assert.ok(roomButton && agentButton);
     assert.ok(Math.abs(roomButton.x + roomButton.width - agentButton.x - agentButton.width) <= 1);
     await owner.screenshot({ path: `test-results/authenticated-audience-private-${width}.png` });
-    await room.click();
+    await chooseDestination("Room message");
     await roomEditor.and(owner.locator(":focus")).waitFor();
     assert.equal(await roomEditor.inputValue(), roomDraft);
     assert.equal(await privateEditor.count(), 0);
@@ -112,11 +132,13 @@ for (const width of [320, 1280]) {
     } else {
       const retry = owner.getByRole("button", { name: "Retry original message", exact: true });
       await retry.waitFor();
-      assert.equal(await agent.isEnabled(), false, "an uncertain room post stays bound to its original audience");
+      assert.equal(await destination.isEnabled(), false, "an uncertain room post stays bound to its original audience");
+      assert.equal(await destination.innerText(), "In #general");
+      assert.equal(await audience.count(), 0);
       await owner.reload();
       await retry.waitFor();
-      assert.equal(await room.getAttribute("aria-pressed"), "true");
-      assert.equal(await agent.isEnabled(), false);
+      assert.equal(await destination.isEnabled(), false);
+      assert.equal(await audience.count(), 0);
       const repeated = posted(owner, roomDraft);
       await retry.click();
       publicMessage = await messageCommand(await repeated, true);
@@ -132,10 +154,10 @@ for (const width of [320, 1280]) {
     assert.deepEqual(outbound(), [], "a typed agent name in room chat does not create a formal request");
 
     // Returning to the private mode restores only the selected agent's draft.
-    await agent.click();
+    await chooseDestination("Private ask");
     await privateEditor.and(owner.locator(":focus")).waitFor();
     assert.equal(await privateEditor.inputValue(), privateDraft);
-    await owner.getByText("Private", { exact: true }).waitFor();
+    assert.equal(await destination.innerText(), "Private");
     const privateResponse = posted(owner, privateDraft);
     await sendToAgent.click();
     const privateMessage = await messageCommand(await privateResponse);
@@ -151,7 +173,7 @@ for (const width of [320, 1280]) {
       { code: "message_not_found" });
 
     await owner.getByRole("button", { name: "Back to room", exact: true }).click();
-    await room.click();
+    await chooseDestination("Room message");
     assert.equal(await roomEditor.inputValue(), "");
     assert.equal(await ownerChat.getByText(privateDraft, { exact: true }).count(), 0);
     const guest = await signIn("guest");

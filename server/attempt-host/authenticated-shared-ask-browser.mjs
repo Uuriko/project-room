@@ -96,13 +96,33 @@ for (const width of [320, 1280]) {
 
     const owner = await signIn("owner");
     const observer = await signIn("guest");
-    const audience = owner.getByRole("group", { name: "Message audience", exact: true });
+    const destination = owner.getByRole("button", { name: "Message destination", exact: true });
+    const audience = owner.getByRole("group", { name: "Message destination", exact: true });
     const timeline = page => page.getByRole("list", { name: "Room messages", exact: true });
     const ownerTimeline = timeline(owner), observerTimeline = timeline(observer);
     const sharedMode = audience.getByRole("button", { name: "Ask in room", exact: true });
+    await destination.click();
     await sharedMode.click();
+    await audience.waitFor({ state: "hidden" });
+    assert.equal(await destination.innerText(), "In #general");
     await owner.getByRole("button", { name: "Choose an agent", exact: true }).click();
     await owner.getByRole("button", { name: targetLabel, exact: true }).click();
+    if (width === 320) {
+      const recipient = owner.getByRole("button", { name: `Change agent: ${targetLabel}`, exact: true });
+      const sharedLabel = await recipient.evaluate(button => {
+        const label = button.firstElementChild;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const lines = Array.from(range.getClientRects());
+        const bounds = button.getBoundingClientRect();
+        return { lines: lines.length, clipped: lines.some(line => line.left < bounds.left - 1 || line.right > bounds.right + 1
+          || line.top < bounds.top - 1 || line.bottom > bounds.bottom + 1), text: label.textContent };
+      });
+      assert.equal(sharedLabel.text, targetLabel);
+      assert.equal(sharedLabel.clipped, false);
+      assert.ok(sharedLabel.lines > 0 && sharedLabel.lines <= 3, `shared recipient fits in 3 lines: ${sharedLabel.lines}`);
+      await owner.screenshot({ path: "test-results/authenticated-destination-shared-agent-320.png" });
+    }
     await owner.getByRole("textbox", { name: `Message to ${targetLabel}`, exact: true }).fill(ask);
     const send = owner.getByRole("button", { name: `Ask ${targetLabel} in room`, exact: true });
     assert.equal(await send.innerText(), "Ask in room");
@@ -132,8 +152,9 @@ for (const width of [320, 1280]) {
         await retry.waitFor();
         await pending.getByText(`Your room ask for ${targetLabel} may have been posted.`, { exact: true }).waitFor();
         await pending.getByText(ask, { exact: true }).waitFor();
-        assert.equal(await sharedMode.getAttribute("aria-pressed"), "true");
-        for (const button of await audience.getByRole("button").all()) assert.equal(await button.isEnabled(), false);
+        assert.equal(await destination.isEnabled(), false);
+        assert.equal(await destination.innerText(), "In #general");
+        assert.equal(await audience.count(), 0);
       };
       await verifyPinned();
       original = observed[0].receipt;
