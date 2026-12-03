@@ -76,7 +76,7 @@ export async function startChatFirstFixture({
   const git = async (...args) => (await run("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: repo })).stdout.trim();
   const childEnv = { ...process.env };
   delete childEnv.NODE_TEST_CONTEXT;
-  const test = () => run(process.execPath, ["--test", "--test-reporter=tap", testName], { cwd: repo, env: childEnv });
+  const runFixtureTests = () => run(process.execPath, ["--test", "--test-reporter=tap", testName], { cwd: repo, env: childEnv });
   async function commit(subject) {
     await git("add", "--", target, testName);
     await git("-c", "user.name=Room Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", subject);
@@ -89,7 +89,7 @@ export async function startChatFirstFixture({
     await git("init", "-q");
     await writeFile(join(repo, target), seed);
     await writeFile(join(repo, testName), testSeed);
-    await assert.rejects(test(), error => error.code === 1 && error.stdout.includes("not ok"));
+    await assert.rejects(runFixtureTests(), error => error.code === 1 && error.stdout.includes("not ok"));
     const base = await commit("Seed quantity parser");
     store.initialize(initialRoom(roomId));
     const owner = store.issueAccessKey(roomId, "owner");
@@ -155,7 +155,7 @@ export async function startChatFirstFixture({
       assert.equal(await readFile(join(repo, testName), "utf8"), expectedTest);
       const revision = await commit(variant === 1 ? "Reject blank quantities" : "Reject missing quantities");
       const tree = await git("rev-parse", revision + "^{tree}");
-      const { stdout } = await test();
+      const { stdout } = await runFixtureTests();
       assert.equal(await git("status", "--porcelain"), "");
       assert.equal(await git("rev-parse", "HEAD"), revision);
       const paths = (await git("diff", "--name-only", base, revision)).split("\n").filter(Boolean);

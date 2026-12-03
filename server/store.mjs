@@ -8697,7 +8697,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
     const chips = new Map();
     const authored = [];
     const received = [];
-    for (const event of events) (event.actorId === viewerId ? authored : received).push(event.id);
+    for (const messageEvent of events) (messageEvent.actorId === viewerId ? authored : received).push(messageEvent.id);
     for (const [eventIds, memberId] of [[authored, null], [received, viewerId]]) {
       const scope = memberId === null ? "" : " AND mentioned_member_id=?";
       const scopeArgs = memberId === null ? [] : [memberId];
