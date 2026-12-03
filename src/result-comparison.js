@@ -3,7 +3,7 @@ import { diffResultLines, diffResultSummary } from "./workflow.js";
 import { uiText } from "./strings.js";
 
 // Vibestack's MIT context window retains every change and three adjacent
-// operations on either side. See third_party/vibestack-result-context/UPSTREAM.md.
+// operations on either side. The donor's UPSTREAM.md records the source.
 function renderComparisonRows(rows, esc) {
   const near = rows.map((_, index) => rows.slice(Math.max(0, index - 3), index + 4).some(row => row.type !== "same"));
   return rows.flatMap((row, index) => {
@@ -33,7 +33,7 @@ export function createResultComparison({ client, getState, esc }) {
     for (const [box, comparison] of resultComparisons) {
       if (!comparison.owns()) { clearResultComparison(box); continue; }
       if ([comparison.currentId, comparison.previousId].some(id => getState()?.messages.find(message => message.id === id)?.deletedAt)) {
-        const restoreFocus = box.contains(document.activeElement);
+        const restoreFocus = box.contains(box.ownerDocument.activeElement);
         clearResultComparison(box);
         box.textContent = uiText("result.comparisonWithdrawn"); box.hidden = false;
         if (restoreFocus) {

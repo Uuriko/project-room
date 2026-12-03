@@ -221,9 +221,11 @@ for (const width of [390, 1280]) {
     const roomEditor = observer.getByRole("textbox", { name: /Message (?:the )?room/i });
     await roomEditor.fill(roomDraft);
     await roomEditor.evaluate((node, range) => node.setSelectionRange(range.start, range.end, range.direction), selection);
+    // Safari on macOS uses Option-Tab to visit every focusable control.
+    const nextControl = process.platform === "darwin" && process.env.ROOM_REPLY_BROWSER === "webkit" ? "Alt+Tab" : "Tab";
     const firstReply = first.getByRole("button", { name: "Reply", exact: true });
     await firstReply.focus();
-    await observer.keyboard.press("Tab");
+    await observer.keyboard.press(nextControl);
     await firstSummary.and(observer.locator(":focus")).waitFor();
     await observer.keyboard.press("Enter");
     if (desktop) {
@@ -255,7 +257,7 @@ for (const width of [390, 1280]) {
       assert.deepEqual(axe.violations.map(violation => violation.id), []);
       await observer.screenshot({ path: "test-results/authenticated-shared-replies-pane-1280.png" });
 
-      await observer.keyboard.press("Tab");
+      await observer.keyboard.press(nextControl);
       await thread.and(observer.locator(":focus")).waitFor();
       await observer.keyboard.press("Escape");
       await panel.waitFor({ state: "hidden" });
