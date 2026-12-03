@@ -3,10 +3,12 @@ import type { RoomClient } from "../../../src/client.js";
 
 type Message = { id: string; body: string; authorId: string; createdAt: string; deletedAt?: string;
   sharedAgentId?: string; replyToId?: string; toMemberId?: string };
+export type ReplySource = Pick<Message, "id" | "body" | "authorId">;
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
-export function RoomTimeline({ client, sequence, name }: {
+export function RoomTimeline({ client, sequence, name, onReply, replyUnavailable }: {
   client: RoomClient; sequence: number; name: (id: string) => string;
+  onReply: (source: ReplySource) => void; replyUnavailable: boolean;
 }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -34,12 +36,12 @@ export function RoomTimeline({ client, sequence, name }: {
     }
   }, [messages]);
 
-  const asks = new Map(messages?.filter(message => message.sharedAgentId).map(message => [message.id, message.sharedAgentId]));
+  const asks = new Set(messages?.filter(message => message.sharedAgentId).map(message => message.id));
   const replies = new Map<string, Message[]>();
   const attached = new Set<string>();
   for (const message of messages ?? []) {
     const parent = message.replyToId;
-    if (!parent || asks.get(parent) !== message.authorId) continue;
+    if (!parent || !asks.has(parent)) continue;
     const thread = replies.get(parent) ?? [];
     thread.push(message);
     replies.set(parent, thread);
@@ -56,9 +58,14 @@ export function RoomTimeline({ client, sequence, name }: {
         <header><strong>{name(message.authorId)}</strong><time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time></header>
         <p>{message.body}</p>
         {message.sharedAgentId && <div className="room-shared-ask">
-          <span>Asked {name(message.sharedAgentId)}</span>
+          <div className="room-shared-actions">
+            <span>Asked {name(message.sharedAgentId)}</span>
+            <button type="button" data-room-reply={message.id} aria-disabled={replyUnavailable || undefined}
+              onClick={() => { if (!replyUnavailable) onReply(message); }}>Reply</button>
+          </div>
           {replies.get(message.id)?.map(reply => <div key={reply.id} className="room-shared-reply">
-            <header><strong>Reply from {name(reply.authorId)}</strong><time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
+            <header><strong>{reply.authorId === message.sharedAgentId ? "Reply from " : ""}{name(reply.authorId)}</strong>
+              <time dateTime={reply.createdAt}>{time.format(new Date(reply.createdAt))}</time></header>
             <p>{reply.body}</p>
           </div>)}
         </div>}
