@@ -4,6 +4,7 @@ import base from "./vite.config.mjs";
 
 const destination = new URL("../../../web/request-preview/", import.meta.url);
 const donor = new URL("../../../vendor/buzz/composer/", import.meta.url);
+const buzzReading = new URL("../../../vendor/buzz/reading-position/", import.meta.url);
 const t3 = new URL("../../../vendor/t3/review/", import.meta.url);
 const diffParser = new URL("../../../third_party/buzz-diffs/", import.meta.url);
 
@@ -19,7 +20,7 @@ export default {
         writeFileSync(path, picker.code.replace(/^[ \t]+$/gm, ""));
       }
       const readDonor = file => readFileSync(new URL(file, donor), "utf8");
-      const notice = ["\n## Block Buzz App (Apache-2.0)\n", readDonor("NOTICE.md"), readDonor("LICENSE"),
+      const notice = ["\n## Block Buzz App (Apache-2.0)\n", readFileSync(new URL("NOTICE.md", buzzReading), "utf8"), readDonor("LICENSE"),
         "\n## Tabler Icons (MIT)\n", readDonor("LICENSE.tabler"),
         "\n## T3 Code review helpers (MIT)\n", readFileSync(new URL("LICENSE", t3), "utf8"),
         "\n## Buzz App diff helper and bundled parser\n",

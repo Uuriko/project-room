@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RoomClient } from "../../../src/client.js";
+import { captureReadingAnchor, restoreReadingAnchor, type ReadingAnchor } from "../../../vendor/buzz/reading-position/reading-anchor";
 
 type Message = { id: string; body: string; authorId: string; createdAt: string; deletedAt?: string;
   sharedAgentId?: string; replyToId?: string; toMemberId?: string };
@@ -7,38 +8,72 @@ export type ReplySource = Pick<Message, "id" | "body" | "authorId">;
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const ACK_REFRESH_MS = 2_000;
 const ACK_WATCH_MS = 60_000;
+const PAGE_SIZE = 32;
+type TimelineWindow = { messages: Message[]; nextCursor: string | null; pages: number; observedSequence: number };
+
+async function readTimeline(client: RoomClient, pages: number, observedSequence: number, current: () => boolean,
+  previous?: TimelineWindow): Promise<TimelineWindow | undefined> {
+  const reusable = previous?.observedSequence === observedSequence && previous.pages < pages && previous.nextCursor
+    ? previous : undefined;
+  let messages = reusable?.messages ?? [];
+  let cursor = reusable?.nextCursor ?? null;
+  let read = reusable?.pages ?? 0;
+  while (read < pages) {
+    const result = await client.conversation({ channelId: "general", limit: PAGE_SIZE, cursor, fresh: true });
+    if (!current()) return;
+    if (result.mode === "reset") {
+      if (reusable) return readTimeline(client, pages, observedSequence, current);
+      throw Error("Conversation changed while loading.");
+    }
+    const page = result.messages.filter((message: Message) =>
+      !message.deletedAt && !message.toMemberId && typeof message.body === "string");
+    messages = [...page, ...messages];
+    cursor = result.nextCursor;
+    read++;
+    if (!cursor) break;
+  }
+  return { messages, nextCursor: cursor, pages: read, observedSequence };
+}
 
 export function RoomTimeline({ client, sequence, name, visible, onReply, replyUnavailable }: {
   client: RoomClient; sequence: number; name: (id: string) => string;
   visible: boolean; onReply: (source: ReplySource) => void; replyUnavailable: boolean;
 }) {
-  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [window, setWindow] = useState<TimelineWindow>();
+  const [pageCount, setPageCount] = useState(1);
+  const messages = window?.messages;
+  const latest = useRef<TimelineWindow | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [acknowledgments, setAcknowledgments] = useState<{
     session: RoomClient["session"]; bySource: Map<string, string>
   }>();
-  const end = useRef<HTMLLIElement | null>(null);
+  const timeline = useRef<HTMLDivElement>(null);
+  const anchor = useRef<ReadingAnchor | undefined>(undefined);
   const reachedEnd = useRef(true);
 
   useEffect(() => {
     let active = true;
     const session = client.session, generation = client.generation;
     const current = () => active && session === client.session && generation === client.generation && client.ownsAccountSession();
-    void client.conversation({ channelId: "general", limit: 32, fresh: true }).then(result => {
-      if (!current()) return;
-      const window = result.messages.filter((message: Message) => !message.deletedAt && !message.toMemberId && typeof message.body === "string");
-      setMessages(window);
+    void readTimeline(client, pageCount, sequence, current, latest.current).then(result => {
+      if (!result || !current()) return;
+      const element = timeline.current;
+      if (!reachedEnd.current && element?.clientHeight) anchor.current = captureReadingAnchor(element);
+      latest.current = result;
+      setWindow(result);
       setFailed(false);
     }).catch(() => { if (current()) setFailed(true); });
     return () => { active = false; };
-  }, [client, sequence, reload]);
+  }, [client, sequence, reload, pageCount]);
 
-  useEffect(() => {
-    if (reachedEnd.current && end.current) {
-      const scroller = end.current.parentElement?.parentElement;
-      if (scroller && scroller.clientHeight > 0) scroller.scrollTop = scroller.scrollHeight;
-    }
+  useLayoutEffect(() => {
+    const element = timeline.current;
+    const saved = anchor.current;
+    anchor.current = undefined;
+    if (!element?.clientHeight) return;
+    if (saved) restoreReadingAnchor(element, saved);
+    else if (reachedEnd.current) element.scrollTop = element.scrollHeight;
   }, [messages]);
 
   useEffect(() => {
@@ -57,7 +92,9 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
       running = true;
       let pending = ids;
       try {
-        const rows = await client.sharedAskAcknowledgments(ids);
+        const batches = Array.from({ length: Math.ceil(ids.length / PAGE_SIZE) },
+          (_, index) => ids.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE));
+        const rows = (await Promise.all(batches.map(batch => client.sharedAskAcknowledgments(batch)))).flat();
         if (!owned()) return;
         const confirmed = rows.filter(row => bySource.get(row.messageId)?.sharedAgentId === row.memberId);
         pending = ids.filter(id => !confirmed.some(row => row.messageId === id));
@@ -95,13 +132,25 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     attached.add(message.id);
   }
 
-  return <div className="room-live-timeline" data-room-timeline onScroll={event => {
+  const loadingEarlier = !!window?.nextCursor && window.pages < pageCount;
+
+  return <div ref={timeline} className="room-live-timeline" data-room-timeline onScroll={event => {
     const node = event.currentTarget;
     reachedEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
   }}>
     {failed && <p className="room-live-empty" role="status">Conversation unavailable. <button type="button" onClick={() => setReload(value => value + 1)}>Retry</button></p>}
+    {window && (window.nextCursor || pageCount > 1) && <div className="room-history-controls">
+      <button type="button" aria-disabled={loadingEarlier || !window.nextCursor || undefined}
+        onClick={() => {
+          if (!window.nextCursor || loadingEarlier) return;
+          reachedEnd.current = false;
+          setPageCount(window.pages + 1);
+        }}>
+        {loadingEarlier && !failed ? "Loading earlier messages…" : window.nextCursor ? "Load earlier messages" : "Beginning of conversation"}
+      </button>
+    </div>}
     {messages ? <ol aria-label="Room messages">
-      {messages.filter(message => !attached.has(message.id)).map(message => <li key={message.id}>
+      {messages.filter(message => !attached.has(message.id)).map(message => <li key={message.id} data-message-id={message.id}>
         <header><strong>{name(message.authorId)}</strong><time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time></header>
         <p>{message.body}</p>
         {message.sharedAgentId && <div className="room-shared-ask">
@@ -122,7 +171,6 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
           </div>)}
         </div>}
       </li>)}
-      <li ref={end} aria-hidden="true" />
     </ol> : !failed && <p className="room-live-empty">Loading conversation…</p>}
     {messages?.length === 0 && !failed && <p className="room-live-empty">No room messages yet.</p>}
   </div>;

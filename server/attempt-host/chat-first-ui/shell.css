@@ -81,6 +81,18 @@ button { cursor: pointer; }
 .room-live-layout, .room-live-conversation { min-width: 0; min-height: 0; height: 100%; }
 .room-live-conversation:not([hidden]) { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .room-live-timeline, .room-live-request { overflow: auto; }
+.room-live-timeline { overflow-anchor: none; scrollbar-gutter: stable; }
+.room-history-controls { width: min(100% - 2rem, 46rem); margin: .5rem auto 0; }
+.room-history-controls button {
+  min-height: 2.75rem;
+  padding-inline: .5rem;
+  border: 0;
+  border-radius: .4rem;
+  background: transparent;
+  color: var(--chrome-muted);
+  font: inherit;
+}
+.room-history-controls button:not([aria-disabled="true"]):hover { background: var(--chrome-active); }
 .room-live-timeline ol, .room-live-layout .room-live-composer, .room-request-content {
   width: min(100% - 2rem, 46rem);
   margin-inline: auto;
