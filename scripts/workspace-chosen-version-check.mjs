@@ -42,6 +42,12 @@ try {
         append: (link, note) => { window.draft = { link, note }; return true; },
       }) });
   });
+  const comment = page.getByRole("button", { name: "Comment", exact: true });
+  const options = page.locator("[data-preview-options] > summary");
+  async function copyForAgent() {
+    await options.click();
+    await page.getByRole("button", { name: "Copy for agent" }).click();
+  }
   async function compare() {
     await page.getByRole("button", { name: "Workspace", exact: true }).click();
     await page.locator("[data-preview-id]").first().click();
@@ -63,6 +69,7 @@ try {
   const sized = await iframe.boundingBox();
   assert.ok(sized.width < fit.width);
   assert.equal(await frameButton.textContent(), "1", "resizing keeps the same interactive document");
+  await comment.press("Enter");
   const pin = page.getByRole("button", { name: "Pin a point" });
   await pin.press("Enter");
   await page.keyboard.press("Escape");
@@ -90,7 +97,8 @@ try {
   assert.equal(await frameButton.textContent(), "2", "placing the point restores normal interaction");
   const instruction = page.getByLabel("Instruction for this version");
   await instruction.fill("Align this button.");
-  await page.getByRole("button", { name: "Copy for agent" }).click();
+  await copyForAgent();
+  await page.locator("[data-workspace-link-fallback]").waitFor();
   const packet = await page.locator("[data-workspace-link-fallback]").inputValue();
   assert.ok(packet.includes(pointText) && packet.includes("Align this button.") && packet.includes("#pr-workspace/"));
   await page.getByRole("button", { name: "Add to thread draft" }).click();
@@ -98,6 +106,7 @@ try {
   await page.getByRole("button", { name: "Workspace", exact: true }).click();
   await page.locator("[data-preview-id]").first().click();
   await frameButton.waitFor();
+  await comment.click();
   assert.equal(await page.getByRole("button", { name: "Remove point" }).isVisible(), false);
   await pin.click();
   await surface.click({ position: { x: 20, y: 30 } });
@@ -107,11 +116,27 @@ try {
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
   await page.locator("[data-preview-id]").first().press("Enter");
+  await comment.press("Enter");
   await instruction.focus();
   await page.keyboard.type("Move the heading.");
   await page.getByRole("button", { name: "Add to thread draft" }).press("Enter");
   await page.locator("#room-project-workspace").waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.draft.note), "Move the heading.");
+  await page.getByRole("button", { name: "Workspace", exact: true }).click();
+  const choices = page.locator("[data-preview-id]");
+  await choices.first().press("Enter");
+  await comment.press("Enter");
+  await instruction.fill("Only for version A.");
+  await page.getByRole("button", { name: "All previews", exact: true }).press("Enter");
+  assert.ok(await choices.first().evaluate(node => node === globalThis.document.activeElement));
+  await choices.last().press("Enter");
+  await comment.press("Enter");
+  assert.equal(await instruction.inputValue(), "");
+  await page.getByRole("button", { name: "All previews", exact: true }).press("Enter");
+  await choices.first().press("Enter");
+  await comment.press("Enter");
+  assert.equal(await instruction.inputValue(), "Only for version A.");
+  await page.getByRole("button", { name: "Close", exact: true }).press("Enter");
   // Restore the independent comparison fixture below.
   await page.evaluate(() => { window.items[0].revision--; });
   for (const side of ["a", "b"]) {
@@ -120,7 +145,7 @@ try {
     await page.getByRole("heading", { name: "Version " + side, exact: true }).first().waitFor();
     const note = page.getByLabel("Instruction for this version");
     await note.fill("Use the existing navigation.");
-    await page.getByRole("button", { name: "Copy for agent" }).click();
+    await copyForAgent();
     const fallback = page.locator("[data-workspace-link-fallback]");
     await fallback.waitFor();
     const packet = await fallback.inputValue();
@@ -139,6 +164,7 @@ try {
   assert.equal(returned, true);
   assert.equal(await page.getByText("Open full discussion").getAttribute("href"),
     "http://localhost/?room=commons#pr-record/message/revision");
+  await comment.click();
   await page.getByLabel("Instruction for this version").fill("Keep the revised navigation.");
   await page.getByRole("button", { name: "Add to thread draft" }).click();
   await page.locator("dialog").waitFor({ state: "hidden" });
@@ -149,6 +175,7 @@ try {
     append: () => { throw Error("A changed publication must not be drafted"); },
   }));
   const add = page.getByRole("button", { name: "Add to thread draft" });
+  await comment.click();
   await add.waitFor();
   await page.evaluate(() => { window.items[1].revision++; });
   await add.click();
@@ -158,6 +185,7 @@ try {
   assert.equal(await page.getByRole("link", { name: "Open original discussion" }).getAttribute("href"),
     "http://localhost/?room=commons#pr-record/message/revision");
   await page.getByRole("button", { name: "Open current revision" }).click();
+  await options.click();
   await page.getByText(/revision 2/i).waitFor();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.evaluate(() => {
@@ -203,10 +231,11 @@ try {
   await page.getByRole("button", { name: "Continue this version: Version b" }).click();
   await page.getByLabel("Instruction for this version").waitFor();
   assert.equal(await page.getByRole("button", { name: "Add to thread draft" }).count(), 0);
+  await page.locator("#workspace-comment").getByRole("button", { name: "Copy for agent" }).waitFor();
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.evaluate(() => { window.items.pop(); });
   await page.getByRole("button", { name: "Workspace", exact: true }).click();
-  await page.locator("[data-preview-id]").first().click();
+  await comment.click();
   await page.getByRole("tab", { name: "Changes" }).click();
   await page.getByLabel("Instruction for this version").waitFor();
   assert.equal(await page.locator("[data-workspace-compare]").isVisible(), false);
