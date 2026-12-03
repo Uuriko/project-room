@@ -122,7 +122,7 @@ for (const width of [320, 1280]) {
     await page.screenshot({ path: `test-results/authenticated-history-loaded-${width}.png` });
 
     if (width === 320) {
-      const failRead = route => route.fulfill({ status: 503, json: { error: { code: "fixture_unavailable" } } });
+      const failRead = route => route.fulfill({ status: 503, json: { error: { code: "room_unavailable" } } });
       await page.route(isOlderUrl, failRead, { times: 1 });
       await page.locator("[data-room-timeline]").evaluate(node => { node.scrollTop = 0; });
       await earlier.press("Enter");
