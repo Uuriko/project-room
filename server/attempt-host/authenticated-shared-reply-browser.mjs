@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import AxeBuilder from "@axe-core/playwright";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { expect } from "playwright/test";
 import { RoomAgentClient } from "../../client/room-agent.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
@@ -61,7 +61,8 @@ async function sharedReplyFixture(t, width) {
   const preview = `${origin}/request-preview/?room=${roomId}`;
   const commands = `${origin}/api/rooms/${roomId}/commands`;
   const errors = [];
-  const browser = await chromium.launch({ executablePath: process.env.ROOM_TEST_CHROMIUM_PATH });
+  const engine = process.env.ROOM_REPLY_BROWSER === "webkit" ? webkit : chromium;
+  const browser = await engine.launch({ executablePath: engine === chromium ? process.env.ROOM_TEST_CHROMIUM_PATH : undefined });
   t.after(() => browser.close());
   async function signIn(member) {
     const context = await browser.newContext({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
@@ -366,6 +367,43 @@ for (const width of [390, 1280]) {
 }
 
 for (const width of [320, 1280]) {
+  test(`ordinary public posts accept literal threaded replies at ${width}px`, { timeout: 30000 }, async t => {
+    const { commands, signIn, postAsOwner } = await sharedReplyFixture(t, width);
+    const rootId = "ordinary-design-note";
+    const body = "This is a quoted agent name: <@parser-agent>.";
+    postAsOwner({ messageId: rootId, body: "Design note for the whole room." });
+    const page = await signIn("guest");
+    const thread = page.locator(`[data-message-id="${rootId}"]`);
+    const reply = thread.getByRole("button", { name: "Reply", exact: true });
+    const draft = page.getByRole("textbox", { name: /Message (?:the )?room/i });
+    await draft.fill(roomDraft);
+    await reply.focus();
+    await reply.press("Enter");
+    const composer = page.getByRole("region", { name: "Reply in #general" });
+    const editor = composer.getByRole("textbox");
+    await editor.fill(body);
+    await editor.press("Escape");
+    assert.ok(await reply.evaluate(button => button === globalThis.document.activeElement));
+    assert.equal(await draft.inputValue(), roomDraft);
+    await reply.press("Enter");
+    assert.equal(await editor.inputValue(), body);
+    assert.equal(await composer.getByRole("combobox").count(), 0);
+    await page.screenshot({ path: `test-results/ordinary-room-reply-editor-${width}.png` });
+    const [sent] = await Promise.all([
+      page.waitForResponse(response => response.url() === commands && response.request().postDataJSON()?.data?.body === body),
+      composer.getByRole("button", { name: "Send reply in #general" }).click(),
+    ]);
+    const receipt = await sent.json();
+    assert.ok(sent.ok(), JSON.stringify(receipt));
+    assert.equal(receipt.event.data.replyToId, rootId);
+    assert.equal(receipt.event.data.mentionPolicy, "literal");
+    assert.deepEqual(receipt.wakeDelivery ?? [], []);
+    await thread.getByText(body, { exact: true }).waitFor();
+    assert.equal(await page.getByText(body, { exact: true }).count(), 1);
+    assert.equal(await draft.inputValue(), roomDraft);
+    await page.screenshot({ path: `test-results/ordinary-room-reply-posted-${width}.png` });
+  });
+
   test(`a human replies to a shared ask and keeps the room draft at ${width}px`, { timeout: 45000 }, async t => {
     const targetLabel = width === 320 ? `Parser agent (${target})` : "Parser agent";
     const { store, keys, commands, origin, errors, signIn, agentReply } = await sharedReplyFixture(t, width);
@@ -454,7 +492,7 @@ for (const width of [320, 1280]) {
     assert.ok(sent.ok());
     assert.equal(sent.request().headers()["x-project-room-auth"], "account");
     assert.equal(command.type, "message.posted");
-    assert.deepEqual(command.data, { messageId: command.data.messageId, body: humanReply, channelId: "general", replyToId: askId });
+    assert.deepEqual(command.data, { messageId: command.data.messageId, body: humanReply, channelId: "general", replyToId: askId, mentionPolicy: "literal" });
     const { event: recorded } = await sent.json();
     assert.equal(recorded.actorId, "guest");
     await verifyRoomReturn({ restoreFocus: false, checkSelection: width === 1280 });

@@ -104,6 +104,21 @@ button { cursor: pointer; }
 .room-live-timeline li header strong, .room-request-answer strong { font-size: .83rem; font-weight: 650; }
 .room-live-timeline time { font-size: .75rem; color: var(--chrome-muted); }
 .room-live-timeline li p, .room-request-answer p { margin: .15rem 0 0; white-space: pre-wrap; font-size: .94rem; }
+.room-live-timeline li > header [data-room-reply] {
+  margin-inline-start: auto;
+  padding: .2rem .4rem;
+  min-height: 24px;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: var(--chrome-muted);
+  font: inherit;
+  font-size: .75rem;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .room-live-timeline li:not(:hover):not(:focus-within) > header [data-room-reply] { opacity: 0; }
+}
 .room-shared-ask {
   margin-block-start: .35rem;
   padding-inline-start: .7rem;

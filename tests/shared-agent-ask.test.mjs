@@ -215,6 +215,28 @@ for (const representation of [null, "normalized-current-v1"]) {
     assert.equal(f.send(command).duplicate, true);
   });
 
+  test(`${label} literal replies bind only to visible public roots in their channel`, t => {
+    const f = setup(t, representation);
+    const post = (messageId, extra = {}) => f.send({ id: `command-${messageId}`, type: T.MESSAGE_POSTED,
+      data: { messageId, body: `Quoted <@${targetId}>.`, channelId: "general", mentionPolicy: "literal", ...extra } });
+    assert.throws(() => post("unknown", { replyToId: "absent" }), { code: "room_reply_unavailable" });
+    f.send({ id: "private-command", type: T.MESSAGE_POSTED, data: { messageId: "private-root", body: "Private task",
+      channelId: "general", requestKind: "reply", toMemberId: targetId, replyToId: null } });
+    const previousWakes = f.wakes(targetId);
+    assert.throws(() => post("private", { replyToId: "private-root" }), { code: "room_reply_unavailable" });
+    post("public-root");
+    const receipt = post("public-reply", { replyToId: "public-root" });
+    assert.equal(receipt.event.data.replyToId, "public-root");
+    assert.deepEqual(receipt.wakeDelivery ?? [], []);
+    assert.deepEqual(f.mentionRows(receipt.event.id), []);
+    assert.deepEqual(f.wakes(targetId), previousWakes);
+    assert.throws(() => post("nested", { replyToId: "public-reply" }), { code: "room_reply_unavailable" });
+    assert.throws(() => post("wrong-channel", { replyToId: "public-root", channelId: "other" }), { code: "room_reply_unavailable" });
+    f.send({ id: "delete-public-root", type: T.MESSAGE_DELETED, data: { messageId: "public-root", expectedMessageRevision: 0 } });
+    assert.equal(post("public-reply", { replyToId: "public-root" }).duplicate, true);
+    assert.throws(() => post("withdrawn", { replyToId: "public-root" }), { code: "room_reply_unavailable" });
+  });
+
   test(`${label} literal public posts keep pasted mentions visible and without attention`, async t => {
     const f = setup(t, representation);
     createSquad(f.store, f.ownerKey, roomId, { name: "crew", memberIds: [otherId] });
@@ -233,7 +255,7 @@ for (const representation of [null, "normalized-current-v1"]) {
     } };
     assert.throws(() => f.send(command, f.ownerKey, null), { code: "literal_post_account_required" });
     assert.throws(() => f.send(command, f.targetKey, null), { code: "literal_post_account_required" });
-    for (const extra of [{ mentionPolicy: "unknown" }, { sharedAgentId: targetId }, { toMemberId: targetId }, { replyToId: "other" }]) {
+    for (const extra of [{ mentionPolicy: "unknown" }, { sharedAgentId: targetId }, { toMemberId: targetId }, { replyToId: "" }]) {
       assert.throws(() => f.send({ ...command, data: { ...command.data, ...extra } }), { code: "invalid_command" });
     }
     const posted = f.send(command);
