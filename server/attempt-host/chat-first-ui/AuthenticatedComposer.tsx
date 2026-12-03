@@ -417,10 +417,10 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
                 </div>
                 <button type="button" disabled={posting} onClick={() => returnFromReply(replySource.id)}>Cancel</button>
               </div>
-              <ChatView task={null} {...(replySource.targetAgentId ? {
+              <ChatView task={null} replyInRoom {...(replySource.targetAgentId ? {
                 agents: view.agents.filter(agent => agent.seatId === replySource.targetAgentId),
                 defaultSeatId: replySource.targetAgentId, sharedAsk: true,
-              } : { roomTitle: view.title, replyInRoom: true })}
+              } : { roomTitle: view.title })}
                 draftScope={roomReplyScope(view.scope, replySource.id, replySource.targetAgentId)}
                 sendContext={{ audience: "In #general", descriptionId: replyContextId }} placeholder="Reply in #general…" compact
                 canSend={view.canSend} onSend={sendRoomReply} onOpen={() => {}} />

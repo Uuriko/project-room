@@ -130,13 +130,13 @@ function Composer({ agent, host, distinguishHost, sendContext, composerTool, rec
   </details> : context;
   return <BuzzComposer
     value={draft}
-    label={replyInRoom ? "Message reply in room" : roomTitle ? `Message room ${roomTitle}` : `Message to ${label}`}
-    submitLabel={replyInRoom ? "Post reply" : roomTitle ? "Post to room" : sharedAsk ? `Ask ${label} in room`
+    label={replyInRoom && !sharedAsk ? "Message reply in room" : roomTitle ? `Message room ${roomTitle}` : `Message to ${label}`}
+    submitLabel={replyInRoom ? (sharedAsk ? `Send to ${label} in #general` : "Send reply in #general") : roomTitle ? "Post to room" : sharedAsk ? `Ask ${label} in room`
       : privateAsk ? `Send privately to ${label}` : `Send to ${label}`}
     placeholder={placeholder}
     context={compact ? undefined : context}
     tools={composerTool ?? (compact && scope)}
-    submitText={replyInRoom ? "Post reply" : roomTitle ? "Post to room" : sharedAsk ? "Ask in room"
+    submitText={replyInRoom ? "Send" : roomTitle ? "Post to room" : sharedAsk ? "Ask in room"
       : privateAsk ? "Send privately" : compact ? "Send" : undefined}
     trailingTool={roomTitle ? undefined : recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}

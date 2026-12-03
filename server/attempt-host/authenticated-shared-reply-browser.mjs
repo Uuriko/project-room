@@ -92,7 +92,7 @@ for (const width of [320, 1280]) {
     const composer = observer.getByRole("region", { name: "Reply in #general", exact: true });
     const editor = composer.getByRole("textbox", { name: "Message reply in room", exact: true });
     const focus = observer.locator(":focus");
-    const postReply = composer.getByRole("button", { name: "Post reply", exact: true });
+    const postReply = composer.getByRole("button", { name: "Send reply in #general", exact: true });
     await roomEditor.fill(roomDraft);
     await roomEditor.evaluate((node, range) => node.setSelectionRange(range.start, range.end, range.direction), selection);
     async function verifyRoomReturn({ restoreFocus = true, checkSelection = true } = {}) {
@@ -109,7 +109,7 @@ for (const width of [320, 1280]) {
     await composer.getByText(askBody, { exact: true }).waitFor();
     await composer.getByText("Replying to Room owner", { exact: true }).waitFor();
     assert.equal(await roomEditor.count(), 0);
-    assert.equal(await postReply.innerText(), "Post reply");
+    assert.equal(await postReply.innerText(), "Send");
     await editor.press("Escape");
     await verifyRoomReturn();
     await reply.press("Enter");
@@ -185,7 +185,7 @@ for (const width of [320, 1280]) {
       await root(page).getByText(`Reply from ${targetLabel}`, { exact: true }).waitFor();
       assert.equal(await root(page).getByText(/^Reply from /).count(), 1);
       assert.equal(await timeline(page).getByText(privateReply, { exact: true }).count(), 0);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+      assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     }
     const observedSession = await (await observer.request.get(`${origin}/api/account-session`)).json();
     assert.equal(observedSession.authenticated, true);
@@ -212,7 +212,7 @@ for (const width of [320, 1280]) {
     const roomOnly = owner.getByRole("textbox", { name: "Message reply in room" });
     await roomOnly.fill("A public note draft");
     await recipientControl.selectOption(target);
-    const sendFollowUp = owner.getByRole("button", { name: `Ask ${targetLabel} in room`, exact: true });
+    const sendFollowUp = owner.getByRole("button", { name: `Send to ${targetLabel} in #general`, exact: true });
     const followUpEditor = owner.locator("form").filter({ has: sendFollowUp }).getByRole("textbox");
     await followUpEditor.and(owner.locator(":focus")).waitFor();
     assert.equal(await followUpEditor.evaluate(input =>
@@ -220,8 +220,8 @@ for (const width of [320, 1280]) {
     `Asking ${targetLabel} in #general`);
     await followUpEditor.fill(followUp);
     assert.equal(await recipientControl.locator("option:checked").textContent(), `${targetLabel} · #general`);
-    assert.equal(await sendFollowUp.innerText(), "Ask in room");
-    assert.equal(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await sendFollowUp.innerText(), "Send");
+    assert.equal(await owner.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1), true);
     const isFollowUp = request => request.url() === commands && request.method() === "POST" &&
       request.postDataJSON()?.data?.body === followUp;
     const followUpWrites = [];
