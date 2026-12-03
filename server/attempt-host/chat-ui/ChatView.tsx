@@ -60,18 +60,19 @@ function saveTabValue(key: string, draft: string) {
   }
 }
 
-function Composer({ agent, host, distinguishHost, sendContext, recipientControl, draftKey, canSend, unavailable, onSend }: {
+function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, onDraftChange, onSend }: {
   agent: string;
   host?: string;
   distinguishHost: boolean;
   sendContext?: ChatSendContext;
   recipientControl?: ReactNode;
-  draftKey: string;
+  initialDraft: string;
   canSend: boolean;
   unavailable: string;
+  onDraftChange: (draft: string) => void;
   onSend: ChatViewProps["onSend"];
 }) {
-  const [draft, setDraft] = useState(() => readTabValue(draftKey));
+  const [draft, setDraft] = useState(initialDraft);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
@@ -83,7 +84,7 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
     try {
       await onSend(draft.trim());
       setDraft("");
-      saveTabValue(draftKey, "");
+      onDraftChange("");
     } catch {
       setError("Couldn’t send. Your draft is still here.");
     } finally {
@@ -106,7 +107,7 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
     error={error || undefined}
     onValueChange={next => {
       setDraft(next);
-      saveTabValue(draftKey, next);
+      onDraftChange(next);
     }}
     onSubmit={submit}
   />;
@@ -154,6 +155,7 @@ function ChatConversation({
   const titleId = useId();
   const conversation = useRef<HTMLElement>(null);
   const focusSelectedEditor = useRef(false);
+  const drafts = useRef(new Map<string, string>());
   const caretByDraft = useRef(new Map<string, { start: number; end: number; direction: "forward" | "backward" | "none" }>());
   const sending = useRef(false);
   const [pickerLocked, setPickerLocked] = useState(false);
@@ -168,10 +170,40 @@ function ChatConversation({
   const recipientUnavailable = agents !== undefined && (!recipient || recipient.available === false);
   const selectedAgent = task?.agent ?? recipient?.name ?? (agents === undefined ? agent : "an agent");
   const selectedHost = task?.host ?? recipient?.host ?? (agents === undefined ? host : undefined);
-  const draftKey = JSON.stringify(["room-chat-draft", draftScope, requestedSeat || selectedAgent]);
+  const draftKeyFor = (target: string) => JSON.stringify(["room-chat-draft", draftScope, target]);
+  const draftKey = draftKeyFor(requestedSeat || selectedAgent);
+  const readDraft = (key: string) => drafts.current.get(key) ?? readTabValue(key);
+  function writeDraft(key: string, draft: string) {
+    drafts.current.set(key, draft);
+    saveTabValue(key, draft);
+  }
+
   function restoreDraft() {
     conversation.current?.querySelector("textarea")?.focus({ preventScroll: true });
   }
+
+  function selectRecipient(seatId: string) {
+    if (sending.current) return;
+    if (seatId === selectedSeat) {
+      restoreDraft();
+      return;
+    }
+    const editor = conversation.current?.querySelector("textarea");
+    const caret = editor && { start: editor.selectionStart, end: editor.selectionEnd, direction: editor.selectionDirection };
+    const destination = draftKeyFor(seatId);
+    const untargeted = selectedSeat === "" ? readDraft(draftKey) : "";
+    if (untargeted && !readDraft(destination)) {
+      writeDraft(destination, untargeted);
+      writeDraft(draftKey, "");
+      caretByDraft.current.delete(draftKey);
+      if (caret) caretByDraft.current.set(destination, caret);
+    } else if (caret) {
+      caretByDraft.current.set(draftKey, caret);
+    }
+    focusSelectedEditor.current = true;
+    setSelectedSeat(seatId);
+  }
+
   useLayoutEffect(() => {
     if (!focusSelectedEditor.current) return;
     focusSelectedEditor.current = false;
@@ -211,19 +243,9 @@ function ChatConversation({
         sendContext={sendContext}
         recipientControl={!task && agents && agents.length > 0 && (agents.length > 1 || recipientUnavailable) ?
           <AgentPicker agents={agents} selectedSeat={requestedSeat} disabled={pickerLocked}
-            onRestoreDraft={restoreDraft} onSelect={seatId => {
-              if (sending.current) return;
-              if (seatId === selectedSeat) restoreDraft();
-              else {
-                const editor = conversation.current?.querySelector("textarea");
-                if (editor) caretByDraft.current.set(draftKey, {
-                  start: editor.selectionStart, end: editor.selectionEnd, direction: editor.selectionDirection,
-                });
-                focusSelectedEditor.current = true;
-                setSelectedSeat(seatId);
-              }
-            }} /> : undefined}
-        draftKey={draftKey}
+            onRestoreDraft={restoreDraft} onSelect={selectRecipient} /> : undefined}
+        initialDraft={readDraft(draftKey)}
+        onDraftChange={draft => writeDraft(draftKey, draft)}
         canSend={canSend && !recipientUnavailable}
         unavailable={!task && recipientUnavailable
           ? requestedSeat ? "This recipient is unavailable. Choose another agent. Your draft stays with this recipient."

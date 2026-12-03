@@ -15,7 +15,7 @@ test("the anchored picker keeps keyboard navigation separate from selection and 
       name: "room-agent-picker-fixture",
       configureServer(vite) {
         vite.middlewares.use((req, res, next) => {
-          if (req.url !== "/") return next();
+          if (req.url?.split("?", 1)[0] !== "/") return next();
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.end(`<!doctype html><html lang="en"><title>Room agent picker fixture</title>
             <main id="root"></main><script type="module" src="/server/attempt-host/chat-ui/picker-browser-entry.tsx"></script></html>`);
@@ -108,4 +108,40 @@ test("the anchored picker keeps keyboard navigation separate from selection and 
     seatId: "codex-linux",
   });
   assert.equal(await composer(linux).inputValue(), "");
+
+  const firstChoice = await browser.newPage({ viewport: { width: 390, height: 700 } });
+  await firstChoice.goto(`http://127.0.0.1:${port}/?unselected`);
+  const untargeted = firstChoice.getByRole("textbox", { name: "Message to an agent", exact: true });
+  const linuxEditor = firstChoice.getByRole("textbox", { name: `Message to ${linux}`, exact: true });
+  const chooseAgent = async () => {
+    await firstChoice.getByRole("button", { name: "Choose an agent", exact: true }).press("Enter");
+    const findAgent = firstChoice.getByRole("searchbox", { name: "Find an agent", exact: true });
+    await findAgent.fill("linux");
+    await findAgent.press("ArrowDown");
+    await firstChoice.getByRole("button", { name: linux, exact: true }).and(firstChoice.locator(":focus")).waitFor();
+    await firstChoice.keyboard.press("Enter");
+    await linuxEditor.and(firstChoice.locator(":focus")).waitFor();
+  };
+
+  await untargeted.fill("Draft before choosing an agent");
+  await untargeted.evaluate(node => node.setSelectionRange(2, 11, "backward"));
+  await chooseAgent();
+  assert.equal(await linuxEditor.inputValue(), "Draft before choosing an agent");
+  assert.deepEqual(await linuxEditor.evaluate(node =>
+    [node.selectionStart, node.selectionEnd, node.selectionDirection]), [2, 11, "backward"]);
+  await firstChoice.getByRole("button", { name: `Send to ${linux}`, exact: true }).press("Enter");
+  assert.deepEqual(JSON.parse(await firstChoice.getByLabel("Send receipt").textContent()), {
+    message: "Draft before choosing an agent", seatId: "codex-linux",
+  });
+
+  await linuxEditor.fill("Existing draft for Linux");
+  await firstChoice.evaluate(() => sessionStorage.removeItem(JSON.stringify(["room-chat-recipient", "isolated-picker"])));
+  await firstChoice.reload();
+  assert.equal(await untargeted.inputValue(), "", "the moved draft is not copied into the unassigned composer");
+  await untargeted.fill("A separate untargeted draft");
+  await chooseAgent();
+  assert.equal(await linuxEditor.inputValue(), "Existing draft for Linux");
+  await firstChoice.evaluate(() => sessionStorage.removeItem(JSON.stringify(["room-chat-recipient", "isolated-picker"])));
+  await firstChoice.reload();
+  assert.equal(await untargeted.inputValue(), "A separate untargeted draft");
 });

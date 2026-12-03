@@ -14,7 +14,7 @@ function PickerFixture() {
       <ChatView
         task={null}
         agents={agents}
-        defaultSeatId="codex-mac"
+        defaultSeatId={new URLSearchParams(location.search).has("unselected") ? undefined : "codex-mac"}
         draftScope="isolated-picker"
         onSend={(message, seatId) => setReceipt({ message, seatId })}
         onOpen={() => {}}
