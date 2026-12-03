@@ -125,6 +125,11 @@ test("the anchored picker keeps keyboard navigation separate from selection and 
 
   await untargeted.fill("Draft before choosing an agent");
   await untargeted.evaluate(node => node.setSelectionRange(2, 11, "backward"));
+  await firstChoice.getByRole("button", { name: "Choose an agent", exact: true }).press("Enter");
+  await firstChoice.getByRole("searchbox", { name: "Find an agent", exact: true }).waitFor();
+  await firstChoice.keyboard.press("Escape");
+  await untargeted.and(firstChoice.locator(":focus")).waitFor();
+  assert.equal(await untargeted.inputValue(), "Draft before choosing an agent");
   await chooseAgent();
   assert.equal(await linuxEditor.inputValue(), "Draft before choosing an agent");
   assert.deepEqual(await linuxEditor.evaluate(node =>

@@ -448,6 +448,9 @@ test("one-click Stop targets the running request and preserves the draft at 320p
   assert.equal((await command.response()).status(), 200);
   await runStatus.filter({ hasText: /^Stop requested$/ }).waitFor();
   assert.equal(await runStatus.evaluate(node => document.activeElement === node), true);
+  await owner.keyboard.press("Tab");
+  assert.equal(await row.getByRole("button", { name: "Close request", exact: true })
+    .evaluate(node => document.activeElement === node), true);
   assert.equal(await input(owner).inputValue(), draft);
   assert.equal(f.state().replyRequests[requestMessageId].status, "open");
 
