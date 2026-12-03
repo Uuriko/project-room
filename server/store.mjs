@@ -8602,7 +8602,7 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
     if (after !== null && (typeof after !== "string" || Number.isNaN(Date.parse(after)))) {
       fail(422, "invalid_mention_query", "after must be an ISO timestamp");
     }
-    if (target !== auth.member.id && auth.member.id !== this.room(roomId).state.room.ownerId) {
+    if (target !== auth.member.id && auth.member.id !== this.roomOwnerId(roomId)) {
       fail(403, "mention_forbidden", "You can only list your own mentions");
     }
     return this.transaction(() => {
@@ -8619,12 +8619,13 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
                AND (json_extract(e.body,'$.data.toMemberId')=? OR json_extract(e.body,'$.actorId')=?)))
          ORDER BY m.created_at DESC LIMIT 200`
       ).all(roomId, target, state, state, after, after === null ? null : Date.parse(after), target, target, auth.member.id, auth.member.id);
-      const members = this.room(roomId).state.members ?? {};
+      const member = rows.length === 0 ? null : target === auth.member.id ? auth.member
+        : ownMember(this.roomAuthority(roomId, { memberId: target }).members, target);
       return {
         roomId, memberId: target,
         mentions: rows.map(r => ({
           messageEventId: r.messageEventId, memberId: r.memberId, state: r.state,
-          displayName: members[r.memberId]?.displayName ?? r.memberId,
+          displayName: member?.displayName ?? r.memberId,
           createdAt: new Date(r.createdAt).toISOString(),
           timeoutAt: new Date(r.timeoutAt).toISOString(),
           decidedAt: r.decidedAt === null ? null : new Date(r.decidedAt).toISOString(),
@@ -8640,10 +8641,10 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
        FROM mention_states WHERE room_id=? AND message_event_id=? AND mentioned_member_id=?`
     ).get(roomId, messageEventId, memberId);
     if (!row) return null;
-    const members = this.room(roomId).state.members ?? {};
+    const member = ownMember(this.roomAuthority(roomId, { memberId }).members, memberId);
     return {
       roomId, messageEventId, memberId, state: row.state,
-      displayName: members[memberId]?.displayName ?? memberId,
+      displayName: member?.displayName ?? memberId,
       createdAt: new Date(row.createdAt).toISOString(),
       timeoutAt: new Date(row.timeoutAt).toISOString(),
       decidedAt: row.decidedAt === null ? null : new Date(row.decidedAt).toISOString(),

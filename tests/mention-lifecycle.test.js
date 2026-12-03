@@ -164,19 +164,29 @@ test("mention timeout defaults to 30 minutes", () => {
 
 // --- Store: acknowledgement ------------------------------------------------
 
-test("ack: member-only, idempotent, 403 for another member's row, 404 for none", t => {
-  const f = setup(t);
-  const eventId = post(f, "owner", "@alice please ack this");
-  const first = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
-  assert.equal(first.state, "acknowledged");
-  const second = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
-  assert.equal(second.state, "acknowledged", "idempotent re-ack");
-  assert.throws(() => f.store.acknowledgeMention(f.keys.bob, "commons", eventId, null),
-    { status: 403, code: "mention_not_yours" }, "another member cannot ack alice's row");
-  const other = post(f, "owner", "no mentions at all");
-  assert.throws(() => f.store.acknowledgeMention(f.keys.alice, "commons", other, null),
-    { status: 404, code: "mention_not_found" }, "no row anywhere on the message");
-});
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} ack: member-only, idempotent, 403 for another member's row, 404 for none`, t => {
+    const f = setup(t, representation);
+    const eventId = post(f, "owner", "@alice please ack this");
+    const first = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
+    assert.equal(first.state, "acknowledged");
+    assert.equal(first.displayName, "Alice");
+    const observation = () => f.store.db.prepare(
+      "SELECT acknowledged_at AS at FROM mention_observations WHERE room_id=? AND message_event_id=? AND mentioned_member_id=?",
+    ).get("commons", eventId, "alice");
+    const acknowledgedAt = observation().at;
+    assert.equal(acknowledgedAt, f.clock.now);
+    f.clock.now += 1000;
+    const second = f.store.acknowledgeMention(f.keys.alice, "commons", eventId, null);
+    assert.deepEqual(second, first, "idempotent re-ack returns the same view");
+    assert.equal(observation().at, acknowledgedAt, "first acknowledgment time survives retry");
+    assert.throws(() => f.store.acknowledgeMention(f.keys.bob, "commons", eventId, null),
+      { status: 403, code: "mention_not_yours" }, "another member cannot ack alice's row");
+    const other = post(f, "owner", "no mentions at all");
+    assert.throws(() => f.store.acknowledgeMention(f.keys.alice, "commons", other, null),
+      { status: 404, code: "mention_not_found" }, "no row anywhere on the message");
+  });
+}
 
 // --- Store: auto-response ---------------------------------------------------
 
@@ -223,24 +233,27 @@ test("setMentionTimeout: owner-only with bounds", t => {
 
 // --- Store: listing ----------------------------------------------------------
 
-test("listMentions: defaults to caller; owner may query another member", t => {
-  const f = setup(t);
-  post(f, "owner", "@alice one");
-  post(f, "owner", "@bob two");
-  const alice = f.store.listMentions(f.keys.alice, "commons", {}, null);
-  assert.equal(alice.memberId, "alice");
-  assert.equal(alice.mentions.length, 1);
-  assert.equal(alice.mentions[0].state, "delivered");
-  const ownerView = f.store.listMentions(f.keys.owner, "commons", { memberId: "bob" }, null);
-  assert.equal(ownerView.memberId, "bob");
-  assert.equal(ownerView.mentions.length, 1);
-  assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { memberId: "bob" }, null),
-    { status: 403, code: "mention_forbidden" }, "non-owner cannot read another member's mentions");
-  const filtered = f.store.listMentions(f.keys.alice, "commons", { state: "responded" }, null);
-  assert.equal(filtered.mentions.length, 0, "state filter applies");
-  assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { state: "bogus" }, null),
-    { status: 422, code: "invalid_mention_query" });
-});
+for (const representation of [null, "normalized-current-v1"]) {
+  test(`${representation ?? "legacy"} listMentions: defaults to caller; owner may query another member`, t => {
+    const f = setup(t, representation);
+    post(f, "owner", "@alice one");
+    post(f, "owner", "@bob two");
+    const alice = f.store.listMentions(f.keys.alice, "commons", {}, null);
+    assert.equal(alice.memberId, "alice");
+    assert.equal(alice.mentions.length, 1);
+    assert.equal(alice.mentions[0].state, "delivered");
+    const ownerView = f.store.listMentions(f.keys.owner, "commons", { memberId: "bob" }, null);
+    assert.equal(ownerView.memberId, "bob");
+    assert.equal(ownerView.mentions.length, 1);
+    assert.equal(ownerView.mentions[0].displayName, "Bobby Tables");
+    assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { memberId: "bob" }, null),
+      { status: 403, code: "mention_forbidden" }, "non-owner cannot read another member's mentions");
+    const filtered = f.store.listMentions(f.keys.alice, "commons", { state: "responded" }, null);
+    assert.equal(filtered.mentions.length, 0, "state filter applies");
+    assert.throws(() => f.store.listMentions(f.keys.alice, "commons", { state: "bogus" }, null),
+      { status: 422, code: "invalid_mention_query" });
+  });
+}
 
 // --- Store: chips on message views --------------------------------------------
 
