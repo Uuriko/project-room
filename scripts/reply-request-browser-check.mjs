@@ -1,4 +1,4 @@
-import { openComposerOptions } from "./room-chrome.mjs";
+import { ensurePeopleOpen, openComposerOptions, openMemberProfile } from "./room-chrome.mjs";
 // Synthetic human journeys against a disposable real service, not participant research.
 import { revealRecord } from "./reveal-record.mjs";
 import { join } from "node:path";
@@ -6,14 +6,18 @@ import { openRequestJournal, runRequestOnce } from "../client/request-runner.mjs
 import { hostReplyBody } from "../client/host-result.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { chromium } from "playwright";
 import { createAcceptanceFixture } from "./acceptance-fixture.mjs";
 import { createRoomServer } from "../server/http.mjs";
 import { signInFixture } from "./auth-signin.mjs";
+import { initialRoom } from "../server/bootstrap.mjs";
+import { RoomStore } from "../server/store.mjs";
+import { event } from "../src/events.js";
 
-async function setup(t, viewport = { width: 1280, height: 900 }) {
-  const fixture = createAcceptanceFixture({ dmConsent: true }), errors = [];
+async function setup(t, viewport = { width: 1280, height: 900 }, fixture = createAcceptanceFixture({ dmConsent: true })) {
+  const errors = [];
   const server = createRoomServer({ store: fixture.store, streamInterval: 60 });
   let browser;
   t.after(async () => {
@@ -105,6 +109,111 @@ for (const width of [1280, 390, 320]) test(`request journey at ${width}px: reque
   assert.equal(f.state().replyRequests[id].status, "answered");
   assert.deepEqual(f.state().workItems, before);
   await (await record(owner, id)).locator(".request-state").filter({ hasText: "Answered" }).waitFor();
+  assert.deepEqual(f.errors, []);
+});
+
+function namesakeFixture(original, alternative) {
+  const directory = mkdtempSync(join(tmpdir(), "room-reply-namesake-"));
+  const store = new RoomStore(join(directory, "room.sqlite"));
+  try {
+    // Replay older membership events without a name-policy stamp. Modern
+    // enrollment disallows duplicates, but existing matching names still serve.
+    const history = [...initialRoom(), ...[original, alternative].map(memberId => event({
+      roomId: "commons", actorId: "owner", type: "member.added",
+      data: { memberId, displayName: "Review agent", kind: "agent",
+        permissions: ["accept_work", "complete_work"], accountableHumanId: "owner" }
+    }))];
+    store.initialize(history, { representation: "normalized-current-v1" });
+    return { directory, store, keys: { owner: store.issueAccessKey("commons", "owner") } };
+  } catch (error) {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test("a formal request to a removed namesake is refused without retargeting", { timeout: 60000 }, async t => {
+  const original = "namesake-a", alternative = "namesake-b";
+  const f = await setup(t, undefined, namesakeFixture(original, alternative));
+  const member = memberId => f.store.roomAuthority("commons", { memberId }).members[memberId];
+  const requests = () => f.store.replyRequests.list(f.keys.owner, "commons", { direction: "outgoing" }).requests;
+  const matchingPosts = () => [...f.store.exportEvents(f.keys.owner, "commons")].filter(({ event }) =>
+    event.type === "message.posted" && event.data.body === draft);
+
+  const sender = await f.login("owner"), remover = await f.login("owner");
+  await enterConversation(sender);
+  await enterConversation(remover);
+  await ensurePeopleOpen(remover);
+  await openMemberProfile(remover, original);
+  const remove = remover.locator(`[data-member-remove="${original}"]`);
+  const recipient = sender.locator("#message-to-select");
+  const originalOption = recipient.locator(`option[value="${original}"]`);
+  const alternativeOption = recipient.locator(`option[value="${alternative}"]`);
+  const draft = "Record which parser rule needs clarification.";
+  await openComposerOptions(sender);
+  await sender.locator("#request-reply").click();
+  assert.match(await originalOption.textContent(), /Review agent.*namesake-a/);
+  assert.match(await alternativeOption.textContent(), /Review agent.*namesake-b/);
+  await recipient.selectOption(original);
+  await input(sender).fill(draft);
+
+  const commands = "**/api/rooms/commons/commands";
+  const formal = request => request.method() === "POST"
+    && new URL(request.url()).pathname === "/api/rooms/commons/commands"
+    && request.postDataJSON()?.data?.requestKind === "reply";
+  const deferred = Promise.withResolvers();
+  await sender.route(commands, async route => {
+    if (formal(route.request())) await deferred.promise;
+    await route.continue();
+  });
+
+  const selected = sender.waitForRequest(formal);
+  let stale;
+  try {
+    await input(sender).press("Enter");
+    stale = await selected;
+    assert.equal(stale.postDataJSON().data.toMemberId, original);
+    await remove.click();
+    assert.equal(await remove.textContent(), "Confirm remove");
+    const removed = remover.waitForResponse(response => {
+      const request = response.request();
+      return request.method() === "POST" && request.postDataJSON()?.type === "member.access_changed"
+        && request.postDataJSON().data.memberId === original;
+    });
+    await remove.click();
+    assert.equal((await removed).status(), 201);
+    assert.equal(member(original).active, false);
+    assert.equal(member(alternative).active, true);
+  } finally {
+    deferred.resolve();
+  }
+
+  const rejected = await stale.response();
+  assert.equal(rejected.status(), 422);
+  const refusal = (await rejected.json()).error;
+  assert.equal(refusal.code, "command_rejected");
+  assert.match(refusal.message, /Member access revoked/);
+  await failed(sender);
+  await sender.waitForFunction(memberId => {
+    const option = document.querySelector(`#message-to-select option[value="${memberId}"]`);
+    return option?.disabled && /unavailable/i.test(option.textContent);
+  }, original);
+  assert.equal(await recipient.inputValue(), original, "keep the stale exact selection until the user chooses again");
+  assert.equal(await input(sender).inputValue(), draft, "keep the refused draft");
+  assert.equal(await input(sender).evaluate(editor => editor.readOnly), false, "a definitive refusal unlocks editing");
+  assert.deepEqual(requests(), []);
+  assert.deepEqual(matchingPosts(), []);
+
+  await recipient.selectOption(alternative);
+  const selectedAgain = sender.waitForRequest(formal);
+  await input(sender).press("Enter");
+  const accepted = await selectedAgain;
+  assert.equal(accepted.postDataJSON().data.toMemberId, alternative);
+  assert.notEqual(accepted.postDataJSON().id, stale.postDataJSON().id);
+  assert.equal((await accepted.response()).status(), 201);
+  await saved(sender);
+  assert.deepEqual(requests().map(request => request.recipientId), [alternative]);
+  assert.deepEqual(matchingPosts().map(({ event }) => event.data.toMemberId), [alternative]);
   assert.deepEqual(f.errors, []);
 });
 

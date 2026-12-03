@@ -5,13 +5,15 @@ export type ChatAgent = {
   seatId: string;
   name: string;
   host: string;
+  available?: boolean;
 };
 
 const recipientLabel = ({ name, host }: ChatAgent) => `${name} · ${host}`;
 
-export function AgentPicker({ agents, selected, onSelect }: {
+export function AgentPicker({ agents, selectedSeat, disabled, onSelect }: {
   agents: readonly ChatAgent[];
-  selected: ChatAgent;
+  selectedSeat: string;
+  disabled?: boolean;
   onSelect: (seatId: string) => void;
 }) {
   const pickerId = useId();
@@ -26,10 +28,11 @@ export function AgentPicker({ agents, selected, onSelect }: {
     }))
     .filter(({ tier }) => Number.isFinite(tier))
     .sort((left, right) => left.tier - right.tier);
-  const keepsSelected = matches.some(({ agent }) => agent.seatId === selected.seatId);
+  const selected = agents.find(agent => agent.seatId === selectedSeat);
+  const keepsSelected = matches.some(({ agent }) => agent.seatId === selectedSeat);
 
   return (
-    <fieldset className="room-chat-recipient">
+    <fieldset className="room-chat-recipient" disabled={disabled}>
       <legend>Send to an agent</legend>
       <div>
         <label htmlFor={`${pickerId}-search`}>Find an agent</label>
@@ -45,12 +48,20 @@ export function AgentPicker({ agents, selected, onSelect }: {
         <select
           id={pickerId}
           size={Math.min(4, Math.max(2, matches.length + Number(!keepsSelected)))}
-          value={selected.seatId}
-          onChange={event => onSelect(event.currentTarget.value)}
+          value={selectedSeat}
+          onChange={event => {
+            const choice = agents.find(agent => agent.seatId === event.currentTarget.value);
+            if (choice && choice.available !== false) onSelect(choice.seatId);
+          }}
         >
-          {!keepsSelected && <option value={selected.seatId}>{recipientLabel(selected)} (current)</option>}
+          {!keepsSelected && <option value={selectedSeat} disabled={selected?.available === false || !selected}>
+            {selected ? recipientLabel(selected) + (selected.available === false ? " (unavailable)" : " (current)")
+              : selectedSeat ? "Previous recipient unavailable" : "Choose an agent"}
+          </option>}
           {matches.map(({ agent }) => (
-            <option key={agent.seatId} value={agent.seatId}>{recipientLabel(agent)}</option>
+            <option key={agent.seatId} value={agent.seatId} disabled={agent.available === false}>
+              {recipientLabel(agent)}{agent.available === false ? " (unavailable)" : ""}
+            </option>
           ))}
         </select>
       </div>

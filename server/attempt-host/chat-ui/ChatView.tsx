@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   activityPresentation,
   type PresentationEntry,
@@ -14,16 +14,21 @@ export type ChatTask = {
   title: string;
   agent: string;
   seatId?: string;
+  host?: string;
   message: string;
   activity?: PresentationEntry;
   blocker?: string;
 };
+
+export type ChatSendContext = { audience: string; repository: string; baseRef: string };
 
 type ChatViewProps = {
   task: ChatTask | null;
   agent?: string;
   host?: string;
   agents?: readonly ChatAgent[];
+  defaultSeatId?: string;
+  sendContext?: ChatSendContext;
   draftScope?: string;
   canSend?: boolean;
   onSend: (message: string, seatId?: string) => void | Promise<void>;
@@ -55,9 +60,11 @@ function saveTabValue(key: string, draft: string) {
   }
 }
 
-function Composer({ agent, host, draftKey, canSend, unavailable, onSend }: {
+function Composer({ agent, host, distinguishHost, sendContext, draftKey, canSend, unavailable, onSend }: {
   agent: string;
   host?: string;
+  distinguishHost: boolean;
+  sendContext?: ChatSendContext;
   draftKey: string;
   canSend: boolean;
   unavailable: string;
@@ -83,10 +90,14 @@ function Composer({ agent, host, draftKey, canSend, unavailable, onSend }: {
     }
   }
 
+  const label = distinguishHost && host ? `${agent} · ${host}` : agent;
   return <BuzzComposer
     value={draft}
-    label={`Message to ${agent}`}
-    submitLabel={`Send to ${agent}`}
+    label={`Message to ${label}`}
+    submitLabel={`Send to ${label}`}
+    context={sendContext && <span className="room-chat-target">
+      {sendContext.audience} · {sendContext.repository} @ {sendContext.baseRef}
+    </span>}
     trailingTool={<span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}
     sendDisabled={!canSend}
@@ -107,7 +118,7 @@ function TaskCard({ task, onOpen }: { task: ChatTask; onOpen: ChatViewProps["onO
     <article className="room-chat-task" aria-labelledby={titleId}>
       <h2 id={titleId}>{task.title}</h2>
       <p className="room-chat-status" role="status" aria-atomic="true">
-        {taskLabels[task.state]} <span>· {task.agent}</span>
+        {taskLabels[task.state]} <span>· {task.agent}{task.host ? ` · ${task.host}` : ""}</span>
       </p>
       {task.state === "blocked" && task.blocker && <p className="room-chat-blocker">{task.blocker}</p>}
       {(task.state === "working" || task.state === "blocked") && activity && (
@@ -132,35 +143,47 @@ function ChatConversation({
   agent = "Codex",
   host,
   agents,
+  defaultSeatId,
+  sendContext,
   draftScope,
   canSend = task === null,
   onSend,
   onOpen,
 }: ChatViewProps) {
   const titleId = useId();
+  const sending = useRef(false);
+  const [pickerLocked, setPickerLocked] = useState(false);
   const recipientKey = JSON.stringify(["room-chat-recipient", draftScope]);
-  const [selectedSeat, setSelectedSeat] = useState(() => readTabValue(recipientKey));
-  const recipient = agents?.find(choice => choice.seatId === selectedSeat)
-    ?? agents?.find(choice => choice.name === agent)
-    ?? agents?.[0];
-  const taskAgent = task && (task.seatId
-    ? agents?.find(choice => choice.seatId === task.seatId)
-    : recipient?.name === task.agent ? recipient : undefined);
-  const selectedAgent = task?.agent ?? recipient?.name ?? agent;
-  const selectedHost = (task ? taskAgent?.host : recipient?.host) ?? host;
-  const draftIdentity = task ? task.seatId ?? taskAgent?.seatId : recipient?.seatId;
-  const draftKey = JSON.stringify(["room-chat-draft", draftScope, draftIdentity ?? selectedAgent]);
-  const sendSeat = task ? taskAgent?.seatId : recipient?.seatId;
-  const noRecipient = agents !== undefined && sendSeat === undefined;
-  const send: ChatViewProps["onSend"] = sendSeat ? message => onSend(message, sendSeat) : onSend;
+  const [selectedSeat, setSelectedSeat] = useState(() =>
+    readTabValue(recipientKey) || defaultSeatId || (agents?.length === 1 ? agents[0].seatId : ""));
+  useEffect(() => {
+    if (selectedSeat) saveTabValue(recipientKey, selectedSeat);
+  }, [recipientKey, selectedSeat]);
+  const requestedSeat = task ? task.seatId ?? "" : agents === undefined ? "" : selectedSeat;
+  const recipient = agents?.find(choice => choice.seatId === requestedSeat);
+  const recipientUnavailable = agents !== undefined && (!recipient || recipient.available === false);
+  const selectedAgent = task?.agent ?? recipient?.name ?? (agents === undefined ? agent : "an agent");
+  const selectedHost = task?.host ?? recipient?.host ?? (agents === undefined ? host : undefined);
+  const draftKey = JSON.stringify(["room-chat-draft", draftScope, requestedSeat || selectedAgent]);
+  async function send(message: string) {
+    if (sending.current || recipientUnavailable) throw new Error("The current draft cannot be sent.");
+    sending.current = true;
+    setPickerLocked(true);
+    try {
+      await onSend(message, recipient?.seatId);
+    } finally {
+      sending.current = false;
+      setPickerLocked(false);
+    }
+  }
 
   return (
-    <section className="room-chat" aria-labelledby={titleId}>
+    <section className="room-chat" aria-labelledby={titleId} data-room-draft={draftKey}>
       <h1 id={titleId} className="room-chat-heading">Conversation</h1>
-      {!task && recipient && agents && agents.length > 1 && (
-        <AgentPicker agents={agents} selected={recipient} onSelect={seatId => {
+      {!task && agents && agents.length > 0 && (agents.length > 1 || recipientUnavailable) && (
+        <AgentPicker agents={agents} selectedSeat={requestedSeat} disabled={pickerLocked} onSelect={seatId => {
+          if (sending.current) return;
           setSelectedSeat(seatId);
-          saveTabValue(recipientKey, seatId);
         }} />
       )}
       {task && (
@@ -173,10 +196,13 @@ function ChatConversation({
         key={draftKey}
         agent={selectedAgent}
         host={selectedHost}
+        distinguishHost={(agents?.length ?? 0) > 1}
+        sendContext={sendContext}
         draftKey={draftKey}
-        canSend={canSend && !noRecipient}
-        unavailable={noRecipient
-          ? "No agent is available to receive this draft."
+        canSend={canSend && !recipientUnavailable}
+        unavailable={!task && recipientUnavailable
+          ? requestedSeat ? "This recipient is unavailable. Choose another agent. Your draft stays with this recipient."
+            : "Choose an agent to send this draft."
           : "This conversation supports one assignment. Your draft stays in this tab."}
         onSend={send}
       />

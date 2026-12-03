@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ChatView, type ChatTask } from "../chat-ui/ChatView";
+import { ChatView, type ChatTask, type ChatAgent, type ChatSendContext } from "../chat-ui/ChatView";
 import { GroupedFind, type FindEntry } from "../find-ui/GroupedFind";
 import { ResultView, type ResultSelection, type ResultFeedback, type Result } from "./ResultView";
 import { SidebarFrame } from "../../../vendor/buzz/sidebar-frame/index.ts";
@@ -15,6 +15,8 @@ type FocusedResult = {
 
 type View = {
   task: ChatTask | null;
+  agents: ChatAgent[];
+  sendContext: ChatSendContext;
   result: { revision: string } | null;
   currentRevision: string | null;
   execution: "scripted" | "native";
@@ -59,14 +61,17 @@ function Room() {
   const [tasks, setTasks] = useState<FindEntry[] | null>(null);
   const [tasksError, setTasksError] = useState(false);
   const pendingSend = useRef<{ message: string; operationId: string; seatId?: string } | undefined>(undefined);
+  const sending = useRef(false);
+  const sendGeneration = useRef(0);
   const target = useRef<HTMLElement>(null);
   const restoreNavigation = useRef(false);
-  const draftSelection = useRef<{ start: number; end: number; direction: "forward" | "backward" | "none" } | undefined>(undefined);
+  const draftSelection = useRef<{ identity: string; start: number; end: number; direction: "forward" | "backward" | "none" } | undefined>(undefined);
 
   function snapshotDraft() {
     const active = document.activeElement;
-    if (active instanceof HTMLTextAreaElement && target.current?.contains(active)) {
-      draftSelection.current = { start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
+    const identity = active?.closest<HTMLElement>("[data-room-draft]")?.dataset.roomDraft;
+    if (identity && active instanceof HTMLTextAreaElement && target.current?.contains(active)) {
+      draftSelection.current = { identity, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
     }
   }
 
@@ -91,9 +96,10 @@ function Room() {
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
+        const generation = sendGeneration.current;
         const state = await request<View>(reviewPath, undefined, controller.signal);
         if (controller.signal.aborted) return;
-        setView(state);
+        if (generation === sendGeneration.current) setView(state);
         if (reviewPath && state.focusedResult) {
           setReview({ path: reviewPath, data: state.focusedResult });
           setUnavailable(current => current === reviewPath ? "" : current);
@@ -151,7 +157,7 @@ function Room() {
     restoreNavigation.current = false;
     if (!route && draftSelection.current) {
       const draft = target.current?.querySelector("textarea");
-      if (draft) {
+      if (draft && draft.closest<HTMLElement>("[data-room-draft]")?.dataset.roomDraft === draftSelection.current.identity) {
         draft.focus();
         const { start, end, direction } = draftSelection.current;
         draft.setSelectionRange(start, end, direction);
@@ -186,16 +192,22 @@ function Room() {
   }
 
   async function send(message: string, seatId?: string) {
+    if (sending.current) throw new Error("A send is already in progress.");
+    sending.current = true;
     if (pendingSend.current?.message !== message || pendingSend.current?.seatId !== seatId) {
       pendingSend.current = { message, seatId, operationId: crypto.randomUUID() };
     }
     try {
-      setView(await request<View>("/send", pendingSend.current));
+      const state = await request<View>("/send", pendingSend.current);
+      sendGeneration.current += 1;
+      setView(state);
       pendingSend.current = undefined;
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not send");
       throw cause;
+    } finally {
+      sending.current = false;
     }
   }
 
@@ -264,7 +276,7 @@ function Room() {
         {currentRecord.resultId && <button type="button" onClick={() => open({ param: "result", id: currentRecord.resultId! })}>Review result</button>}
       </article> : <p role="status">{unavailable === recordId ? "Record unavailable" : "Loading record…"}</p>
       : view ? <ChatView task={view.task} onSend={send} draftScope="parser-fixture"
-        host={view.execution === "native" ? "Local test runner" : "Demo"}
+        agents={view.agents} sendContext={view.sendContext}
         onOpen={() => { if (view.result) open({ param: "revision", id: view.result.revision }); }} />
       : <p role="status">Opening the room…</p>}
     </main>

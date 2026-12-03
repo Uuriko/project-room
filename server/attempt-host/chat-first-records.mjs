@@ -21,19 +21,19 @@ export function createFixtureRecords({ store, command, roomId, owner, agent, sea
     workItemId: id, expectedRevision: work(id).revision, ...data,
   });
 
-  function publish(id, version, summary, contents, artifact) {
+  function publish(id, version, summary, contents, artifact, runner = { key: agent, seatId }) {
     const evidenceVersion = textVersion(contents);
-    const post = command(agent, "message.posted", { messageId: randomUUID(), workItemId: id, body: contents });
-    const completion = mutate(agent, id, "work.completed", {
+    const post = command(runner.key, "message.posted", { messageId: randomUUID(), workItemId: id, body: contents });
+    const completion = mutate(runner.key, id, "work.completed", {
       summary, nextAction: "Review the exact result", evidenceKind: "room_text",
       evidenceMessageId: post.data.messageId, evidenceMessageEventId: post.id, evidenceVersion,
-      previousCompletionEventId: work(id).receipt?.eventId ?? null, producerId: seatId,
+      previousCompletionEventId: work(id).receipt?.eventId ?? null, producerId: runner.seatId,
     });
     const completionEventId = completion.id;
     const rendered = artifact.kind === "preview" ? {
       kind: "preview", frameUrl: "/api/chat-first/preview/" + encodeURIComponent(completionEventId),
     } : artifact;
-    return { workItemId: id, completionEventId, evidenceVersion, version, summary, artifact: rendered };
+    return { workItemId: id, completionEventId, evidenceVersion, version, summary, artifact: rendered, producerId: work(id).receipt.producerId };
   }
 
   function publishExample(template, version) {
@@ -72,14 +72,14 @@ export function createFixtureRecords({ store, command, roomId, owner, agent, sea
     };
   }
 
-  function recordDecision(entry, decision, reason) {
+  function recordDecision(entry, decision, reason, workerKey = agent) {
     const id = entry.workItemId;
     const post = command(owner, "message.posted", { messageId: randomUUID(), workItemId: id, body: reason });
     mutate(owner, id, "owner.decision_recorded", {
       completionEventId: entry.completionEventId, evidenceVersion: entry.evidenceVersion,
       decision: decision === "accept" ? "approved" : "changes_requested", reason, sourceMessageId: post.data.messageId,
     });
-    if (decision === "request_changes") mutate(agent, id, "work.blocker_resolved", { resolution: "Fixture received the correction" });
+    if (decision === "request_changes") mutate(workerKey, id, "work.blocker_resolved", { resolution: "Fixture received the correction" });
   }
 
   for (const template of templates) {

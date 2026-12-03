@@ -14,6 +14,7 @@ function PickerFixture() {
       <ChatView
         task={null}
         agents={agents}
+        defaultSeatId="codex-mac"
         draftScope="isolated-picker"
         onSend={(message, seatId) => setReceipt({ message, seatId })}
         onOpen={() => {}}

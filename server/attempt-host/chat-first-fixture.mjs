@@ -20,6 +20,7 @@ const seatId = "codex";
 const target = "quantity.mjs";
 const testName = "quantity.test.mjs";
 const title = "Fix blank quantities in the import parser";
+const checkout = { repository: "fixture/parser", ref: "main" };
 const seed = "export function parseQuantity(value) {\n  return Number(value);\n}\n";
 const testSeed = `import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -39,7 +40,7 @@ function fixtureEdit(path, before, after) {
   return ["*** Update File: " + path, "@@", ...lines(before, "-"), ...lines(after, "+")];
 }
 
-async function scriptedProducer({ repo, variant, onActivity }) {
+export async function scriptedProducer({ repo, variant, onActivity }) {
   onActivity();
   await writeFile(join(repo, target), variant === 1 ? first : second);
   if (variant === 2) await writeFile(join(repo, testName), testSecond);
@@ -63,6 +64,7 @@ async function requestBody(request) {
 export async function startChatFirstFixture({
   uiDir = fileURLToPath(new URL("./chat-first-ui/dist/", import.meta.url)),
   producer = scriptedProducer,
+  additionalRunners = [],
 } = {}) {
   const repo = await mkdtemp(join(tmpdir(), "room-chat-first-"));
   const store = new RoomStore(":memory:");
@@ -87,9 +89,18 @@ export async function startChatFirstFixture({
     store.initialize(initialRoom(roomId));
     const owner = store.issueAccessKey(roomId, "owner");
     const command = (key, type, data, id = randomUUID()) => store.command(key, roomId, { id, type, data }).event;
-    command(owner, "member.added", { memberId: seatId, displayName: "Codex", kind: "agent",
-      permissions: ["accept_work", "complete_work"] });
-    const agent = store.issueAccessKey(roomId, seatId);
+    const runners = new Map();
+    const mode = producer === scriptedProducer ? "scripted" : "native";
+    for (const entry of [{ seatId, name: "Codex", host: mode === "native" ? "Local test runner" : "Demo",
+      produce: producer, mode }, ...additionalRunners]) {
+      const { seatId: id, name, memberName = name, host, produce, mode = "scripted" } = entry;
+      assert.ok(id && name && host && typeof produce === "function" && !runners.has(id));
+      command(owner, "member.added", { memberId: id, displayName: memberName, kind: "agent",
+        permissions: ["accept_work", "complete_work"] });
+      runners.set(id, { seatId: id, name, host, produce, mode, key: store.issueAccessKey(roomId, id) });
+    }
+    const member = id => store.room(roomId).state.members[id];
+    const agent = runners.get(seatId).key;
     const item = () => store.room(roomId).state.workItems[workItemId];
     const update = (key, type, data = {}) => command(key, type, {
       workItemId, expectedRevision: item().revision, ...data,
@@ -104,28 +115,32 @@ export async function startChatFirstFixture({
       const result = revision ? results.get(revision) : activeResult;
       const acceptedRevision = activeResult && work?.decision?.decision === "approved" &&
         work.decision.completionEventId === activeResult.completionEventId ? activeResult.revision : null;
+      const runner = work ? runners.get(work.accountableMemberId) : null;
       return {
-        task: work ? {
-          title, agent: "Codex", seatId, message: sendReceipt.message,
+        sendContext: { audience: "Room", repository: checkout.repository, baseRef: checkout.ref },
+        agents: Array.from(runners.values(), ({ seatId, name, host }) => ({ seatId, name, host }))
+          .filter(choice => member(choice.seatId)?.active),
+        task: runner ? {
+          title, agent: runner.name, host: runner.host, seatId: runner.seatId, message: sendReceipt.message,
           state: failure ? "blocked" : acceptedRevision ? "accepted" : work.state === "completed" ? "ready"
             : work.state === "working" && observedWork ? "working" : "queued",
           activity: failure || (work.state === "working" && observedWork) ? { title: failure ?? "Editing and checking the fixture", input: "", output: "" } : undefined,
         } : null,
         result: result ?? null,
-        execution: producer === scriptedProducer ? "scripted" : "native",
+        execution: runner?.mode ?? mode,
         currentRevision: activeResult?.revision ?? null,
         acceptedRevision,
       };
     };
 
-    async function produce(variant) {
+    async function produce(variant, runner) {
       observedWork = false;
-      update(agent, "work.started");
+      update(runner.key, "work.started");
       const changes = variant === 1 ? fixtureEdit(target, seed, first)
         : [...fixtureEdit(target, first, second), ...fixtureEdit(testName, testSeed, testSecond)];
       const patchText = ["*** Begin Patch", ...changes, "*** End Patch", ""].join("\n");
-      const native = await producer({ repo, variant, patchText, target, onActivity: () => { observedWork = true; } });
-      if (producer !== scriptedProducer) {
+      const native = await runner.produce({ repo, variant, patchText, target, seatId: runner.seatId, onActivity: () => { observedWork = true; } });
+      if (runner.mode === "native") {
         assert.ok(native?.threadId && native?.turnId, "Native session and turn must be identified");
         assert.deepEqual(native.approvalRequests, [], "Routine edits require no native approval");
       }
@@ -148,39 +163,40 @@ export async function startChatFirstFixture({
       const evidence = [execution, "Base: " + base, "Revision: " + revision, "Tree: " + tree,
         "Patch set: " + textVersion(JSON.stringify(files)), stdout.trim()].join("\n");
       const artifact = { kind: "diff", revision, files, testOutput: stdout.trim() };
-      const result = store.transaction(() => records.publish(workItemId, variant, title, evidence, artifact));
+      const result = store.transaction(() => records.publish(workItemId, variant, title, evidence, artifact, runner));
       records.bind(result);
       activeResult = { ...result, revision, base, tree, files, testOutput: stdout.trim(), native };
       results.set(revision, activeResult);
     }
 
-    function launch(variant) {
-      activeRun = new Promise(resolve => setImmediate(resolve)).then(() => produce(variant)).catch(error => {
+    function launch(variant, runner) {
+      activeRun = new Promise(resolve => setImmediate(resolve)).then(() => produce(variant, runner)).catch(error => {
         failure = "Fixture failed. See the server log.";
         console.error(error);
-        if (item()?.state === "working") {
-          update(agent, "work.blocked", { reason: failure, nextAction: "Inspect the test fixture" });
+        if (item()?.state === "working" && member(runner.seatId)?.active) {
+          update(runner.key, "work.blocked", { reason: failure, nextAction: "Inspect the test fixture" });
         }
       });
     }
 
     function submit(body) {
-      const { message, operationId, seatId: requestedSeat = seatId } = body ?? {};
-      if (requestedSeat !== seatId) return 403;
+      const { message, operationId, seatId: requestedSeat = runners.size === 1 ? seatId : undefined } = body ?? {};
+      const runner = runners.get(requestedSeat);
+      if (!runner || !member(requestedSeat)?.active) return 403;
       if (typeof message !== "string" || message.trim().length === 0 || message.length > 4000 ||
           typeof operationId !== "string" || !/^[A-Za-z0-9_-]{8,96}$/.test(operationId)) return 400;
-      if (sendReceipt) return sendReceipt.operationId === operationId && sendReceipt.message === message ? 200 : 409;
+      if (sendReceipt) return sendReceipt.operationId === operationId && sendReceipt.message === message && sendReceipt.seatId === requestedSeat ? 200 : 409;
       store.transaction(() => {
         const source = command(owner, "message.posted", { messageId: randomUUID(), body: message }, operationId);
         command(owner, "work.proposed", { workItemId, title, definitionOfDone: "Parser tests pass and the exact Git result is accepted",
-          accountableMemberId: seatId, humanDecisionMakerId: "owner", ownerDecisionRequired: true, mode: "write",
+          accountableMemberId: requestedSeat, humanDecisionMakerId: "owner", ownerDecisionRequired: true, mode: "write",
           sourceMessageId: source.data.messageId });
-        update(agent, "work.accepted");
-        update(agent, "claim.acquired", { repository: "fixture/parser", ref: "main", paths: [target, testName],
+        update(runner.key, "work.accepted");
+        update(runner.key, "claim.acquired", { ...checkout, paths: [target, testName],
           expiresAt: new Date(Date.now() + 3600000).toISOString() });
       });
-      sendReceipt = { operationId, message };
-      launch(1);
+      sendReceipt = { operationId, message, seatId: requestedSeat };
+      launch(1, runner);
       return 200;
     }
 
@@ -211,8 +227,10 @@ export async function startChatFirstFixture({
       const reason = decision === "accept" ? "Accepted the reviewed Git result"
         : comments.map(({ path, side, startLine, endLine, text }) =>
             path + ":" + startLine + "-" + endLine + " (" + side + "): " + text.trim()).join("\n").slice(0, 1800);
-      store.transaction(() => records.recordDecision(activeResult, decision, reason));
-      if (decision === "request_changes") launch(2);
+      const runner = runners.get(item().accountableMemberId);
+      if (decision === "request_changes" && !member(runner.seatId)?.active) return 403;
+      store.transaction(() => records.recordDecision(activeResult, decision, reason, runner.key));
+      if (decision === "request_changes") launch(2, runner);
       return 200;
     }
 
@@ -277,6 +295,12 @@ export async function startChatFirstFixture({
     await once(server, "listening");
     return {
       origin: "http://127.0.0.1:" + server.address().port,
+      removeAgent(id) {
+        const current = member(id);
+        if (!runners.has(id) || !current?.active) return;
+        command(owner, "member.access_changed", { memberId: id, expectedMemberRevision: current.revision,
+          permissions: current.permissions, active: false });
+      },
       async close() {
         closing = true;
         await new Promise(resolve => server.close(resolve));
