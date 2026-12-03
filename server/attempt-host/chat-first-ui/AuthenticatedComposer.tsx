@@ -40,7 +40,7 @@ function readPending(key: string): MessageCommand | undefined {
       !uuid.test(data.messageId) || typeof data.body !== "string" || !data.body.trim() ||
       data.channelId !== "general" || Object.keys(command).length !== 3) return;
     if (Object.keys(data).length === 3 || (Object.keys(data).length === 4 && (validId(data.sharedAgentId) || validId(data.replyToId) || data.mentionPolicy === "literal"))
-      || (Object.keys(data).length === 5 && validId(data.sharedAgentId) && validId(data.replyToId))
+      || (Object.keys(data).length === 5 && (validId(data.sharedAgentId) || data.mentionPolicy === "literal") && validId(data.replyToId))
       || (data.requestKind === "reply" && typeof data.toMemberId === "string" &&
       data.replyToId === null && Object.keys(data).length === 6)) return command;
   } catch { /* Tab storage is optional. */ }
@@ -249,9 +249,9 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       if (replyId && !retry) {
         const selected = await client.conversation({ channelId: "general", messageId: replyId, limit: 1, fresh: true });
         const source = selected.messages[0];
-        if (!owned() || !source?.sharedAgentId || source.deletedAt || source.replyToId
+        if (!owned() || source?.id !== replyId || source.deletedAt || source.replyToId || source.toMemberId
           || (command.data.sharedAgentId && (source.sharedAgentId !== command.data.sharedAgentId || source.authorId !== identity.member.id)))
-          throw Error("The shared ask is no longer available.");
+          throw Error("The room message is no longer available.");
       }
       savePending(key, command);
       attempted = true;
@@ -281,7 +281,7 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
         // The service checks an exact replay before it checks DM consent.
         const refused = (error as { status?: number; code?: string });
         if (!attempted || draftRefused(error, retry) || (refused.status === 409 &&
-          (refused.code === "shared_ask_unavailable" || refused.code === "shared_follow_up_unavailable"))
+          ["shared_ask_unavailable", "shared_follow_up_unavailable", "room_reply_unavailable"].includes(refused.code ?? ""))
           || (refused.status === 403 && DM_CONSENT_REFUSAL_CODES.includes(refused.code ?? ""))) {
           savePending(key);
           setPending(undefined);
@@ -310,9 +310,9 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
   }
 
   function sendRoomReply(body: string) {
-    if (!replySource) throw Error("Open a shared ask before replying.");
+    if (!replySource) throw Error("Open a room message before replying.");
     const data = { messageId: crypto.randomUUID(), body, channelId: "general", replyToId: replySource.id,
-      ...(replySource.targetAgentId ? { sharedAgentId: replySource.targetAgentId } : {}) };
+      ...(replySource.targetAgentId ? { sharedAgentId: replySource.targetAgentId } : { mentionPolicy: "literal" }) };
     return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
   }
 

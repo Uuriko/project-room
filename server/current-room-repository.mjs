@@ -824,8 +824,8 @@ function commandContextFromHead(store,roomId,command,head,b,{readMessage,readWor
   let cursor = command.data.replyToId ?? (['message.edited','message.pinned','message.unpinned'].includes(command.type)?command.data.messageId:command.type==='message.deleted'?messages.get(command.data.messageId)?.value.replyToId:null), childSeq = Number.MAX_SAFE_INTEGER;
   for(let depth=0;cursor;depth++) {
     if(depth>=32)refuse('Reply ancestry exceeds bounded context');
-    const exactSharedRoot=depth===0&&command.type==='message.posted'&&command.data.sharedAgentId;
-    const source=readMessage||exactSharedRoot?loadMessage(cursor):messages.get(cursor)??readCurrentMessageHeader(db,roomId,cursor,b);if(!source)break;
+    const exactPublicRoot=depth===0&&command.type==='message.posted'&&(command.data.sharedAgentId||command.data.mentionPolicy==='literal');
+    const source=readMessage||exactPublicRoot?loadMessage(cursor):messages.get(cursor)??readCurrentMessageHeader(db,roomId,cursor,b);if(!source)break;
     if(!messages.has(cursor))messages.set(cursor,source);
     if(source.row.seq>=childSeq)corrupt('reply ancestry is cyclic or out of order');childSeq=source.row.seq;
     const request=readCurrentRecord(db,roomId,'replyRequests',cursor,b);

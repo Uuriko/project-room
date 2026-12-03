@@ -886,7 +886,9 @@ export function validateCommand(command) {
   if (command.type === T.MESSAGE_POSTED) {
     try { replyPostMode(command.data); } catch (error) { fail(422, "invalid_command", error.message); }
     if (Object.hasOwn(command.data, "mentionPolicy") && (command.data.mentionPolicy !== "literal"
-      || Object.keys(command.data).length !== 4 || !validId(command.data.messageId) || !validId(command.data.channelId)
+      || Object.keys(command.data).some(key => !["messageId", "body", "channelId", "mentionPolicy", "replyToId"].includes(key))
+      || Object.hasOwn(command.data, "replyToId") && !validId(command.data.replyToId)
+      || !validId(command.data.messageId) || !validId(command.data.channelId)
       || typeof command.data.body !== "string")) {
       fail(422, "invalid_command", "Literal mentions are available on a public room message only");
     }
@@ -7491,6 +7493,12 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         command = { ...command, data };
       }
       room = prepareMessageCommand(this, roomId, room, command, auth.member.id);
+      if (literalPost && command.data.replyToId) {
+        const root = room.state.messages.find(message => message.id === command.data.replyToId);
+        if (!root || root.toMemberId || root.replyToId || (root.channelId ?? DEFAULT_CHANNEL_ID) !== command.data.channelId
+          || !messageVisibleToViewer(root, auth.member.id, this.historyFloor(roomId, auth.member.id)))
+          fail(409, "room_reply_unavailable", "The original room message is unavailable for this reply");
+      }
       if (sharedAgentId) {
         if (command.data.replyToId) {
           const root = (room.state.messages ?? []).find(message => message.id === command.data.replyToId);
