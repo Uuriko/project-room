@@ -4,8 +4,8 @@ import type { RoomClient } from "../../../src/client.js";
 import { captureReadingAnchor, restoreReadingAnchor, type ReadingAnchor } from "../../../vendor/buzz/reading-position/reading-anchor";
 
 type Message = { id: string; body: string; authorId: string; createdAt: string; deletedAt?: string;
-  sharedAgentId?: string; replyToId?: string; toMemberId?: string };
-export type ReplySource = Pick<Message, "id" | "body" | "authorId"> & { targetAgentId?: string; originalAgentId?: string };
+  sharedAgentId?: string; replyToId?: string; toMemberId?: string; kind?: string; workItemId?: string };
+export type ReplySource = Pick<Message, "id" | "body" | "authorId" | "sharedAgentId" | "kind" | "workItemId"> & { targetAgentId?: string; originalAgentId?: string };
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const ACK_REFRESH_MS = 2_000;
 const ACK_WATCH_MS = 60_000;

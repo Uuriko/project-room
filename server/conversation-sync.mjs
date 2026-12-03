@@ -6,9 +6,10 @@ import { hydrateRecordText } from "./projection-at-rest.mjs"; // Phase 1a
 import { ServiceError } from "./service-error.mjs";
 import { validId, DEFAULT_CHANNEL_ID } from "../src/events.js";
 import { markIfOther, withContentTrust, stampThread } from "./content-trust.mjs";
-import { messageInHistory, messageVisibleToViewer } from "./history-visibility.mjs";
+import { messageInHistory } from "./history-visibility.mjs";
 import { archiveMarker, THREAD_VISIBILITY_INDEXES } from "./messages-store.mjs";
 import { identityNamesForRoom, resolveMentionTargetsInText } from "./mention-lifecycle.mjs";
+import { canAddressAgentInThread } from "./mention-receipts.mjs";
 import { squadMentionTargets } from "./squads.mjs";
 
 const keys = new WeakMap();
@@ -331,9 +332,8 @@ export function readMessageContext(store, token, roomId, messageId, expectedSess
     const addressed = auth.member.kind === 'agent' && message.sharedAgentId === auth.member.id
       && !message.toMemberId && !message.deletedAt && typeof message.body === 'string';
     const root = addressed && message.replyToId ? selectedMessageRecord(store, roomId, message.replyToId, true) : null;
-    const liveRoot = !message.replyToId || (root?.authorId === message.authorId && root.sharedAgentId === auth.member.id
-      && !root.replyToId && !root.toMemberId && root.channelId === message.channelId
-      && messageVisibleToViewer(root, auth.member.id, store.historyFloor(roomId, auth.member.id)));
+    const liveRoot = !message.replyToId || (addressed &&
+      canAddressAgentInThread(store, roomId, root, message.authorId, auth.member.id, message.channelId));
     const opening = addressed && liveRoot
       ? store.db.prepare(`SELECT e.id FROM messages m JOIN events e ON e.room_id=m.room_id AND e.sequence=m.seq
         WHERE m.room_id=? AND m.message_id=? AND length(CAST(e.body AS BLOB))<=131072
