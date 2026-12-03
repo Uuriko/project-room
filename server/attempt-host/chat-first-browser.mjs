@@ -90,11 +90,20 @@ test("chat-first review binds corrections and acceptance to the displayed Git re
   await staleTab.goto(page.url());
   await staleTab.getByRole("button", { name: "Accept revision", exact: true }).waitFor();
 
-  const commentOnAddedLine = page.getByRole("button", { name: /^Comment on added line \d+ in / }).first();
-  await commentOnAddedLine.waitFor();
-  const anchor = (await commentOnAddedLine.getAttribute("aria-label")).match(/^Comment on added line (\d+) in (.+)$/);
-  assert.ok(anchor, "the visible diff exposes an exact file and line");
-  await commentOnAddedLine.press("Enter");
+  const changedFile = page.getByRole("combobox", { name: "Changed file", exact: true });
+  await changedFile.selectOption("quantity.mjs");
+  const targetPath = await changedFile.inputValue();
+  const diff = page.getByRole("region", { name: "Diff viewport" });
+  await diff.getByText("quantity.mjs", { exact: true }).first().waitFor();
+  await diff.locator("[data-line]").first().waitFor();
+  await mkdir("test-results", { recursive: true });
+  await page.screenshot({ path: "test-results/t3-workbench-desktop.png" });
+  await page.getByText("Find changed line", { exact: true }).press("Enter");
+  const lines = page.getByRole("combobox", { name: "Changed line", exact: true });
+  const changedLine = await lines.locator('option[value^="additions:"]').first().getAttribute("value");
+  assert.ok(changedLine, "the selected file offers an exact added line");
+  await lines.selectOption(changedLine);
+  await page.getByRole("button", { name: "Comment on line", exact: true }).press("Enter");
   await page.getByRole("textbox", { name: "Correction", exact: true }).fill(correctionText);
   await page.getByRole("button", { name: "Add comment", exact: true }).click();
 
@@ -106,10 +115,10 @@ test("chat-first review binds corrections and acceptance to the displayed Git re
   assert.equal(decision.decision, "request_changes");
   assert.equal(decision.comments.length, 1);
   const [comment] = decision.comments;
-  assert.equal(comment.path, anchor[2]);
+  assert.equal(comment.path, targetPath);
   assert.equal(comment.side, "additions");
-  assert.equal(comment.startLine, Number(anchor[1]));
-  assert.equal(comment.endLine, Number(anchor[1]));
+  assert.equal(comment.startLine, Number(changedLine.split(":")[1]));
+  assert.equal(comment.endLine, Number(changedLine.split(":")[1]));
   assert.equal(comment.text, correctionText);
   assert.ok(comment.patch, "the correction includes the selected patch context");
   const correctionResponse = await correctionRequest.response();
@@ -155,6 +164,10 @@ test("chat-first review binds corrections and acceptance to the displayed Git re
   await acceptRevision.waitFor();
   assert.equal(new URL(page.url()).searchParams.get("revision"), second.revision, "narrow layout opens the same result");
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "review fits a narrow viewport");
+
+  const narrowDiff = page.getByRole("region", { name: "Diff viewport" });
+  await narrowDiff.locator("[data-line]").first().waitFor();
+  await page.screenshot({ path: "test-results/t3-workbench-narrow.png" });
 
   const sentAcceptance = page.waitForRequest(req => new URL(req.url()).pathname === "/api/chat-first/decision" && req.method() === "POST");
   await acceptRevision.click();

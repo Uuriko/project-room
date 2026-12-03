@@ -23,6 +23,7 @@ const parserFile = "parser.mjs";
 const casesFile = "quantities.tsv";
 const extras = Array.from({ length: 10 }, (_, index) => `samples/group-${String(index + 1).padStart(2, "0")}/config.txt`);
 const targetFile = extras.at(-1);
+const secondTargetFile = extras[2];
 const adjacentFile = extras.at(-2);
 const files = [parserFile, casesFile, ...extras];
 const originalLine = 'return Number(value ?? "0");';
@@ -164,9 +165,27 @@ for (const width of [320, 1280]) {
       has: owner.getByText(path, { exact: true }),
     });
     const target = summary(targetFile);
+    const secondTarget = summary(secondTargetFile);
     const focused = owner.locator(":focus");
     const toggleFile = locator => width === 320 ? locator.tap() : locator.click();
     const sample = (index, submission) => code.getByText(`Fixture config ${index}: ${submission.values}`, { exact: false });
+    async function visiblePoint(locator, label) {
+      const point = await locator.evaluate(node => {
+        const rect = node.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, hit: hit === node || (hit !== null && node.contains(hit)) };
+      });
+      assert.equal(point.hit, true, `${label} must be reachable at (${point.x}, ${point.y}) without scrolling`);
+      return point;
+    }
+    async function openScrolledPicker() {
+      const point = await visiblePoint(jump, "file picker in the scrolled review");
+      if (width === 320) await owner.touchscreen.tap(point.x, point.y);
+      else await owner.mouse.click(point.x, point.y);
+      await search.and(focused).waitFor();
+      await visiblePoint(search, "file search in the scrolled review");
+    }
     async function checkRevisionDisclosure(submission) {
       const disclosure = owner.locator("details.room-code-provenance");
       const toggle = disclosure.getByText("Reported submission details", { exact: true });
@@ -220,6 +239,33 @@ for (const width of [320, 1280]) {
     assert.equal(pickerRequests.length, 1);
     assert.deepEqual(await code.locator("details.room-review-file:has([data-review-line]) > summary").allTextContents(),
       [parserFile, targetFile]);
+    // Move between distant files without relying on Playwright scrolling the control into view.
+    await visiblePoint(target, "first selected file");
+    await openScrolledPicker();
+    await search.fill("group-03/config.txt");
+    await code.getByRole("option", { name: secondTargetFile, exact: true }).waitFor();
+    await search.press("Enter");
+    await search.waitFor({ state: "hidden" });
+    await secondTarget.and(focused).waitFor();
+    await sample(3, first).waitFor();
+    await visiblePoint(secondTarget, "second selected file");
+    await visiblePoint(jump, "file picker after the second jump");
+    assert.equal(new URL(owner.url()).hash, exactHash(first));
+    assert.equal(pickerRequests.length, 1);
+    await owner.screenshot({ path: `test-results/authenticated-file-jump-second-${width}.png` });
+
+    await openScrolledPicker();
+    await search.press("Escape");
+    await search.waitFor({ state: "hidden" });
+    await jump.and(focused).waitFor();
+    await visiblePoint(jump, "focus returned to Jump after Escape");
+
+    await openScrolledPicker();
+    await owner.keyboard.press("Tab");
+    assert.equal(await search.and(focused).count(), 0);
+    assert.equal(await focused.evaluate(node => node.tabIndex >= 0 && !node.matches(":disabled, [aria-disabled=true]")), true);
+    await visiblePoint(focused, "next focus after leaving file search");
+    await secondTarget.focus();
 
     change("reviewer", T.VERIFICATION_RECORDED, { result: "fail", completionEventId: first.completionId,
       evidenceVersion: textVersion(first.body), summary: "Keep missing input distinct.", nextAction: "Revise the patch." });
@@ -231,9 +277,9 @@ for (const width of [320, 1280]) {
     assert.notEqual(second.fileId, first.fileId);
     await latest.waitFor();
     await owner.getByText("Earlier submission", { exact: false }).waitFor();
-    await target.and(focused).waitFor();
-    assert.equal(await sample(10, first).isVisible(), true);
-    assert.equal(await sample(10, replacement).count(), 0);
+    await secondTarget.and(focused).waitFor();
+    assert.equal(await sample(3, first).isVisible(), true);
+    assert.equal(await sample(3, replacement).count(), 0);
     assert.equal(new URL(owner.url()).hash, exactHash(first));
     await checkRevisionDisclosure(first);
     assert.equal(await code.getByText(originalLine, { exact: false }).isVisible(), true);

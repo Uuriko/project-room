@@ -50,6 +50,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
   }>();
   const timeline = useRef<HTMLDivElement>(null);
   const anchor = useRef<ReadingAnchor | undefined>(undefined);
+  const keyboardPagingControl = useRef<HTMLButtonElement | null>(null);
   const reachedEnd = useRef(true);
 
   useEffect(() => {
@@ -70,10 +71,18 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
   useLayoutEffect(() => {
     const element = timeline.current;
     const saved = anchor.current;
+    const control = keyboardPagingControl.current;
     anchor.current = undefined;
+    keyboardPagingControl.current = null;
     if (!element?.clientHeight) return;
     if (saved) restoreReadingAnchor(element, saved);
     else if (reachedEnd.current) element.scrollTop = element.scrollHeight;
+    const { activeElement, body } = element.ownerDocument;
+    // Retry is removed on success. Leave focus alone if the reader moved it while loading.
+    if (!control || (activeElement !== control && (control.isConnected || activeElement !== body))) return;
+    const visibleAnchor = saved ?? captureReadingAnchor(element);
+    if (visibleAnchor) element.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(visibleAnchor.id)}"]`)
+      ?.focus({ preventScroll: true });
   }, [messages]);
 
   useEffect(() => {
@@ -138,11 +147,15 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
     const node = event.currentTarget;
     reachedEnd.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
   }}>
-    {failed && <p className="room-live-empty" role="status">Conversation unavailable. <button type="button" onClick={() => setReload(value => value + 1)}>Retry</button></p>}
+    {failed && <p className="room-live-empty" role="status">Conversation unavailable. <button type="button" onClick={event => {
+      keyboardPagingControl.current = loadingEarlier && event.detail === 0 ? event.currentTarget : null;
+      setReload(value => value + 1);
+    }}>Retry</button></p>}
     {window && (window.nextCursor || pageCount > 1) && <div className="room-history-controls">
       <button type="button" aria-disabled={loadingEarlier || !window.nextCursor || undefined}
-        onClick={() => {
+        onClick={event => {
           if (!window.nextCursor || loadingEarlier) return;
+          keyboardPagingControl.current = event.detail === 0 ? event.currentTarget : null;
           reachedEnd.current = false;
           setPageCount(window.pages + 1);
         }}>
@@ -150,7 +163,7 @@ export function RoomTimeline({ client, sequence, name, visible, onReply, replyUn
       </button>
     </div>}
     {messages ? <ol aria-label="Room messages">
-      {messages.filter(message => !attached.has(message.id)).map(message => <li key={message.id} data-message-id={message.id}>
+      {messages.filter(message => !attached.has(message.id)).map(message => <li key={message.id} data-message-id={message.id} tabIndex={-1}>
         <header><strong>{name(message.authorId)}</strong><time dateTime={message.createdAt}>{time.format(new Date(message.createdAt))}</time></header>
         <p>{message.body}</p>
         {message.sharedAgentId && <div className="room-shared-ask">

@@ -107,6 +107,8 @@ for (const width of [320, 1280]) {
 
     const after = await oldestVisible.boundingBox();
     assert.ok(after && Math.abs(after.y - before.y) <= 2, `anchor moved from ${before.y} to ${after?.y}px`);
+    assert.equal(await oldestVisible.evaluate(node => document.activeElement === node.closest("li")), true,
+      "keyboard paging leaves focus on the visible reading anchor");
     assert.equal(await oldestVisible.count(), 1);
     assert.equal(await message(publicCount).count(), 1);
     assert.equal(await message(1).count(), 0, "one load requests one bounded page");
@@ -144,10 +146,27 @@ for (const width of [320, 1280]) {
       const retryAfter = await retryAnchor.boundingBox();
       assert.ok(retryAfter && Math.abs(retryAfter.y - retryBefore.y) <= 2,
         `anchor moved on retry from ${retryBefore.y} to ${retryAfter?.y}px`);
+      assert.equal(await retryAnchor.evaluate(node => document.activeElement === node.closest("li")), true,
+        "successful keyboard Retry leaves focus on the visible reading anchor");
       assert.equal(await message(22).count(), 1);
       assert.equal(await timeline.getByText("Private peer note", { exact: false }).count(), 0);
       assert.equal(await composer.inputValue(), draft);
       assert.deepEqual(errors, []);
+    } else {
+      await page.locator("[data-room-timeline]").evaluate(node => { node.scrollTop = 0; });
+      const pointerAnchor = message(publicCount - 63);
+      const pointerBefore = await pointerAnchor.boundingBox();
+      await earlier.click();
+      await message(1).waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const pointerAfter = await pointerAnchor.boundingBox();
+      assert.ok(pointerBefore && pointerAfter && Math.abs(pointerAfter.y - pointerBefore.y) <= 2,
+        "pointer paging preserves the visible reading position");
+      assert.equal(await pointerAnchor.evaluate(node => document.activeElement === node.closest("li")), false,
+        "pointer paging does not move focus to a message");
+      assert.equal(await composer.inputValue(), draft);
+      assert.deepEqual(await composer.evaluate(node => ({ start: node.selectionStart, end: node.selectionEnd,
+        direction: node.selectionDirection })), selection);
     }
   });
 }

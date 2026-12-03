@@ -96,3 +96,35 @@
 .room-review-compact-heading { padding: .35rem .8rem; min-height: 2.5rem; align-items: center; }
 .room-review-compact-heading .room-review-file-tools { width: 100%; justify-content: space-between; }
 .room-review-a11y-title { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+
+.room-review-workbench {
+  --code-background: var(--review-surface);
+  --code-foreground: var(--review-ink);
+  --diff-addition: var(--review-add);
+  --diff-deletion: var(--review-delete);
+  --diff-addition-foreground: light-dark(#26653b, #97d8a9);
+  --diff-deletion-foreground: light-dark(#a52f38, #efa2a8);
+  --info-foreground: var(--accent, #496ac6);
+  --primary: var(--accent, #496ac6);
+  --font-mono: ui-monospace, monospace;
+  --font-sans: system-ui, sans-serif;
+  min-width: 0;
+}
+
+.room-review-workbench-tools, .room-review-workbench-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .4rem .9rem;
+}
+
+.room-review-workbench-tools { padding: .25rem .6rem; border-block-end: 1px solid var(--review-border); font-size: .875rem; gap: .25rem .65rem; }
+.room-review-workbench-lines { margin-block: .3rem .1rem; }
+.room-review-workbench-tools label { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .35rem .55rem; min-width: 0; }
+.room-review-workbench-tools summary { cursor: pointer; }
+.room-review-workbench-tools select { font: inherit; max-width: min(36ch, 72vw); }
+.room-review-workbench-tools button[aria-disabled="true"] { opacity: .55; }
+
+.room-review-code-frame { min-width: 0; min-height: 0; overflow: hidden; }
+.room-review-code-viewport { height: 100%; min-height: 0; overflow: auto; }
+.room-review-code-viewport:focus-visible { outline: 2px solid var(--accent, #496ac6); outline-offset: -2px; }

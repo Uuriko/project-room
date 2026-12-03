@@ -1,5 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { parsePatchFiles } from "../../../vendor/t3/review/pierre.ts";
+import type { FileDiffMetadata } from "../../../vendor/t3/review/codeViewTypes";
 import { isCommentSubmitShortcut } from "../../../vendor/t3/review/commentSubmitShortcut.ts";
 import {
   buildDiffReviewComment,
@@ -10,7 +11,13 @@ import "./review-view.css";
 
 export type ReviewFile = { readonly path: string; readonly patch: string };
 type Side = "additions" | "deletions";
-type Anchor = { readonly path: string; readonly side: Side; readonly line: number };
+export type Anchor = { readonly path: string; readonly side: Side; readonly line: number };
+export type ReviewCodeWorkbenchProps = {
+  files: readonly { readonly path: string; readonly diff: FileDiffMetadata }[];
+  scope: string;
+  editable: boolean;
+  onSelectLine: (line: Anchor, returnTo: HTMLElement | null) => void;
+};
 export type ReviewComment = {
   readonly path: string;
   readonly side: Side;
@@ -27,12 +34,14 @@ export type ReviewViewProps = {
   readonly inspectOnly: true;
   readonly onSelectLine?: (comment: ReviewComment, trigger: HTMLButtonElement) => void;
   readonly canDecide?: never;
+  readonly workbench?: never;
   readonly onRequestChanges?: never;
   readonly onAccept?: never;
 } | {
   readonly inspectOnly?: false;
   readonly onSelectLine?: never;
   readonly canDecide?: boolean;
+  readonly workbench?: { readonly scope: string; readonly Component: ComponentType<ReviewCodeWorkbenchProps> };
   readonly onRequestChanges: (revision: string, comments: readonly ReviewComment[]) => void | Promise<void>;
   readonly onAccept: (revision: string) => void | Promise<void>;
 });
@@ -47,7 +56,7 @@ function parseFile(file: ReviewFile) {
   }
 }
 
-function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide = true, onRequestChanges, onAccept }: ReviewViewProps) {
+function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide = true, workbench, onRequestChanges, onAccept }: ReviewViewProps) {
   const title = useId();
   const correctionLabel = useId();
   const filesPickerId = useId();
@@ -64,8 +73,10 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
   const [status, setStatus] = useState<"idle" | "saving" | "requested" | "accepted">("idle");
   const [error, setError] = useState("");
   const dispatching = useRef(false);
-  const commentTrigger = useRef<HTMLButtonElement | null>(null);
+  const commentTrigger = useRef<HTMLElement | null>(null);
   const parsedFiles = useMemo(() => files.map(file => ({ ...file, diff: parseFile(file) })), [files]);
+  const codeFiles = workbench && parsedFiles.length && parsedFiles.every(file => file.diff && file.diff.hunks.length)
+    ? parsedFiles.flatMap(file => file.diff ? [{ path: file.path, diff: file.diff }] : []) : null;
   const hasFilePicker = inspectOnly && files.length >= 4;
   const editable = !inspectOnly && canDecide && status === "idle";
 
@@ -113,13 +124,19 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
 
   useEffect(() => {
     if (anchor || !commentTrigger.current) return;
-    commentTrigger.current.focus();
+    commentTrigger.current.focus({ preventScroll: true });
     commentTrigger.current = null;
   }, [anchor]);
 
   function cancelComment() {
     setAnchor(null);
     setText("");
+  }
+
+  function openComment(line: Anchor, trigger: HTMLElement | null) {
+    if (!editable || anchor) return;
+    commentTrigger.current = trigger;
+    setAnchor(line);
   }
 
   function addComment() {
@@ -157,8 +174,29 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
     }
   }
 
-  return (
-    <section className="room-review" aria-labelledby={title}>
+  function renderCorrection() {
+    return <div className="room-review-composer">
+      <label htmlFor={correctionLabel}>Correction</label>
+      <textarea id={correctionLabel} value={text} onChange={event => setText(event.currentTarget.value)}
+        autoFocus rows={3} onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            cancelComment();
+          }
+          if (isCommentSubmitShortcut(event, text, !editable)) {
+            event.preventDefault();
+            addComment();
+          }
+        }} />
+      <div>
+        <button type="button" onClick={cancelComment}>Cancel</button>
+        <button type="button" onClick={addComment} disabled={!text.trim()}>Add comment</button>
+      </div>
+    </div>;
+  }
+
+  const navigation = <>
       <header className={inspectOnly ? "room-review-heading room-review-compact-heading" : "room-review-heading"}>
         {inspectOnly ? <h2 className="room-review-a11y-title" id={title}>Code changes</h2> : <div>
           <h2 id={title}>Review changes</h2>
@@ -190,8 +228,18 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
               {pickerUnavailable ? "File search is unavailable. Open a file below." : "Opening file search…"}
             </p>)}
       </div>}
+  </>;
 
-      {parsedFiles.map(({ path, patch, diff }) => {
+  return (
+    <section className={codeFiles ? "room-review room-review-has-workbench" : "room-review"} aria-labelledby={title}>
+      {codeFiles ? <h2 className="room-review-a11y-title" id={title}>Code changes</h2>
+        : hasFilePicker ? <div className="room-review-navigation">{navigation}</div> : navigation}
+      {codeFiles && workbench ? <>
+        <Suspense fallback={<p role="status">Opening diff…</p>}>
+          <workbench.Component files={codeFiles} scope={workbench.scope} editable={editable && !anchor} onSelectLine={openComment} />
+        </Suspense>
+        {anchor && renderCorrection()}
+      </> : parsedFiles.map(({ path, patch, diff }) => {
         const open = openFiles.has(path);
         const rows = open && diff ? buildDiffReviewLines(diff, false) : [];
         return (
@@ -225,8 +273,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
                         if (selected) onSelectLine({ path, side, startLine: line, endLine: line, text: "", patch: selected.diff }, event.currentTarget);
                         return;
                       }
-                      commentTrigger.current = event.currentTarget;
-                      setAnchor({ path, side, line });
+                      openComment({ path, side, line }, event.currentTarget);
                     }}>
                     {line}
                   </button>
@@ -242,27 +289,7 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
                       )}
                       <code><span aria-hidden="true">{row.change === "add" ? "+" : row.change === "delete" ? "−" : " "}</span> {row.content}</code>
                     </div>
-                    {composing && (
-                      <div className="room-review-composer">
-                        <label htmlFor={correctionLabel}>Correction</label>
-                        <textarea id={correctionLabel} value={text} onChange={event => setText(event.currentTarget.value)}
-                          autoFocus rows={3} onKeyDown={event => {
-                            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                            if (event.key === "Escape") {
-                              event.preventDefault();
-                              cancelComment();
-                            }
-                            if (isCommentSubmitShortcut(event, text, !editable)) {
-                              event.preventDefault();
-                              addComment();
-                            }
-                          }} />
-                        <div>
-                          <button type="button" onClick={cancelComment}>Cancel</button>
-                          <button type="button" onClick={addComment} disabled={!text.trim()}>Add comment</button>
-                        </div>
-                      </div>
-                    )}
+                    {composing && renderCorrection()}
                   </div>
                 );
               })}
@@ -304,5 +331,5 @@ function ReviewRevision({ revision, files, inspectOnly, onSelectLine, canDecide 
 
 export function ReviewView(props: ReviewViewProps) {
   // A correction or decision on the old submit must never leak to a new revision.
-  return <ReviewRevision key={props.revision} {...props} />;
+  return <ReviewRevision key={JSON.stringify([props.workbench?.scope, props.revision])} {...props} />;
 }

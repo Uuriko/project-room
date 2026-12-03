@@ -1,7 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, useEffect, useId, useRef, useState } from "react";
 import { MarkdownResult } from "./MarkdownResult";
 import { ReviewView, type ReviewComment, type ReviewFile } from "../review-ui/ReviewView";
 import "./result-view.css";
+
+const ReviewCodeWorkbench = lazy(() => import("../review-ui/ReviewCodeWorkbench")
+  .then(module => ({ default: module.ReviewCodeWorkbench })));
 
 export type ResultSelection = {
   readonly completionEventId: string;
@@ -122,6 +125,7 @@ export function ResultView({ result, canDecide, onRequestChanges, onAccept }: Re
   const headingId = useId();
   const { artifact, completionEventId, evidenceVersion, expectedRevision } = result;
   const selection = { completionEventId, evidenceVersion, expectedRevision };
+  const decisionScope = JSON.stringify([completionEventId, evidenceVersion, expectedRevision]);
   const previewURL = artifact.kind === "preview" ? exactPreviewURL(artifact.frameUrl, completionEventId) : null;
   return <section className="result-view" aria-labelledby={headingId}>
     <header className="result-view-heading">
@@ -129,16 +133,19 @@ export function ResultView({ result, canDecide, onRequestChanges, onAccept }: Re
       {result.summary && <p>{result.summary}</p>}
     </header>
     {artifact.kind === "diff" ? <>
-      <ReviewView key={completionEventId} revision={artifact.revision} files={artifact.files} canDecide={canDecide}
+      <ReviewView key={decisionScope} workbench={{ scope: decisionScope, Component: ReviewCodeWorkbench }} revision={artifact.revision} files={artifact.files} canDecide={canDecide}
         onRequestChanges={(_, comments) => onRequestChanges(selection, { kind: "line", comments })}
         onAccept={() => onAccept(selection)} />
-      {artifact.testOutput && <details className="checks"><summary>Test output</summary><pre>{artifact.testOutput}</pre></details>}
+      <details className="checks"><summary>Submission details</summary>
+        <p>Git revision <code>{artifact.revision}</code></p>
+        {artifact.testOutput && <><h2>Test output</h2><pre>{artifact.testOutput}</pre></>}
+      </details>
     </> : <>
       {artifact.kind === "markdown" ? <MarkdownResult body={artifact.body} />
         : previewURL ? <iframe className="result-preview" title="Rendered preview" src={previewURL}
           sandbox="" referrerPolicy="no-referrer" />
         : <p role="status">Preview unavailable.</p>}
-      <ResultDecision key={completionEventId} selection={selection}
+      <ResultDecision key={decisionScope} selection={selection}
         canDecide={canDecide && (artifact.kind !== "preview" || previewURL !== null)}
         onRequestChanges={onRequestChanges} onAccept={onAccept} />
     </>}

@@ -309,3 +309,16 @@ form.room-feedback { display: grid; gap: .5rem; font-size: .88rem; }
   .room-chat-compact :is(.room-agent-trigger, .buzz-composer-send) { min-height: 2.75rem; }
   .room-find-trigger kbd { display: none; }
 }
+
+/* Keep the file picker in reach while the containing submission scrolls. */
+.room-linked-document .room-review:has(.room-review-navigation) { overflow: clip; }
+.room-linked-document .room-review-navigation {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--review-surface);
+  border-block-end: 1px solid var(--review-border);
+}
+.room-linked-document .room-review:has(.room-review-navigation) :is(summary, .room-review-line-button) {
+  scroll-margin-block-start: 3.5rem;
+}
