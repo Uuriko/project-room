@@ -16,7 +16,7 @@ try {
       contentType: "text/css", body: await readFile(new URL("../src/styles.css", import.meta.url)),
     });
     if (path === "/workspace-previews") return route.fulfill({ contentType: "text/html",
-      body: '<button onclick="this.textContent=Number(this.textContent)+1" style="width:100%;height:90vh">0</button>' });
+      body: '<button onclick="this.textContent=Number(this.textContent)+1" style="width:100%;height:90vh">0</button><div style="height:130vh"></div>' });
     if (/^\/(src|strings)\/[a-z-]+\.js$/.test(path)) return route.fulfill({
       contentType: "text/javascript", body: await readFile(new URL(".." + path, import.meta.url)),
     });
@@ -72,12 +72,20 @@ try {
   const surface = page.locator("[data-pin-surface]");
   const position = await surface.boundingBox();
   await surface.click({ position: { x: Math.round(position.width / 4), y: Math.round(position.height / 2) } });
-  const pointText = await page.locator("[data-pin-description]").innerText();
+  const pointText = await page.locator("[data-pin-geometry]").innerText();
   const [x, y, width, height] = pointText.match(/\d+(?:\.\d+)?/g).map(Number);
   assert.ok(Math.abs(x - 25) <= .5 && Math.abs(y - 50) <= .5);
   assert.equal(width, Math.round(sized.width));
   assert.equal(height, Math.round(sized.height));
   assert.equal(await frameButton.textContent(), "1", "pinning cannot operate a preview control");
+  const scrolled = await frameButton.evaluate(button => {
+    const page = button.ownerDocument.defaultView;
+    page.scrollTo(0, 150);
+    return page.scrollY;
+  });
+  assert.ok(scrolled > 0);
+  assert.equal(await surface.isVisible(), false);
+  assert.equal(await page.locator("[data-pin-geometry]").textContent(), pointText);
   await frameButton.click();
   assert.equal(await frameButton.textContent(), "2", "placing the point restores normal interaction");
   const instruction = page.getByLabel("Instruction for this version");
@@ -95,7 +103,7 @@ try {
   await surface.click({ position: { x: 20, y: 30 } });
   await page.evaluate(() => { window.items[0].revision++; window.workspace.refresh(); });
   await page.waitForFunction(() => globalThis.document.querySelector("[data-remove-pin]").hidden);
-  assert.equal(await page.locator("[data-pin-description]").textContent(), "");
+  assert.equal(await page.locator("[data-pin-geometry]").textContent(), "");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.getByRole("button", { name: "Workspace", exact: true }).press("Enter");
   await page.locator("[data-preview-id]").first().press("Enter");
