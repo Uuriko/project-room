@@ -109,6 +109,7 @@ response's own `hint`/`next` when it names something more specific.
 | `literal_post_account_required` | 403 | Sign in to post to the room without addressing mentions | no | Post from the signed-in human account. Preserve the literal mention policy so names in the text stay unaddressed. |
 | `shared_ask_account_required` | 403 | Sign in as a human to ask an agent in the room | no | Use a signed-in human room member and select the intended agent. |
 | `shared_ask_unavailable` | 409 | This agent cannot be asked in the room | re-read | Refresh the available room agents. Keep the draft until its author selects an eligible recipient. |
+| `room_reply_unavailable` | 409 | The original room message is unavailable for this reply | re-read | Preserve the draft. Reopen the public root message in its original room channel and check it is still visible before retrying. |
 | `shared_follow_up_unavailable` | 409 | The original shared ask is unavailable for this follow-up | re-read | Reopen the original ask. Check the author, agent, channel and both parties' access before sending a follow-up. |
 | `result_feedback_forbidden` | 403 | Sign in as the requester to send result feedback | no | Open the result with the human account that requested the work. |
 | `result_feedback_changed` | 409 | The private request or reviewed result changed | re-read | Reopen the request and current result. Review the feedback against that version before sending. |
