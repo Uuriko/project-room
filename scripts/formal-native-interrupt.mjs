@@ -13,7 +13,6 @@ import { roomCodexHost } from "../client/codex-runtime.mjs";
 import { openCodexStdio } from "../client/codex-stdio.mjs";
 import { openRequestJournal, runRequestOnce } from "../client/request-runner.mjs";
 import { createRoomServer } from "../server/http.mjs";
-import { mountCandidateAssets } from "../server/attempt-host/candidate-browser-assets.mjs";
 import { createAcceptanceFixture } from "./acceptance-fixture.mjs";
 import { signInFixture } from "./auth-signin.mjs";
 import { signInFixtureInPlace } from "./in-place-fixture-signin.mjs";
@@ -87,7 +86,7 @@ async function heldModel(marker) {
 
 async function qualify(executable, hideTerminal) {
   const fixture = createAcceptanceFixture({ dmConsent: true });
-  const server = createRoomServer({ store: fixture.store, streamInterval: 60 });
+  const server = createRoomServer({ store: fixture.store, streamInterval: 60, requestPreviewEnabled: candidate });
   const cleanup = [
     () => rmSync(fixture.directory, { recursive: true, force: true }),
     () => fixture.store.close(),
@@ -115,8 +114,9 @@ async function qualify(executable, hideTerminal) {
     let row;
     if (candidate) {
       await signInFixtureInPlace(page, fixture.store, fixture.keys.owner, roomId);
-      const prefix = await mountCandidateAssets(page, origin);
-      await page.goto(`${prefix}?room=${roomId}`);
+      const preview = await page.goto(`${origin}/request-preview/?room=${roomId}`);
+      assert.equal(preview.status(), 200);
+      assert.match(preview.headers()["content-security-policy"], /default-src 'none'; script-src 'self'/);
       await page.getByRole("button", { name: "Choose an agent", exact: true }).click();
       await page.getByRole("button", { name: "Test producer", exact: true }).click();
       await page.getByRole("textbox", { name: "Message to Test producer", exact: true }).fill(body);

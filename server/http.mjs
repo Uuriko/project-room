@@ -32,6 +32,7 @@ import { readRoomAuthorityView } from "./room-authority-view.mjs";
 import { OutsideAgents } from "./outside-agents.mjs";
 import { GmailMailbox } from './gmail-mailbox.mjs';
 import { publicAssetPaths, generatedAgentPages } from "./public-assets.mjs";
+import { requestPreviewAssets } from "./request-preview-assets.mjs";
 import { vapidFromEnv } from "./push-subscriptions.mjs";
 import { createServer } from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -441,6 +442,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
   mcpOAuthClients = [], // Explicit verified public-client registrations; empty disables native MCP OAuth.
   mcpOAuthLoopback = false, // Self-host opt-in: also accept dynamic registration of loopback redirect URIs (RFC 8252 7.3), so native MCP clients can connect without a configured client list.
   accountAgentEnrollmentEnabled = false, // Readers-first rollout: explicit server opt-in only.
+  requestPreviewEnabled = false,
   emailGoogleOnly = false, googleOwnerBootstrap = null,
   connectorClients = [], // OAuth2 clients for third-party connectors (e.g. [{ clientId, name, redirectUris }])
   serviceMode = trustedLocalProxy ? "invite-only-pilot" : "single-node-pilot", deployment = undefined, production = false, growth = null, push = undefined,
@@ -1421,6 +1423,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
       try { url = new URL(req.url, expectedOrigin()); }
       catch { reject(400, "invalid_request", "Could not parse the request URL"); }
       const loopback = ["127.0.0.1", "::1"].includes(remoteAddress);
+      const requestedPathname = url.pathname;
       // QA 2026-10-03 (P2-1): a trailing slash must reach the route, not a 404
       // whose "check access" hint misdirects on public endpoints. Normalize
       // once, up front, so every matcher below sees the canonical path. Only
@@ -2834,8 +2837,15 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         res.writeHead(301, { Location: compareTarget });
         return res.end();
       }
-      if (assets.has(url.pathname) && ["GET", "HEAD"].includes(req.method)) {
-        const [path, type] = assets.get(url.pathname);
+      const readAsset = req.method === "GET" || req.method === "HEAD";
+      if (requestPreviewEnabled && readAsset && url.pathname === "/request-preview" && requestedPathname !== "/request-preview/") {
+        res.writeHead(308, { Location: `/request-preview/${url.search}`, "Cache-Control": "no-store" });
+        return res.end();
+      }
+      const previewAsset = requestPreviewEnabled ? requestPreviewAssets.get(requestedPathname) : undefined;
+      const matchedAsset = previewAsset ?? assets.get(url.pathname);
+      if (matchedAsset && readAsset) {
+        const [path, type] = matchedAsset;
         let data = null;
         try {
           if (!hostedDiscovery && path.startsWith('docs/agents/') && generatedAgentPages.includes(path)) {
@@ -2890,7 +2900,10 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
           catch { /* this platform has no early hints */ }
         }
         const binary = type === "image/png" || type === "font/ttf" || type === "font/woff2" || type === "application/gzip";
-        if (type === "application/gzip") res.setHeader("Cache-Control", "no-cache"); // the pack follows the running revision
+        if (previewAsset) {
+          res.setHeader("Cache-Control", "no-cache");
+          res.setHeader("X-Robots-Tag", "noindex");
+        } else if (type === "application/gzip") res.setHeader("Cache-Control", "no-cache"); // the pack follows the running revision
         else if (binary) res.setHeader("Cache-Control", "public, max-age=86400");
         // This URL is not content-hashed; fresh markup must not use an hour-old stylesheet.
         else if (path === "src/styles.css") res.setHeader("Cache-Control", "no-cache");
@@ -2904,7 +2917,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         // The rewrite is memoised per page and origin (verified against the exact source bytes), so a self-hosted
         // front door does not re-run a regex over the whole page on every request.
         let payload = frontDoor;
-        if (type === "text/html" && !isHostedOrigin(expectedOrigin())) {
+        if (type === "text/html" && !previewAsset && !isHostedOrigin(expectedOrigin())) {
           const cacheKey = `${path}\n${expectedOrigin()}`;
           const hit = advertisedPageCache.get(cacheKey);
           if (hit && hit.source.equals(frontDoor)) payload = hit.payload;
@@ -2921,7 +2934,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         // Only public, allowlisted static bytes are eligible. Room snapshots,
         // authenticated API reads, agent responses and streams are untouched.
         if (gzipAsset && payload.length >= 1024
-          && (shell || path.startsWith("src/") && ["text/javascript", "text/css"].includes(type))) {
+          && (shell || (previewAsset || path.startsWith("src/")) && ["text/javascript", "text/css"].includes(type))) {
           res.setHeader("Vary", "Accept-Encoding");
           if (acceptsAssetGzip(req.headers["accept-encoding"])) {
             let cached = compressedPublicAssets.get(path);

@@ -10,7 +10,7 @@ import { createRoomServer } from "../http.mjs";
 import { initialRoom } from "../bootstrap.mjs";
 import { RoomStore } from "../store.mjs";
 import { event } from "../../src/events.js";
-import { mountCandidateAssets } from "./candidate-browser-assets.mjs";
+import { requestPreviewAssets } from "../request-preview-assets.mjs";
 
 test("the React task card uses the real account and exact Stop route", { timeout: 45000 }, async t => {
   const fixture = createAcceptanceFixture({ dmConsent: true });
@@ -25,7 +25,7 @@ test("the React task card uses the real account and exact Stop route", { timeout
   for (const action of ["claim", "activity", "interruptible"]) report(action);
   const expectedControl = store.requestRuns.list(keys.owner, roomId, null, [requestId]).runs[requestId].control.id;
 
-  const server = createRoomServer({ store, streamInterval: 60 });
+  const server = createRoomServer({ store, streamInterval: 60, requestPreviewEnabled: true });
   const browser = await chromium.launch({ ...(process.env.ROOM_TEST_CHROMIUM_PATH ? { executablePath: process.env.ROOM_TEST_CHROMIUM_PATH } : {}) });
   t.after(async () => {
     await browser.close();
@@ -38,12 +38,15 @@ test("the React task card uses the real account and exact Stop route", { timeout
   async function candidatePage(who) {
     const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
     page.on("pageerror", error => errors.push(error.message));
-    const prefix = await mountCandidateAssets(page, origin);
     if (who) {
       await page.goto(`${origin}/?room=${roomId}`);
       await signInFixtureInPlace(page, store, keys[who], roomId);
     }
-    await page.goto(`${prefix}?room=${roomId}&request=${requestId}`);
+    const pageResponse = await page.goto(`${origin}/request-preview/?room=${roomId}&request=${requestId}`);
+    assert.equal(pageResponse.status(), 200);
+    const csp = pageResponse.headers()["content-security-policy"];
+    assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self'/);
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
     return page;
   }
 
@@ -97,7 +100,7 @@ test("the authenticated composer preserves a lost send and retries the exact nam
     memberId, displayName: "Review agent", kind: "agent", permissions: [], accountableHumanId: "owner",
   } }))], { representation: "normalized-current-v1" });
   const ownerKey = store.issueAccessKey(roomId, "owner");
-  const server = createRoomServer({ store, streamInterval: 60 });
+  const server = createRoomServer({ store, streamInterval: 60, requestPreviewEnabled: true });
   const browser = await chromium.launch({ ...(process.env.ROOM_TEST_CHROMIUM_PATH ? { executablePath: process.env.ROOM_TEST_CHROMIUM_PATH } : {}) });
   t.after(async () => {
     await browser.close(); server.closeStreams(); server.closeAllConnections();
@@ -109,8 +112,12 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
   await page.goto(`${origin}/?room=${roomId}`);
   await signInFixtureInPlace(page, store, ownerKey, roomId);
-  const prefix = await mountCandidateAssets(page, origin);
-  await page.goto(`${prefix}?room=${roomId}`);
+  const cspViolations = [];
+  await page.exposeFunction("reportPreviewCspViolation", rule => cspViolations.push(rule));
+  await page.addInitScript(() => document.addEventListener("securitypolicyviolation", event => {
+    window.reportPreviewCspViolation(event.violatedDirective);
+  }));
+  await page.goto(`${origin}/request-preview/?room=${roomId}`);
   const editor = page.getByRole("textbox", { name: "Message to an agent" });
   const draft = "Check the exact parser revision and cite what changed.";
   await editor.fill(draft);
@@ -163,4 +170,49 @@ test("the authenticated composer preserves a lost send and retries the exact nam
   await page.getByRole("alert").filter({ hasText: "Your draft is still here" }).waitFor();
   assert.equal(await target.inputValue(), blockedDraft);
   assert.equal(await retry.count(), 0, "a definite consent refusal does not lock an uncertain retry");
+  assert.deepEqual(cspViolations, []);
+});
+
+
+test("the serving app exposes only the opted-in request preview assets", { timeout: 10000 }, async t => {
+  const fixture = createAcceptanceFixture();
+  const servers = [];
+  t.after(async () => {
+    for (const server of servers) {
+      server.closeStreams(); server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+    fixture.store.close();
+    await rm(fixture.directory, { recursive: true, force: true });
+  });
+  const boot = async requestPreviewEnabled => {
+    const server = createRoomServer({ store: fixture.store, requestPreviewEnabled });
+    await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", resolve).once("error", reject));
+    servers.push(server);
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const enabled = await boot(true), disabled = await boot(false);
+  const redirect = await fetch(`${enabled}/request-preview?room=commons`, { redirect: "manual" });
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get("location"), "/request-preview/?room=commons");
+  for (const [path, [, type]] of requestPreviewAssets) {
+    const [head, asset, hidden] = await Promise.all([
+      fetch(`${enabled}${path}`, { method: "HEAD", redirect: "manual" }),
+      fetch(`${enabled}${path}`, { redirect: "manual" }), fetch(`${disabled}${path}`, { redirect: "manual" }),
+    ]);
+    assert.equal(head.status, 200, path);
+    assert.equal(await head.text(), "");
+    assert.equal(asset.status, 200, path);
+    assert.ok(asset.headers.get("content-type")?.startsWith(type), path);
+    assert.equal(asset.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(hidden.status, 404, path);
+    const content = await asset.text();
+    assert.ok(content.length > 0, path);
+    if (type === "text/html") assert.match(content, /src="\.\/preview\.js"/);
+    if (path.endsWith("DEPENDENCY-LICENSES.md")) assert.match(content, /Block Buzz App[\s\S]+Tabler Icons/u);
+  }
+  for (const path of ["/request-preview/unknown.js", "/web/request-preview/preview.js", "/api/chat-first"]) {
+    assert.equal((await fetch(`${enabled}${path}`)).status, 404, path);
+  }
+  assert.equal((await fetch(`${enabled}/request-preview/`, { method: "POST", headers: { Origin: enabled } })).status, 404);
 });
