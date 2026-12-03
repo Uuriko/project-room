@@ -39,6 +39,7 @@ type ChatViewProps = {
   sendContext?: ChatSendContext;
   draftScope?: string;
   placeholder?: string;
+  roomTitle?: string;
   compact?: boolean;
   canSend?: boolean;
   onSend: (message: string, seatId?: string) => void | Promise<void>;
@@ -74,7 +75,7 @@ function saveTabValue(key: string, draft: string) {
 const chatDraftKey = (scope: string, seatId: string) => JSON.stringify(["room-chat-draft", scope, seatId]);
 export function clearChatDraft(scope: string, seatId: string) { saveTabValue(chatDraftKey(scope, seatId), ""); }
 
-function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, compact, onDraftChange, onSend }: {
+function Composer({ agent, host, distinguishHost, sendContext, recipientControl, initialDraft, canSend, unavailable, placeholder, roomTitle, compact, onDraftChange, onSend }: {
   agent: string;
   host?: string;
   distinguishHost: boolean;
@@ -84,6 +85,7 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   canSend: boolean;
   unavailable?: string;
   placeholder?: string;
+  roomTitle?: string;
   compact?: boolean;
   onDraftChange: (draft: string) => void;
   onSend: ChatViewProps["onSend"];
@@ -120,13 +122,13 @@ function Composer({ agent, host, distinguishHost, sendContext, recipientControl,
   </details> : context;
   return <BuzzComposer
     value={draft}
-    label={`Message to ${label}`}
-    submitLabel={`Send to ${label}`}
+    label={roomTitle ? `Message room ${roomTitle}` : `Message to ${label}`}
+    submitLabel={roomTitle ? "Post to room" : `Send to ${label}`}
     placeholder={placeholder}
     context={compact ? undefined : context}
     tools={compact && scope}
-    submitText={compact ? "Send" : undefined}
-    trailingTool={recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
+    submitText={roomTitle ? "Post to room" : compact ? "Send" : undefined}
+    trailingTool={roomTitle ? undefined : recipientControl ?? <span className="room-chat-target">{host ? `${agent} · ${host}` : agent}</span>}
     sending={sending}
     sendDisabled={!canSend}
     status={!canSend ? unavailable : undefined}
@@ -241,6 +243,7 @@ function ChatConversation({
   draftScope,
   canSend = task === null,
   placeholder,
+  roomTitle,
   compact,
   onSend,
   onOpen,
@@ -265,7 +268,7 @@ function ChatConversation({
   const selectedAgent = task?.agent ?? recipient?.name ?? (agents === undefined ? agent : "an agent");
   const selectedHost = task?.host ?? recipient?.host ?? (agents === undefined ? host : undefined);
   const draftKeyFor = (target: string) => chatDraftKey(draftScope, target);
-  const draftKey = draftKeyFor(requestedSeat || selectedAgent);
+  const draftKey = draftKeyFor(roomTitle ? "general" : requestedSeat || selectedAgent);
   const readDraft = (key: string) => drafts.current.get(key) ?? readTabValue(key);
   function writeDraft(key: string, draft: string) {
     drafts.current.set(key, draft);
@@ -341,6 +344,7 @@ function ChatConversation({
         initialDraft={readDraft(draftKey)}
         onDraftChange={draft => writeDraft(draftKey, draft)}
         placeholder={placeholder}
+        roomTitle={roomTitle}
         compact={compact}
         canSend={canSend && !recipientUnavailable}
         unavailable={!task && recipientUnavailable

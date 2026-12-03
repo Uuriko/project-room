@@ -56,7 +56,7 @@ test("the React task card uses the real account and exact Stop route", { timeout
   const timeline = page => page.getByRole("list", { name: "Room messages", exact: true });
   const panel = page => page.getByRole("region", { name: "Private request", exact: true });
   const task = page => panel(page).getByRole("article", { name: "Reply request", exact: true });
-  const editor = page => page.getByRole("textbox", { name: "Message to an agent", exact: true });
+  const editor = page => page.getByRole("textbox", { name: /^Message room / });
   async function checkRoomMessages(page) {
     await timeline(page).getByText(publicBody, { exact: true }).waitFor();
     assert.equal(await timeline(page).getByText(privateBody, { exact: true }).count(), 0);
@@ -188,6 +188,7 @@ test("the authenticated composer preserves a lost send and retries the exact nam
     window.reportPreviewCspViolation(event.violatedDirective);
   }));
   await page.goto(`${origin}/request-preview/?room=${roomId}`);
+  await page.getByRole("button", { name: "Private ask", exact: true }).click();
   const editor = page.getByRole("textbox", { name: "Message to an agent" });
   const draft = "Check the exact parser revision and cite what changed.";
   await editor.fill(draft);

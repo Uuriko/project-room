@@ -5,14 +5,16 @@ import { draftRecoveryScope } from "../../../src/conversation.js";
 import { DM_CONSENT_REFUSAL_CODES } from "../../../src/dm-consents.js";
 import { createMemberDisplayNames } from "../../../src/member-display-names.js";
 import { confirmsReplyCommand, replyDraftData } from "../../../src/reply-requests.js";
+import { confirmsWorkAction } from "../../../src/workflow.js";
 import { ChatView, clearChatDraft, type ChatAgent } from "../chat-ui/ChatView";
 import { RoomTimeline } from "./RoomTimeline";
 import type { RequestResult } from "./AuthenticatedRoom";
 import { exactResultHref } from "../../../src/record-link.js";
 
-type RequestCommand = { id: string; type: "message.posted"; data: {
-  messageId: string; body: string; toMemberId: string; replyToId: null; requestKind: "reply"; channelId: "general";
-} };
+type MessageData = { messageId: string; body: string; channelId: "general" };
+type MessageCommand = { id: string; type: "message.posted"; data: MessageData &
+  ({ requestKind?: never; toMemberId?: never } | { toMemberId: string; replyToId: null; requestKind: "reply" }) };
+type Audience = "room" | "agent";
 type View = {
   title: string; agents: ChatAgent[]; scope: string; canSend: boolean; sequence: number;
   name: ReturnType<typeof createMemberDisplayNames>;
@@ -23,17 +25,19 @@ const AuthenticatedRequest = lazy(() => import("./AuthenticatedRequest").then(mo
 const SelectedDocument = lazy(() => import("./AuthenticatedRequest").then(module => ({ default: module.SelectedDocument })));
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-function readPending(key: string): RequestCommand | undefined {
+function readPending(key: string): MessageCommand | undefined {
   try {
     const command = JSON.parse(sessionStorage.getItem(key) ?? "null");
     const data = command?.data;
-    if (command?.type === "message.posted" && uuid.test(command.id) && data?.requestKind === "reply" &&
-      uuid.test(data.messageId) && typeof data.body === "string" && data.body.trim() && typeof data.toMemberId === "string" &&
-      data.replyToId === null && data.channelId === "general" && Object.keys(data).length === 6 && Object.keys(command).length === 3) return command;
+    if (command?.type !== "message.posted" || !uuid.test(command.id) || !data ||
+      !uuid.test(data.messageId) || typeof data.body !== "string" || !data.body.trim() ||
+      data.channelId !== "general" || Object.keys(command).length !== 3) return;
+    if (Object.keys(data).length === 3 || (data.requestKind === "reply" && typeof data.toMemberId === "string" &&
+      data.replyToId === null && Object.keys(data).length === 6)) return command;
   } catch { /* Tab storage is optional. */ }
 }
 
-function savePending(key: string, command?: RequestCommand) {
+function savePending(key: string, command?: MessageCommand) {
   try {
     if (command) sessionStorage.setItem(key, JSON.stringify(command));
     else sessionStorage.removeItem(key);
@@ -46,8 +50,10 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
 }) {
   const [view, setView] = useState<View>();
   const [status, setStatus] = useState("Opening the room…");
-  const [pending, setPending] = useState<RequestCommand>();
-  const [retrying, setRetrying] = useState(false);
+  const [audience, setAudience] = useState<Audience>("room");
+  const [pending, setPending] = useState<MessageCommand>();
+  const [posting, setPosting] = useState(false);
+  const focusAudience = useRef(false);
   const clientRef = useRef<RoomClient | undefined>(undefined);
   const current = useRef<View | undefined>(undefined);
   const busy = useRef(false);
@@ -87,26 +93,42 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       onSnapshot(snapshot) { latest = snapshot; paint(); },
       onAccessEnded() {
         current.current = undefined;
-        if (active) { setView(undefined); setPending(undefined); setStatus("Sign in to send a request."); }
+        if (active) { setView(undefined); setPending(undefined); setPosting(false); setStatus("Sign in to send a message."); }
       },
     });
     clientRef.current = client;
     void (async () => {
       try {
-        if (!(await accountClient.restore())?.authenticated) { if (active) setStatus("Sign in to send a request."); return; }
+        if (!(await accountClient.restore())?.authenticated) { if (active) setStatus("Sign in to send a message."); return; }
         if (!active || !await client.restore(roomId) || !active) return;
         restored = true;
         paint();
-        if (current.current) setPending(readPending(pendingKey(current.current.scope)));
+        if (current.current) {
+          const saved = readPending(pendingKey(current.current.scope));
+          setPending(saved);
+          setAudience(saved?.data.requestKind === "reply" ? "agent" : "room");
+        }
       } catch { if (active) setStatus("Room unavailable."); }
     })();
     return () => { active = false; clientRef.current = undefined; client.endAccess(); };
   }, [roomId]);
 
+  function chooseAudience(next: Audience) {
+    if (busy.current || pending || audience === next) return;
+    focusAudience.current = true;
+    setAudience(next);
+  }
+
+  useLayoutEffect(() => {
+    if (!focusAudience.current || pending) return;
+    focusAudience.current = false;
+    workspace.current?.querySelector<HTMLElement>("[data-active-audience] textarea")?.focus({ preventScroll: true });
+  }, [audience, pending]);
+
   function openRequest(id: string) {
     if (!requestId) {
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const draft = workspace.current?.querySelector("textarea");
+      const draft = workspace.current?.querySelector<HTMLTextAreaElement>("[data-active-audience] textarea");
       const editor = draft && (draft.value || draft === active) ? draft : undefined;
       const focus = editor ?? active;
       const scroll = workspace.current?.querySelector<HTMLElement>("[data-room-timeline]") ?? undefined;
@@ -128,23 +150,27 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       restore.editor.setSelectionRange(restore.start, restore.end, restore.direction);
   }, [requestId]);
 
-  async function post(command: RequestCommand, retry: boolean) {
+  async function post(command: MessageCommand, retry: boolean) {
     const client = clientRef.current, context = current.current, identity = client?.session;
     if (!client || !context?.canSend || !identity || !client.ownsAccountSession() || busy.current) throw Error("Send unavailable");
     const generation = client.generation;
     const owned = () => client === clientRef.current && client.generation === generation && client.session === identity && client.ownsAccountSession();
     busy.current = true;
+    setPosting(true);
     const key = pendingKey(context.scope);
     savePending(key, command);
-    if (retry) setRetrying(true);
+    const isRequest = command.data.requestKind === "reply";
     try {
       const receipt = await client.send(command);
       if (!owned()) throw Error("Send unconfirmed");
-      if (!await confirmsReplyCommand(receipt, command, roomId, identity.member.id) || !owned()) throw Error("Send unconfirmed");
+      const confirms = isRequest ? confirmsReplyCommand : confirmsWorkAction;
+      if (!await confirms(receipt, command, roomId, identity.member.id) || !owned()) throw Error("Send unconfirmed");
       savePending(key);
-      clearChatDraft(context.scope, command.data.toMemberId);
+      if (command.data.toMemberId) clearChatDraft(context.scope, command.data.toMemberId);
+      else clearChatDraft(roomDraftScope(context.scope), "general");
+      if (retry && !isRequest) focusAudience.current = true;
       setPending(undefined);
-      openRequest(command.data.messageId);
+      if (isRequest) openRequest(command.data.messageId);
     } catch (error) {
       if (owned()) {
         // The service checks an exact replay before it checks DM consent.
@@ -158,22 +184,27 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       throw error;
     } finally {
       busy.current = false;
-      if (owned()) setRetrying(false);
+      if (owned()) setPosting(false);
     }
   }
 
-  function send(body: string, seatId?: string) {
+  function sendRequest(body: string, seatId?: string) {
     if (!seatId || !current.current?.agents.some(agent => agent.seatId === seatId && agent.available)) throw Error("Recipient unavailable");
     const data = replyDraftData({ kind: "request" }, { body, toMemberId: seatId, replyToId: null,
       messageId: crypto.randomUUID(), channelId: "general" });
-    return post(draftCommand(null, "message.posted", data).command as RequestCommand, false);
+    return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
+  }
+
+  function sendRoomMessage(body: string) {
+    const data = { messageId: crypto.randomUUID(), body, channelId: "general" };
+    return post(draftCommand(null, "message.posted", data).command as MessageCommand, false);
   }
 
   const standardRoom = `/?room=${encodeURIComponent(roomId)}`;
   const standardResult = result && exactResultHref({ roomId, ...result }, { origin: location.origin, pathname: "/" });
   const client = clientRef.current;
   if (!view || !client) return <main className="room-chat room-authenticated-request">
-    <h1>Project Room</h1><p role="status">{status === "Sign in to send a request."
+    <h1>Project Room</h1><p role="status">{status === "Sign in to send a message."
       ? result ? "Sign in to open this result." : requestId ? "Sign in to open this request." : status : status}</p>
     <a href={standardResult || standardRoom}>Open Room</a>
   </main>;
@@ -208,15 +239,33 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
       <section className="room-live-conversation" hidden={Boolean(requestId || result)} aria-label="Room conversation">
         <RoomTimeline client={client} sequence={view.sequence} name={view.name} />
         <div className="room-live-composer room-authenticated-request">
-        {pending ? <section className="room-chat-task" aria-label="Unconfirmed request">
-      <p role="status">Send to {view.agents.find(agent => agent.seatId === pending.data.toMemberId)?.name ?? pending.data.toMemberId} is unconfirmed.</p>
-      <p className="room-authenticated-opening">{pending.data.body}</p>
-      <button type="button" className="room-chat-primary" disabled={retrying || !view.canSend}
-        onClick={() => void post(pending, true).catch(() => {})}>Retry original request</button>
-        </section> : view.agents.length ? <ChatView task={null} agents={view.agents}
-      draftScope={view.scope} sendContext={{ audience: "Private" }} placeholder="Ask an agent…" compact
-      canSend={view.canSend} onSend={send} onOpen={() => {}} />
-      : <p role="status">No agents available in this room.</p>}
+          <div className="room-composer-audience" role="group" aria-label="Message audience">
+            <button type="button" aria-pressed={audience === "room"} disabled={posting || Boolean(pending)}
+              onClick={() => chooseAudience("room")}>Room</button>
+            <button type="button" aria-pressed={audience === "agent"} disabled={posting || Boolean(pending)}
+              onClick={() => chooseAudience("agent")}>Private ask</button>
+          </div>
+          {pending ? <section className="room-chat-task" aria-label={pending.data.toMemberId ? "Unconfirmed request" : "Unconfirmed room message"}>
+            <p role="status">{pending.data.toMemberId ? `Send to ${view.name(pending.data.toMemberId)} is unconfirmed.`
+              : "Your room message may have been posted."}</p>
+            <p className="room-authenticated-opening">{pending.data.body}</p>
+            <button type="button" className="room-chat-primary" disabled={posting || !view.canSend}
+              onClick={() => void post(pending, true).catch(() => {})}>
+              {pending.data.toMemberId ? "Retry original request" : "Retry original message"}
+            </button>
+          </section> : <>
+            <div hidden={audience !== "room"} data-room-message-composer data-active-audience={audience === "room" ? "" : undefined}>
+              <ChatView task={null} roomTitle={view.title} draftScope={roomDraftScope(view.scope)}
+                sendContext={{ audience: "In #general" }} placeholder={`Message ${view.title}…`} compact
+                canSend={view.canSend} onSend={sendRoomMessage} onOpen={() => {}} />
+            </div>
+            <div hidden={audience !== "agent"} data-active-audience={audience === "agent" ? "" : undefined}>
+              {view.agents.length ? <ChatView task={null} agents={view.agents}
+                draftScope={view.scope} sendContext={{ audience: "Private" }} placeholder="Ask an agent…" compact
+                canSend={view.canSend} onSend={sendRequest} onOpen={() => {}} />
+                : <p role="status" tabIndex={-1}>No agents available in this room.</p>}
+            </div>
+          </>}
         </div>
       </section>
       {(requestId || result) && <section ref={selectedPanel} tabIndex={-1} className="room-live-request room-authenticated-request"
@@ -233,3 +282,4 @@ export function AuthenticatedComposer({ roomId, requestId, result, onSelectReque
 }
 
 function pendingKey(scope: string) { return JSON.stringify(["room-chat-pending-request", scope]); }
+function roomDraftScope(scope: string) { return JSON.stringify([scope, "general"]); }

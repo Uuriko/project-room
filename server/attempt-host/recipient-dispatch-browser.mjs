@@ -122,7 +122,10 @@ test("the chosen namesake runs both revisions and exact assignment replay cannot
   const { fixture, page, calls } = await openRoom(t);
   await chooseRecipient(page, demoLabel);
   await chooseRecipient(page, namesakeLabel, "Change agent: " + demoLabel);
-  await page.getByText("Room · fixture/parser @ main", { exact: true }).waitFor();
+  const checkout = page.getByText("Room · main", { exact: true });
+  await checkout.click();
+  await page.getByText("fixture/parser @ main", { exact: true }).waitFor();
+  await checkout.click();
   await page.getByRole("textbox", { name: "Message to " + namesakeLabel, exact: true }).fill(requestText);
   await page.route("**/api/chat-first/send", route => route.fulfill({ status: 403,
     json: { error: "The requested seat is unavailable." },
