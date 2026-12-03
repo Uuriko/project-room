@@ -36,6 +36,7 @@ type PublicRoomComposerProps = {
   agents: readonly ChatAgent[];
   draftScope: string;
   roomTitle: string;
+  replyContextId?: string;
   composerTool?: ReactNode;
   legacyRoomDraftScope?: string;
   legacySharedDraftScope?: string;
@@ -49,7 +50,7 @@ export function PublicRoomComposer(props: PublicRoomComposerProps) {
   return <PublicDraft key={props.draftScope} {...props} />;
 }
 
-function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDraftScope, legacySharedDraftScope, disabled, onSend }: PublicRoomComposerProps) {
+function PublicDraft({ agents, draftScope, roomTitle, replyContextId, composerTool, legacyRoomDraftScope, legacySharedDraftScope, disabled, onSend }: PublicRoomComposerProps) {
   const key = storageKey(draftScope);
   const [draft, setDraft] = useState(() => {
     const saved = readTab(key);
@@ -242,11 +243,26 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
     }
   }
 
-  return <div className="room-chat room-chat-compact room-public-composer" ref={root}>
+  return <div className="room-chat room-chat-compact room-public-composer" ref={root}
+    onInputCapture={event => {
+      const input = event.target;
+      // React skips onChange when a native replacement produces identical text.
+      if (input instanceof HTMLTextAreaElement && input.value === draft.text) {
+        const next = draftAfterEdit(draft, input.value, input.selectionStart,
+          (event.nativeEvent as InputEvent).inputType, beforeInput.current);
+        beforeInput.current = undefined;
+        if (draft.mention && !next.mention) {
+          updateDraft(next);
+          setQuery(null);
+        }
+      }
+    }}>
     <Composer value={draft.text} onValueChange={change} onSubmit={submit}
-      label={`Message room ${roomTitle}`} placeholder="Message the room · @ to ask an agent" tools={composerTool}
+      label={replyContextId ? "Message reply in room" : `Message room ${roomTitle}`}
+      placeholder={replyContextId ? "Reply in #general · @ to ask an agent" : "Message the room · @ to ask an agent"} tools={composerTool}
       sending={sending} sendDisabled={disabled || unavailable || menuOpen || !body} error={error}
-      submitLabel={selected ? `Ask ${agentLabel(selected)} in room` : "Post to room"}
+      submitLabel={selected ? `Ask ${agentLabel(selected)} in ${replyContextId ? "thread" : "room"}`
+        : replyContextId ? "Send reply in #general" : "Post to room"}
       editorDecoration={<div ref={mirror} className="buzz-composer-input room-public-mention-mirror" aria-hidden="true">
         {boundMention && <>{draft.text.slice(0, boundMention.start)}
           <mark data-bound-mention>{boundMention.label}</mark>
@@ -263,7 +279,7 @@ function PublicDraft({ agents, draftScope, roomTitle, composerTool, legacyRoomDr
         "aria-autocomplete": "list",
         "aria-controls": menuOpen ? menuId : undefined,
         "aria-activedescendant": menuOpen ? optionId(rowIndex) : undefined,
-        "aria-describedby": selected ? recipientDescriptionId : undefined,
+        "aria-describedby": [replyContextId, selected && recipientDescriptionId].filter(Boolean).join(" ") || undefined,
         onPaste: () => setQuery(null),
         onCompositionStart: () => setQuery(null),
         onBlur: () => setQuery(null),

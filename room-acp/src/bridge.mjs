@@ -88,8 +88,9 @@ export function mayTalk({ authorId, members, me, ownerId, respondTo }) {
 function addressedFollowUp(selected, root, memberId) {
   const message = selected.thread;
   return Boolean(typeof selected.sharedAskOpeningEventId === 'string' && message.sharedAgentId === memberId
-    && !message.toMemberId && !message.deletedAt && message.replyToId === root.id && root.sharedAgentId === memberId
-    && root.authorId === message.authorId && root.channelId === message.channelId && !root.replyToId && !root.toMemberId && !root.deletedAt);
+    && !message.toMemberId && !message.deletedAt && message.replyToId === root.id
+    && (!root.sharedAgentId || (root.sharedAgentId === memberId && root.authorId === message.authorId))
+    && root.channelId === message.channelId && !root.replyToId && !root.toMemberId && !root.deletedAt);
 }
 
 // Keep execution separate from delivery. An interrupted prompt may already have
@@ -950,7 +951,12 @@ export class Bridge {
       this.chatReceipts.save(key, {...receipt, phase:'discarded'}); return;
     }
     let thread = selected.thread;
-    if (!incomingRequest) {
+    // A human invited this agent into an existing conversation. The submitted
+    // question supplies context; unrelated replies and other people's native
+    // sessions do not belong to this addressed turn.
+    const threadInvitation = receipt.sharedFollowUpId && !thread.sharedAgentId;
+    const nativeThreadKey = threadInvitation ? receipt.sharedFollowUpId : receipt.threadKey;
+    if (!incomingRequest && !threadInvitation) {
       // A fact is only a conservative context refusal, never cached authority.
       // Source-author/listener checks above and this selected classification are fresh for every new batch.
       const rootHash = createHash('sha256').update(JSON.stringify(selected.thread)).digest('hex');
@@ -981,7 +987,7 @@ export class Bridge {
       }
     }
     this.stageObserver.mark(receipt.signalIds, 'session_preparing', receipt.requestId);
-    const {sessionId, created} = await this.host.session(receipt.threadKey);
+    const {sessionId, created} = await this.host.session(nativeThreadKey);
     this.stageObserver.mark(receipt.signalIds, 'session_ready', receipt.requestId);
     // Session startup may overlap a correction or cancellation. Read the
     // complete request once afterwards, when its context can authorize the turn.
@@ -999,7 +1005,7 @@ export class Bridge {
     this.chatReceipts.save(key, started);
     let body, formalDelivery, formalPending, formalDraft, formalFailure, silent = false;
     try {
-      const {recorder, stopReason} = await this.host.prompt(receipt.threadKey, prompt, {sessionId,
+      const {recorder, stopReason} = await this.host.prompt(nativeThreadKey, prompt, {sessionId,
         onDispatched: () => this.stageObserver.mark(receipt.signalIds, 'prompt_dispatch_attempt', receipt.requestId),
         onFirstOutput: kind => this.stageObserver.mark(receipt.signalIds, 'first_observable_output', receipt.requestId, kind)});
       this.stats.turns++;

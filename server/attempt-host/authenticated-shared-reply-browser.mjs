@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import AxeBuilder from "@axe-core/playwright";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { expect } from "playwright/test";
 import { RoomAgentClient } from "../../client/room-agent.mjs";
 import { signInFixtureInPlace } from "../../scripts/in-place-fixture-signin.mjs";
@@ -61,7 +61,8 @@ async function sharedReplyFixture(t, width) {
   const preview = `${origin}/request-preview/?room=${roomId}`;
   const commands = `${origin}/api/rooms/${roomId}/commands`;
   const errors = [];
-  const browser = await chromium.launch({ executablePath: process.env.ROOM_TEST_CHROMIUM_PATH });
+  const engine = process.env.ROOM_REPLY_BROWSER === "webkit" ? webkit : chromium;
+  const browser = await engine.launch({ executablePath: engine === chromium ? process.env.ROOM_TEST_CHROMIUM_PATH : undefined });
   t.after(() => browser.close());
   async function signIn(member) {
     const context = await browser.newContext({ viewport: { width, height: 700 }, reducedMotion: "reduce" });
@@ -366,6 +367,127 @@ for (const width of [390, 1280]) {
 }
 
 for (const width of [320, 1280]) {
+  test(`ordinary public posts accept literal threaded replies at ${width}px`, { timeout: 30000 }, async t => {
+    const { commands, signIn, postAsOwner } = await sharedReplyFixture(t, width);
+    const rootId = "ordinary-design-note";
+    const body = "This is a quoted agent name: <@parser-agent>.";
+    postAsOwner({ messageId: rootId, body: "Design note for the whole room." });
+    const page = await signIn("guest");
+    const thread = page.locator(`[data-message-id="${rootId}"]`);
+    const reply = thread.getByRole("button", { name: "Reply", exact: true });
+    const draft = page.getByRole("textbox", { name: /Message (?:the )?room/i });
+    await draft.fill(roomDraft);
+    await reply.focus();
+    await reply.press("Enter");
+    const composer = page.getByRole("region", { name: "Reply in #general" });
+    const editor = composer.getByRole("textbox");
+    await editor.fill(body);
+    await editor.press("Escape");
+    assert.ok(await reply.evaluate(button => button === globalThis.document.activeElement));
+    assert.equal(await draft.inputValue(), roomDraft);
+    await reply.press("Enter");
+    assert.equal(await editor.inputValue(), body);
+    assert.equal(await composer.getByRole("combobox").count(), 0);
+    await page.screenshot({ path: `test-results/ordinary-room-reply-editor-${width}.png` });
+    const [sent] = await Promise.all([
+      page.waitForResponse(response => response.url() === commands && response.request().postDataJSON()?.data?.body === body),
+      composer.getByRole("button", { name: "Send reply in #general" }).click(),
+    ]);
+    const receipt = await sent.json();
+    assert.ok(sent.ok(), JSON.stringify(receipt));
+    assert.equal(receipt.event.data.replyToId, rootId);
+    assert.equal(receipt.event.data.mentionPolicy, "literal");
+    assert.deepEqual(receipt.wakeDelivery ?? [], []);
+    await thread.getByText(body, { exact: true }).waitFor();
+    assert.equal(await page.getByText(body, { exact: true }).count(), 1);
+    assert.equal(await draft.inputValue(), roomDraft);
+    await page.screenshot({ path: `test-results/ordinary-room-reply-posted-${width}.png` });
+  });
+
+  test(`a different human asks a chosen agent in an ordinary public thread at ${width}px`, { timeout: 45000 }, async t => {
+    const { commands, keys, origin, signIn, postAsOwner, agentReply } = await sharedReplyFixture(t, width);
+    const rootId = "ordinary-layout-question";
+    const rootText = "Which parser branch handles empty imports?";
+    const ask = "Check the default for an empty import.";
+    const answer = "The empty-import branch returns an empty list.";
+    const targetLabel = width === 320 ? `Parser agent (${target})` : "Parser agent";
+    postAsOwner({ messageId: rootId, body: rootText, mentionPolicy: "literal" });
+    const [guest, owner] = await Promise.all([signIn("guest"), signIn("owner")]);
+    const root = page => page.locator(`[data-message-id="${rootId}"]`);
+    const reply = root(guest).getByRole("button", { name: "Reply", exact: true });
+    const roomEditor = guest.getByRole("textbox", { name: /Message (?:the )?room/i });
+    await roomEditor.fill(roomDraft);
+    await reply.press("Enter");
+    const composer = guest.getByRole("region", { name: "Reply in #general" });
+    const editor = composer.getByRole("textbox", { name: "Message reply in room" });
+    await editor.pressSequentially("@parser");
+    const picker = composer.getByRole("listbox");
+    if (width === 320) assert.equal(await picker.getByRole("option").count(), 2);
+    await picker.getByRole("option", { name: targetLabel, exact: true }).click();
+    await guest.keyboard.insertText(ask);
+    const send = composer.getByRole("button", { name: `Ask ${targetLabel} in thread`, exact: true });
+    await send.waitFor();
+    await editor.press("Escape");
+    assert.equal(await roomEditor.inputValue(), roomDraft);
+    await reply.press("Enter");
+    await expect(editor).toHaveAccessibleDescription(`Replying to Room owner Asking ${targetLabel} in #general.`);
+    await guest.screenshot({ path: `test-results/ordinary-thread-ask-${width}.png` });
+
+    // Lose the first receipt on the narrow client, reload, and retry the same
+    // command. The server already wrote the public ask and woke its exact seat.
+    const isAsk = request => request.url() === commands && request.postDataJSON()?.data?.body === ask;
+    const writes = [];
+    await guest.route(commands, async route => {
+      if (!isAsk(route.request())) return route.continue();
+      const response = await route.fetch();
+      writes.push({ raw: route.request().postData(), receipt: await response.json() });
+      if (width === 320 && writes.length === 1) return route.abort("failed");
+      return route.fulfill({ response });
+    });
+    await send.click();
+    if (width === 320) {
+      const retry = guest.getByRole("button", { name: "Retry original message" });
+      await retry.waitFor();
+      await guest.reload();
+      await retry.click();
+    }
+    await root(guest).getByText(ask, { exact: true }).waitFor();
+    await expect(roomEditor).toBeVisible();
+    const receipt = writes[0].receipt;
+    const askId = receipt.event.data.messageId;
+    assert.equal(receipt.event.actorId, "guest");
+    assert.equal(receipt.event.data.sharedAgentId, target);
+    assert.equal(receipt.event.data.replyToId, rootId);
+    assert.deepEqual(receipt.wakeDelivery.map(wake => wake.memberId), [target]);
+    if (width === 320) {
+      assert.equal(writes.length, 2);
+      assert.equal(writes[1].raw, writes[0].raw);
+      assert.equal(writes[1].receipt.duplicate, true);
+    }
+    const inbox = memberId => new RoomAgentClient({ origin, roomId, memberId, token: keys[memberId] }).agentInbox();
+    const addressed = (await inbox(target)).directMentions.find(item => item.messageId === askId);
+    assert.equal(addressed?.body, ask);
+    assert.equal((await inbox(bystander)).directMentions.some(item => item.messageId === askId), false);
+    const acknowledged = root(guest).getByText("Acknowledged", { exact: true });
+    assert.equal(await acknowledged.count(), 0);
+    const ack = await fetch(`${origin}/api/rooms/${roomId}/mentions/${receipt.event.id}/ack`, {
+      method: "POST", headers: { Authorization: `Bearer ${keys[target]}` },
+    });
+    assert.equal(ack.status, 200);
+    await acknowledged.waitFor();
+    await agentReply(target, answer, undefined, addressed.replyToId);
+    for (const page of [guest, owner]) {
+      await root(page).getByText(answer, { exact: true }).waitFor();
+      await root(page).getByText(`Reply from ${targetLabel}`, { exact: true }).waitFor();
+      assert.equal(await page.getByText(ask, { exact: true }).count(), 1);
+    }
+    await guest.screenshot({ path: `test-results/ordinary-thread-answer-${width}.png` });
+    assert.equal(await roomEditor.inputValue(), roomDraft);
+    await reply.press("Enter");
+    assert.equal(await editor.inputValue(), "");
+
+  });
+
   test(`a human replies to a shared ask and keeps the room draft at ${width}px`, { timeout: 45000 }, async t => {
     const targetLabel = width === 320 ? `Parser agent (${target})` : "Parser agent";
     const { store, keys, commands, origin, errors, signIn, agentReply } = await sharedReplyFixture(t, width);
@@ -454,7 +576,7 @@ for (const width of [320, 1280]) {
     assert.ok(sent.ok());
     assert.equal(sent.request().headers()["x-project-room-auth"], "account");
     assert.equal(command.type, "message.posted");
-    assert.deepEqual(command.data, { messageId: command.data.messageId, body: humanReply, channelId: "general", replyToId: askId });
+    assert.deepEqual(command.data, { messageId: command.data.messageId, body: humanReply, channelId: "general", replyToId: askId, mentionPolicy: "literal" });
     const { event: recorded } = await sent.json();
     assert.equal(recorded.actorId, "guest");
     await verifyRoomReturn({ restoreFocus: false, checkSelection: width === 1280 });

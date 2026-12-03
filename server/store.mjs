@@ -26,6 +26,7 @@ import { MESSAGE_REPLAY_SNAPSHOT_SCHEMA, migrateMessageReplaySnapshots, discardM
 import { prepareMessageCommand, assertMessageCommandReferences, prepareMessageWrite, refusePausedAgentWrite } from "./message-command-service.mjs";
 import { assertAssignmentAvailable } from "./agent-pause.mjs";
 import { readCurrentMessageThread } from './conversation-sync.mjs';
+import { canAddressAgentInThread } from "./mention-receipts.mjs";
 import { selectedMessageRecord, messageRepository } from "./message-repository.mjs";
 import { invalidateEditedAssistantInput, invokeFromPlainPost } from './room-assistant.mjs';
 import { dmEventVisibility, dmConsentEventVisible } from "./dm-event-visibility.mjs";
@@ -886,7 +887,9 @@ export function validateCommand(command) {
   if (command.type === T.MESSAGE_POSTED) {
     try { replyPostMode(command.data); } catch (error) { fail(422, "invalid_command", error.message); }
     if (Object.hasOwn(command.data, "mentionPolicy") && (command.data.mentionPolicy !== "literal"
-      || Object.keys(command.data).length !== 4 || !validId(command.data.messageId) || !validId(command.data.channelId)
+      || Object.keys(command.data).some(key => !["messageId", "body", "channelId", "mentionPolicy", "replyToId"].includes(key))
+      || Object.hasOwn(command.data, "replyToId") && !validId(command.data.replyToId)
+      || !validId(command.data.messageId) || !validId(command.data.channelId)
       || typeof command.data.body !== "string")) {
       fail(422, "invalid_command", "Literal mentions are available on a public room message only");
     }
@@ -7491,14 +7494,17 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         command = { ...command, data };
       }
       room = prepareMessageCommand(this, roomId, room, command, auth.member.id);
+      if (literalPost && command.data.replyToId) {
+        const root = room.state.messages.find(message => message.id === command.data.replyToId);
+        if (!root || root.toMemberId || root.replyToId || (root.channelId ?? DEFAULT_CHANNEL_ID) !== command.data.channelId
+          || !messageVisibleToViewer(root, auth.member.id, this.historyFloor(roomId, auth.member.id)))
+          fail(409, "room_reply_unavailable", "The original room message is unavailable for this reply");
+      }
       if (sharedAgentId) {
         if (command.data.replyToId) {
           const root = (room.state.messages ?? []).find(message => message.id === command.data.replyToId);
-          if (root?.authorId !== auth.member.id || root.sharedAgentId !== sharedAgentId || root.replyToId || root.toMemberId
-            || (root.channelId ?? DEFAULT_CHANNEL_ID) !== command.data.channelId
-            || !messageVisibleToViewer(root, auth.member.id, this.historyFloor(roomId, auth.member.id))
-            || !messageVisibleToViewer(root, sharedAgentId, this.historyFloor(roomId, sharedAgentId))) {
-            fail(409, "shared_follow_up_unavailable", "The original shared ask is unavailable for this follow-up");
+          if (!canAddressAgentInThread(this, roomId, root, auth.member.id, sharedAgentId, command.data.channelId)) {
+            fail(409, "shared_follow_up_unavailable", "The original room message is unavailable for this addressed reply");
           }
         }
         const agent = ownMember(room.state.members, sharedAgentId);
@@ -8579,9 +8585,10 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
       if (messageEvent?.type !== T.MESSAGE_POSTED || (messageEvent.data?.toMemberId && messageEvent.data.toMemberId !== auth.member.id && messageEvent.actorId !== auth.member.id)) {
         fail(404, "mention_not_found", "No mention found for this message");
       }
-      if (listenerToken !== undefined) {
-        const data = messageEvent.data;
-        const message = data?.sharedAgentPolicyVersion === 1 && data.sharedAgentId === auth.member.id
+      const data = messageEvent.data;
+      const selectedAsk = data?.sharedAgentPolicyVersion === 1 && data.sharedAgentId === auth.member.id;
+      if (listenerToken !== undefined || selectedAsk) {
+        const message = selectedAsk
           && !data.toMemberId && data.messageId
           ? selectedMessageRecord(this, roomId, data.messageId, true) : null;
         const floor = this.historyFloor(roomId, auth.member.id);
@@ -8592,9 +8599,8 @@ this.slaBreachAlerts = new SlaBreachAlertJournal(this); // Task 26: durable in-a
         }
         if (message.replyToId) {
           const root = selectedMessageRecord(this, roomId, message.replyToId, true);
-          if (root?.authorId !== message.authorId || root.sharedAgentId !== auth.member.id || root.replyToId || root.toMemberId
-            || root.channelId !== message.channelId
-            || !messageVisibleToViewer(root, auth.member.id, floor)) fail(404, "mention_not_found", "No mention found for this message");
+          if (!canAddressAgentInThread(this, roomId, root, message.authorId, auth.member.id, message.channelId))
+            fail(404, "mention_not_found", "No mention found for this message");
         }
       }
       this.flipExpiredMentions(roomId);

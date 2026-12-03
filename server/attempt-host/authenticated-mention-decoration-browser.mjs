@@ -124,4 +124,31 @@ test("the native textarea highlights only the selected mention across wrap, scro
   await page.getByRole("button", { name: "Remove agent mention", exact: true }).click();
   assert.equal(await mark.count(), 0);
   assert.equal(await editor.inputValue(), intro);
+
+  // Replacing a selected character with itself is a real edit even when the
+  // native value stays identical. Only the chosen span carried the agent ID.
+  await editor.fill("");
+  await editor.pressSequentially("@long review");
+  await picker.getByRole("option", { name: selectedName, exact: true }).click();
+  await mark.waitFor();
+  const originalText = await editor.inputValue();
+  await editor.evaluate(input => {
+    const offset = input.value.indexOf("a");
+    input.focus();
+    input.setSelectionRange(offset, offset + 1);
+  });
+  await page.keyboard.type("a");
+  assert.equal(await editor.inputValue(), originalText);
+  assert.equal(await mark.count(), 0);
+  await editor.press("Escape");
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => reply.request().method() === "POST" && reply.request().postDataJSON()?.type === "message.posted"),
+    page.getByRole("button", { name: "Post to room", exact: true }).click(),
+  ]);
+  assert.ok(response.ok());
+  const posted = await response.json();
+  assert.equal(posted.event.data.body, originalText.trim());
+  assert.equal(posted.event.data.mentionPolicy, "literal");
+  assert.equal(posted.event.data.sharedAgentId, undefined);
+  assert.deepEqual(posted.wakeDelivery ?? [], []);
 });

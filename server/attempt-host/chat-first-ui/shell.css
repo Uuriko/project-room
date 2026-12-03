@@ -99,14 +99,40 @@ button { cursor: pointer; }
 }
 .room-live-timeline ol { padding: 1.4rem 0; margin-block: 0; list-style: none; }
 .room-live-timeline li { overflow-wrap: anywhere; }
-.room-live-timeline li + li { margin-top: 1.15rem; }
+.room-live-timeline li > p {
+  width: fit-content;
+  max-width: min(100%, 62ch);
+  margin-block-start: .2rem;
+  padding: .42rem .8rem;
+  border-radius: .9rem .9rem .9rem .25rem;
+  background: #27292c;
+  color: #f1f2f3;
+}
+.room-live-timeline li[data-own-message] > p { background: #283136; }
+.room-live-timeline li + li { margin-top: 1.45rem; }
 .room-live-timeline li header { display: flex; align-items: baseline; gap: .45rem; flex-wrap: wrap; }
 .room-live-timeline li header strong, .room-request-answer strong { font-size: .83rem; font-weight: 650; }
 .room-live-timeline time { font-size: .75rem; color: var(--chrome-muted); }
 .room-live-timeline li p, .room-request-answer p { margin: .15rem 0 0; white-space: pre-wrap; font-size: .94rem; }
+.room-live-timeline li > header [data-room-reply] {
+  margin-inline-start: auto;
+  padding: .2rem .4rem;
+  min-height: 28px;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: var(--chrome-muted);
+  font: inherit;
+  font-size: .75rem;
+  cursor: pointer;
+}
+@media (min-width: 601px) and (hover: hover) and (pointer: fine) {
+  .room-live-timeline li:not(:hover):not(:focus-within) > header [data-room-reply] { opacity: 0; }
+}
 .room-shared-ask {
-  margin-block-start: .35rem;
-  padding-inline-start: .7rem;
+  margin-block-start: .5rem;
+  margin-inline-start: .72rem;
+  padding-inline-start: .75rem;
   border-inline-start: 1px solid var(--chrome-line);
   font-size: .8rem;
   color: var(--chrome-muted);
@@ -115,7 +141,7 @@ button { cursor: pointer; }
 .room-earlier-replies summary {
   cursor: pointer;
   width: fit-content;
-  padding-block: .55rem;
+  padding-block: .35rem;
   color: var(--chrome-muted);
 }
 .room-earlier-replies summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
@@ -129,6 +155,9 @@ button { cursor: pointer; }
   background: transparent;
   font-size: .85rem;
 }
+.room-thread-trigger { min-height: 1.75rem; padding-inline: 0; font-size: .78rem; }
+.room-thread-trigger::before { content: "▸"; margin-inline-end: .35em; }
+.room-thread-trigger[aria-expanded="true"]::before { content: "▾"; }
 .room-thread-trigger:is(:hover, [aria-expanded="true"]), .room-thread-pane header button:hover {
   background: var(--chrome-active);
   color: inherit;
@@ -163,11 +192,11 @@ button { cursor: pointer; }
 .room-thread-content .room-shared-reply { margin-block-start: .8rem; }
 .room-thread-content strong { font-size: .83rem; font-weight: 650; }
 .room-thread-content time { margin-inline-start: .45rem; font-size: .75rem; color: var(--chrome-muted); }
-.room-shared-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+
 .room-shared-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: .15rem .5rem; }
-.room-shared-actions > .room-shared-summary { margin-inline-end: auto; }
-.room-shared-actions > button { max-inline-size: 100%; overflow-wrap: anywhere; }
-.room-shared-actions button, .room-reply-context button {
+.room-shared-summary { min-width: 0; color: var(--chrome-muted); font-size: .83rem; }
+.room-recipient::before { content: "→ " / ""; margin-inline-end: .15rem; }
+.room-reply-context button {
   min-height: 2.75rem;
   padding-inline: .5rem;
   border: 0;
