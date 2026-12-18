@@ -442,6 +442,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
   mcpOAuthLoopback = false, // Self-host opt-in: also accept dynamic registration of loopback redirect URIs (RFC 8252 7.3), so native MCP clients can connect without a configured client list.
   accountAgentEnrollmentEnabled = false, // Readers-first rollout: explicit server opt-in only.
   emailGoogleOnly = false, googleOwnerBootstrap = null,
+  tailnetSignin = false, tailnetAllowlistPath = null,
   connectorClients = [], // OAuth2 clients for third-party connectors (e.g. [{ clientId, name, redirectUris }])
   serviceMode = trustedLocalProxy ? "invite-only-pilot" : "single-node-pilot", deployment = undefined, production = false, growth = null, push = undefined,
   operatorAccountId = (globalThis.process && globalThis.process.env.ROOM_OPERATOR_ACCOUNT_ID) || "",
@@ -1584,6 +1585,7 @@ export function createRoomServer({ store, origin, instanceCard, hostedDiscovery 
         accountAgentEnrollment,
         signInSlotToken, magicMailer, magicEmailLimit, passkeys, oauthProvider, inviteOAuth, oauthResource, mcpRedirects, mcpOAuthLoopback,
         githubClient: github, googleClient: google, emailGoogleOnly,
+        tailnetSignin, tailnetAllowlistPath,
         magicRequestEmailLimiter, magicConsumeEmailLimiter,
         resetRequestEmailLimiter, resetConsumeEmailLimiter, signupEmailLimiter,
         gmail, channelWebhooks, telegram, telegramStatus,

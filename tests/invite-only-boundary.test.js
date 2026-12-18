@@ -96,6 +96,7 @@ const PROBES = {
   "HEAD /api/project-offers/{}/brief.md": [undefined, 404],
   "GET /api/auth/gmail/callback": [undefined, 200],
   "GET /api/auth/signin-options": [undefined, 200],
+  "GET /api/auth/tailnet": [undefined, 404],
   "GET /api/health": [undefined, 200],
   "GET /api/health/jobs": [undefined, 200],
   "HEAD /api/health/jobs": [undefined, 200],
