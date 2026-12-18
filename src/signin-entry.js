@@ -1,5 +1,5 @@
 import { AccountClient } from "./account-client.js";
-import { createAuthSigninUI } from "./auth-signin-ui.js";
+import { createAuthSigninUI, attemptTailnetSignin } from "./auth-signin-ui.js";
 import { applyStoredTheme } from "./account-settings-ui.js";
 import { rememberAccountHint } from "./browser-session.js";
 import { createSigninNavigation } from "./signin-navigation.js";
@@ -39,6 +39,7 @@ export function mountSigninEntry({ openWorkspace }) {
     // and offers an email sign-in link it cannot serve (Codex review of
     // the #3068 integration, 2026-10-14).
     loadSigninOptions: () => accountClient.request("/api/auth/signin-options", { method: "GET" }),
+    tryTailnetSignin: () => attemptTailnetSignin({ onBeforeNavigate: rememberAccountHint }),
     onProviderCapabilities: providers => {
       for (const name of ["google", "github"]) {
         if (providers?.[name]?.configured === false) navigation.setProviderUnavailable(name);

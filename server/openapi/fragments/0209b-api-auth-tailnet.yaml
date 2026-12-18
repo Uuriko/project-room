@@ -1,0 +1,13 @@
+  /api/auth/tailnet:
+    get:
+      summary: Optional local-proxy Tailnet sign-in (ROOM_TAILNET_SIGNIN=1)
+      description: >-
+        Mints a standard `account_session` cookie (login method `tailnet`) and
+        redirects to the member's room when `ROOM_TAILNET_SIGNIN=1`, the TCP
+        peer is loopback, `Tailscale-User-Login` is present, and the login
+        maps to an active account in the `ROOM_TAILNET_ALLOWLIST` JSON file.
+        Answers 404 with no detail otherwise.
+      security: []
+      responses:
+        '302': { description: Account session cookie set; redirects to room or account home }
+        '404': { description: Tailnet sign-in disabled, non-loopback peer, or login not allowlisted }

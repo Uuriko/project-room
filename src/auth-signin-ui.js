@@ -40,8 +40,28 @@ export function classifyAuthLink(params) {
   return { kind: hasReset ? "reset" : "magic", proof, email };
 }
 
-export function createAuthSigninUI({ accountClient, ensureAccountSession, onSignedIn, onMagicLinkFailure, onBusyChange, beforeSignIn, onSignInUncertain, onMagicLinkRequest, onAccountSwitch, onPasswordResetComplete, onViewChange, onBack, credentials, loadSigninOptions, onProviderCapabilities }) {
-  let container = null, welcome = false, mountedBefore = false;
+export async function attemptTailnetSignin({
+  fetcher = globalThis.fetch,
+  room = null,
+  navigate = href => globalThis.location?.assign?.(href),
+  onBeforeNavigate = null,
+} = {}) {
+  if (typeof fetcher !== "function") return false;
+  const path = room ? `/api/auth/tailnet?room=${encodeURIComponent(room)}` : "/api/auth/tailnet";
+  try {
+    const response = await fetcher(path, { method: "GET", credentials: "same-origin" });
+    if (!response?.ok) return false;
+    const target = response.redirected && typeof response.url === "string" && response.url ? response.url : "/";
+    onBeforeNavigate?.(target);
+    navigate(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createAuthSigninUI({ accountClient, ensureAccountSession, onSignedIn, onMagicLinkFailure, onBusyChange, beforeSignIn, onSignInUncertain, onMagicLinkRequest, onAccountSwitch, onPasswordResetComplete, onViewChange, onBack, credentials, loadSigninOptions, onProviderCapabilities, tryTailnetSignin }) {
+  let container = null, welcome = false, mountedBefore = false, tailnetAttempted = false;
   let emailMethod = "password", passwordMode = "login", passwordEmail = "";
   // Front-door batch B-1 (#3771): the typed password survives a
   // Log-in <-> Create-account mode switch. render() rebuilds the form, so
@@ -111,6 +131,11 @@ export function createAuthSigninUI({ accountClient, ensureAccountSession, onSign
       // load — a missing loader or any failure leaves the anchors as-is.
       if (options?.providers) onProviderCapabilities?.(options.providers);
     } catch { /* fail open — see the mailConfigured note above */ }
+  }
+  async function loadTailnetSignin() {
+    if (tailnetAttempted || typeof tryTailnetSignin !== "function") return;
+    tailnetAttempted = true;
+    try { await tryTailnetSignin(); } catch { /* fall back silently to normal sign-in UI */ }
   }
   const api = (session, path, data) => accountClient.request(path, { method: "POST", session, data });
   const mutationApi = async (session, path, data, validate) => {
@@ -630,6 +655,7 @@ export function createAuthSigninUI({ accountClient, ensureAccountSession, onSign
     mount(target) {
       container = target; mountedBefore = true; render(); bind(container);
       void loadSigninCapabilities();
+      void loadTailnetSignin();
       return consumeMagicLinkFromUrl();
     }
   };

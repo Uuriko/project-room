@@ -57,6 +57,8 @@ export function defaultServerArgs({ store, env = process.env, ...rest }) {
   return {
     googleAuth, githubAuth, gmailAuth,
     emailGoogleOnly: env.ROOM_EMAIL_GOOGLE_ONLY === "1",
+    tailnetSignin: env.ROOM_TAILNET_SIGNIN === "1",
+    tailnetAllowlistPath: env.ROOM_TAILNET_ALLOWLIST || null,
     googleOwnerBootstrap: env.ROOM_GOOGLE_OWNER_BOOTSTRAP ? JSON.parse(env.ROOM_GOOGLE_OWNER_BOOTSTRAP) : null,
     mcpOAuthClients: env.ROOM_MCP_OAUTH_CLIENTS ? JSON.parse(env.ROOM_MCP_OAUTH_CLIENTS) : [],
     mcpOAuthLoopback: /^(1|true|yes)$/i.test(String(env.ROOM_MCP_OAUTH_LOOPBACK ?? "").trim()),

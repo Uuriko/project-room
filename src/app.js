@@ -53,7 +53,7 @@ import { workHelpContext, validateHelpData } from "./work-help.js";
 import { workOffersContext, validateHelpOfferData } from "./help-offers.js";
 import { installWorkspaceNavigation, nameBeforeFirstRoom } from "./workspace-navigation.js";
 import { createAccountSettingsUI, applyStoredTheme, organizeRoomSettings, ACCOUNT_DELETED_MESSAGE } from "./account-settings-ui.js";
-import { createAuthSigninUI, classifyAuthLink } from "./auth-signin-ui.js";
+import { createAuthSigninUI, classifyAuthLink, attemptTailnetSignin } from "./auth-signin-ui.js";
 import { stashPendingInvite, clearPendingInvite, takeRestoredInvite, stashPendingJoin, clearPendingJoin, takeRestoredJoin, inviteRequestDoor, normalizeAgentInviteCode, agentInviteJoinPath } from "./invite-context.js";
 import { selectedRoomFromLocation as roomFromLocation, roomIdFromHash, roomIdFromNext, exactResultDestination, agentSigninRecord, ROOM_ACCESS_NOTICE } from "./room-deep-link.js";
 import { installAgentInvites } from "./agent-invite-ui.js";
@@ -8689,6 +8689,8 @@ const ready = (async () => {
     }
     const account = await ensureAccountSession();
     if (!account?.authenticated) {
+      if (!initialGoogleFailed && !initialGitHubFailed && !initialAccountDeleted
+        && await attemptTailnetSignin({ room: requestedRoom, onBeforeNavigate: rememberAccountHint })) return;
       if (initialDesktopProvider && !initialGoogleFailed && !initialGitHubFailed) {
         const provider = initialDesktopProvider;
         initialDesktopProvider = null;
@@ -8744,6 +8746,8 @@ const ready = (async () => {
       }
     }
   }
+  if (!initialGoogleFailed && !initialGitHubFailed && !initialAccountDeleted
+    && await attemptTailnetSignin({ room: selectedRoomFromLocation(), onBeforeNavigate: rememberAccountHint })) return;
   syncSessionMenu();
   throw Object.assign(new Error("sign in required"), { status: 401 });
 })().catch(error => {
